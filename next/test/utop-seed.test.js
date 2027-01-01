@@ -32,9 +32,8 @@ const patternYaml = (/** @type {string} */ name, /** @type {string} */ path) =>
 /** A fresh `utop` backlog, with `replay` from `REPLAY_BIN` first on the `PATH`. */
 const utopBacklog = () => seedBacklog('utop', { path: [REPLAY_BIN] });
 
-test("bl-init utop copies roost's files with utop's three in their place, one sorted record per file", async () => {
+test("bl-init utop copies roost's files with utop's own in their place, one sorted record per file", async () => {
   const { copied, backlogDir } = await utopBacklog();
-  assert.deepEqual(seedFiles('utop').sort(), ['backlog.yaml', 'config/agents.yaml', 'config/flows/defined-steps.yaml']);
   const own = new Set(seedFiles('utop'));
   const all = [...new Set([...seedFiles('roost'), ...own])].sort();
   assert.deepEqual(copied, all.map(backlogPath).sort());

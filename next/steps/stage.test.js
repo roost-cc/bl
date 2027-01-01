@@ -17,7 +17,6 @@ import { assertFaults, faultFacts, shownFaults } from '../test/helpers/faults.js
 import { git, initRepo } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { stderrOf } from '../test/helpers/streams.js';
-import { utopText } from '../test/helpers/utop-pattern.js';
 import {
   repoCommands,
   runBacklogStage,
@@ -113,15 +112,21 @@ test("stageGroup gives a group stage's map of commands, a repo's own over the to
   });
 });
 
-test("repoCommands gives the seed pattern utop's test scopes in order, and its format and lint commands", () => {
-  assert.deepEqual(repoCommands(load(rawFixture(utopText('backlog.yaml'))), 'utop'), {
+test("repoCommands gives a repo's test scopes in the order of the file, and its format and lint commands", () => {
+  const stages = {
+    'repo.test': { test: { unit: 'run-unit', integration: 'run-integration', all: 'run-all' } },
+    'repo.format': 'run-format',
+    'repo.lint': 'run-lint',
+  };
+  const yaml = stringify({ color_scheme: 'mocha', language: 'en', repos: { r: { plugin_registry: { stages } } } });
+  assert.deepEqual(repoCommands(load(fixture({ 'backlog/backlog.yaml': yaml })), 'r'), {
     tests: [
-      { scope: 'unit', lines: ['go test ./...'] },
-      { scope: 'integration', lines: ['go test -tags integration ./...'] },
-      { scope: 'merge', lines: ['go test ./... && go test -tags integration ./...'] },
+      { scope: 'unit', lines: ['run-unit'] },
+      { scope: 'integration', lines: ['run-integration'] },
+      { scope: 'all', lines: ['run-all'] },
     ],
-    format: [{ lines: ['gofmt -w .'] }],
-    lint: [{ lines: ['go vet ./...'] }],
+    format: [{ lines: ['run-format'] }],
+    lint: [{ lines: ['run-lint'] }],
   });
 });
 
