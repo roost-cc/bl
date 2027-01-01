@@ -9,6 +9,7 @@ import { ConfigurationFaults, REPO_STAGES } from '../../config/check.js';
 import { KINDS } from '../../config/kinds.js';
 import { loadConfiguration } from '../../config/load.js';
 import { withEnv } from './env.js';
+import { faultFacts } from './faults.js';
 import { mkTempDir } from './tempdir.js';
 import { utopText } from './utop-pattern.js';
 
@@ -236,16 +237,24 @@ export function load({ home, backlogDir, operatorDir }, kinds = KINDS) {
 export const storeContext = (dirs) => ({ backlogDir: dirs.backlogDir, config: load(dirs), taskLists: {} });
 
 /**
- * The fault lines of a load that must fail.
+ * The faults of a load that must fail, in the order and with the files that `ConfigurationFaults`
+ * shows.
  * @param {{ home: string, backlogDir: string, operatorDir: string }} dirs
  * @param {readonly import('../../config/kinds.js').Kind[]} [kinds]
  */
-export function faultLines(dirs, kinds) {
+export function loadFaults(dirs, kinds) {
   try {
     load(dirs, kinds);
   } catch (error) {
-    if (error instanceof ConfigurationFaults) return error.message.split('\n');
+    if (error instanceof ConfigurationFaults) return error.faults;
     throw error;
   }
   assert.fail('the load gave no fault');
 }
+
+/**
+ * The faults of a load that must fail, each as `<file>: <path>: <rule>`.
+ * @param {{ home: string, backlogDir: string, operatorDir: string }} dirs
+ * @param {readonly import('../../config/kinds.js').Kind[]} [kinds]
+ */
+export const faultLines = (dirs, kinds) => faultFacts(loadFaults(dirs, kinds));

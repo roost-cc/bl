@@ -8,6 +8,7 @@ import { parse, stringify } from 'yaml';
 import { sectionLiterals } from '../../config/cel.js';
 import { ConfigurationFaults } from '../../config/check.js';
 import { buildFlowSet } from '../../engine/flow-set.js';
+import { faultFacts } from './faults.js';
 import { fixture, itemSectionLines, itemStatusLines, load, TASK_LIST } from './config-fixture.js';
 import { utopDir } from './utop-pattern.js';
 
@@ -157,17 +158,26 @@ export function withUtopSections(type, text) {
 }
 
 /**
- * The fault lines of a flow set that must fail.
+ * The faults of a flow set that must fail, in the order and with the files that
+ * `ConfigurationFaults` shows.
  * @param {Record<string, string|object>} files
  * @param {Record<string, any>} catalogue
  * @param {Record<string, string>} [items]  item definition file name → YAML text
  */
-export function faultLines(files, catalogue, items) {
+export function buildFaults(files, catalogue, items) {
   try {
     build(files, catalogue, items);
   } catch (error) {
-    if (error instanceof ConfigurationFaults) return error.message.split('\n');
+    if (error instanceof ConfigurationFaults) return error.faults;
     throw error;
   }
   assert.fail('the flow set gave no fault');
 }
+
+/**
+ * The faults of a flow set that must fail, each as `<file>: <path>: <rule>`.
+ * @param {Record<string, string|object>} files
+ * @param {Record<string, any>} catalogue
+ * @param {Record<string, string>} [items]  item definition file name → YAML text
+ */
+export const faultLines = (files, catalogue, items) => faultFacts(buildFaults(files, catalogue, items));

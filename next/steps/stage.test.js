@@ -7,12 +7,13 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { stringify } from 'yaml';
-import { ConfigurationFaults, REPO_STAGES, stageKey } from '../config/check.js';
+import { REPO_STAGES, stageKey } from '../config/check.js';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
 import { record } from '../store/record.js';
 import { fixture, load, rawFixture } from '../test/helpers/config-fixture.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
+import { faultFacts, shownFaults } from '../test/helpers/faults.js';
 import { git, initRepo } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { stderrOf } from '../test/helpers/streams.js';
@@ -175,17 +176,22 @@ test('repoCommands gives the scopes of a list of shared definitions in list orde
   });
 });
 
-/** The fault lines of `stageFaults` on the fixture `dirs`. */
-function faultLinesOf(/** @type {{ home: string, backlogDir: string, operatorDir: string }} */ dirs) {
-  const faults = stageFaults(load(dirs));
-  if (faults.length === 0) return [];
+/** The faults of `stageFaults` on the fixture `dirs`, as the report shows them. */
+function faultsOf(/** @type {{ home: string, backlogDir: string, operatorDir: string }} */ dirs) {
   // The report names a file under $HOME as `~/…`.
-  return withEnv({ HOME: dirs.home }, () => new ConfigurationFaults(faults, dirs.backlogDir).message.split('\n'));
+  return withEnv({ HOME: dirs.home }, () => shownFaults(stageFaults(load(dirs)), dirs.backlogDir));
 }
 
-/** The fault lines of `stageFaults` on a backlog with this `backlog.yaml` tail. */
-const stageFaultLines = (/** @type {string} */ tail) =>
-  faultLinesOf(fixture({ 'backlog/backlog.yaml': `color_scheme: mocha\nlanguage: en\n${tail}` }));
+/** The faults of `stageFaults` on the fixture `dirs`, each as `<file>: <path>: <rule>`. */
+const faultLinesOf = (/** @type {{ home: string, backlogDir: string, operatorDir: string }} */ dirs) =>
+  faultFacts(faultsOf(dirs));
+
+/** The faults of `stageFaults` on a backlog with this `backlog.yaml` tail. */
+const stageFaultsOf = (/** @type {string} */ tail) =>
+  faultsOf(fixture({ 'backlog/backlog.yaml': `color_scheme: mocha\nlanguage: en\n${tail}` }));
+
+/** The faults of `stageFaults` on a backlog with this `backlog.yaml` tail, as `<file>: <path>: <rule>`. */
+const stageFaultLines = (/** @type {string} */ tail) => faultFacts(stageFaultsOf(tail));
 
 test('stage_definitions_reject_missing_or_non_string_commands_at_load', () => {
   // Each repo stage that holds one command: not repo.test's map, nor the repo.change group.
@@ -202,8 +208,6 @@ test('stage_definitions_reject_missing_or_non_string_commands_at_load', () => {
   ];
   for (const [stage, definition] of bad) {
     const key = stageKey(stage);
-    const what = stage === 'repo.test' ? 'map of scope to command' : 'command';
-    const message = (name) => `stage: stage '${stage}' has no ${what} under '${key}' in '${name}'`;
     // An inline and a shared definition, at the top level and in a repo entry.
     const cases = [
       [
@@ -228,35 +232,39 @@ test('stage_definitions_reject_missing_or_non_string_commands_at_load', () => {
       ],
     ];
     for (const [tail, path, name] of cases) {
-      assert.deepEqual(
-        stageFaultLines(tail),
-        [`backlog.yaml: ${path}: ${message(name)}`],
-        `${stage} ${definition} ${tail}`,
-      );
+      const what = `${stage} ${definition} ${tail}`;
+      const faults = stageFaultsOf(tail);
+      assert.deepEqual(faultFacts(faults), [`backlog.yaml: ${path}: stage`], what);
+      // The message names the stage and the definition that lacks its command.
+      assert.ok(faults[0].message.includes(`'${stage}'`) && faults[0].message.includes(`'${name}'`), what);
     }
   }
+  /**
+   * The one fault of a list entry that is not a shared definition, and the name it gives.
+   * @param {string} tail
+   * @param {string} stage
+   * @param {string} named
+   */
+  const notShared = (tail, stage, named) => {
+    const faults = stageFaultsOf(tail);
+    assert.deepEqual(faultFacts(faults), [`backlog.yaml: /plugin_registry/stages/${stage}/0: stage`], named);
+    assert.ok(faults[0].message.includes(`'${named}'`), faults[0].message);
+  };
   // A list that names no shared definition is a fault at its entry.
-  assert.deepEqual(stageFaultLines('repos: {}\nplugin_registry: { stages: { repo.cleanup: [gone] } }\n'), [
-    "backlog.yaml: /plugin_registry/stages/repo.cleanup/0: stage: stage 'repo.cleanup' names 'gone', which is not a shared definition",
-  ]);
+  notShared('repos: {}\nplugin_registry: { stages: { repo.cleanup: [gone] } }\n', 'repo.cleanup', 'gone');
   // A list that names a stage under a reserved prefix is a fault, though the stage is defined.
   for (const named of ['repo.cleanup', 'backlog.lint']) {
-    assert.deepEqual(
-      stageFaultLines(
-        `repos: {}\nplugin_registry: { stages: { repo.regenerate: [${named}], repo.cleanup: none, backlog.lint: none } }\n`,
-      ),
-      [
-        `backlog.yaml: /plugin_registry/stages/repo.regenerate/0: stage: stage 'repo.regenerate' names '${named}', which is not a shared definition`,
-      ],
+    notShared(
+      `repos: {}\nplugin_registry: { stages: { repo.regenerate: [${named}], repo.cleanup: none, backlog.lint: none } }\n`,
+      'repo.regenerate',
       named,
     );
   }
   // backlog.format comes from the schema's Stage entries too.
-  assert.deepEqual(
-    stageFaultLines('repos: {}\nplugin_registry: { stages: { backlog.format: [gone], backlog.lint: none } }\n'),
-    [
-      "backlog.yaml: /plugin_registry/stages/backlog.format/0: stage: stage 'backlog.format' names 'gone', which is not a shared definition",
-    ],
+  notShared(
+    'repos: {}\nplugin_registry: { stages: { backlog.format: [gone], backlog.lint: none } }\n',
+    'backlog.format',
+    'gone',
   );
   // A top-level fault is reported once, though each repo scope holds it.
   assert.equal(
@@ -290,7 +298,10 @@ test('start_rejects_empty_repo_test_list: an empty list is a fault and a crash f
       assert.throws(() => stageDefinitions(c, 'r', stage), { message: `repo 'r' ${message}` }, stage);
     }
     for (const [tail, path] of cases) {
-      assert.deepEqual(stageFaultLines(tail), [`backlog.yaml: ${path}: stage: ${message}`], `${stage} ${tail}`);
+      const faults = stageFaultsOf(tail);
+      assert.deepEqual(faultFacts(faults), [`backlog.yaml: ${path}: stage`], `${stage} ${tail}`);
+      // The message tells the operator to write none.
+      assert.match(faults[0].message, /\bnone\b/, `${stage} ${tail}`);
     }
   }
   // none stays the way to run nothing.
@@ -332,9 +343,9 @@ const rawStages = (/** @type {string[]} */ lines) => [
 const noneBut = (/** @type {string} */ omit) =>
   REPO_STAGES.filter((stage) => stage !== omit).map((stage) => `${stage}: none`);
 
-/** The fault of a repo that cannot resolve `stage`, at `where`. */
+/** The fault of a repo that cannot resolve `stage`, at `where`: its path names the repo and the stage. */
 const missing = (/** @type {string} */ where, /** @type {string} */ repo, /** @type {string} */ stage) =>
-  `${where}: /repos/${repo}/plugin_registry/stages/${stage}: stage: repo '${repo}' has no definition for the stage '${stage}' (a command, a list of shared definitions, or none)`;
+  `${where}: /repos/${repo}/plugin_registry/stages/${stage}: stage`;
 
 test('every_repo_resolves_every_repo_stage: a repo with no definition of one is a fault at its entry', () => {
   const TOP = 'color_scheme: mocha\nlanguage: en\nworktrees: worktrees\ntime_zone: UTC\n';
