@@ -9,9 +9,40 @@
  * imports it: the test then counts only the listeners of `bl`.
  */
 
+import { waitUntil } from './wait-until.js';
+
 process.report.reportOnSignal = false;
 
 /** Send SIGUSR2 to this process. */
 export function sendUsr2() {
   process.kill(process.pid, 'SIGUSR2');
+}
+
+/**
+ * Count the passes of a step that runs in this process and waits with `waitForWake` between two
+ * passes, as `run_children` does, until the test `t` ends. Each wait adds a SIGUSR2 listener, so
+ * the count is the number of waits that started. A listener of the test's own stays while the
+ * test runs, so a SIGUSR2 that comes between two waits does not end the process.
+ * @param {import('node:test').TestContext} t
+ * @returns {{ another: () => Promise<true> }}  `another()` waits until the step waits, wakes it
+ *   with SIGUSR2, and resolves once its next pass has run and it waits again
+ */
+export function stepPasses(t) {
+  const nothing = () => {};
+  process.on('SIGUSR2', nothing);
+  t.after(() => process.off('SIGUSR2', nothing));
+  const on = process.on;
+  let waits = 0;
+  t.mock.method(process, 'on', (/** @type {string} */ event, /** @type {(...args: any[]) => void} */ listener) => {
+    if (event === 'SIGUSR2') waits += 1;
+    return on.call(process, event, listener);
+  });
+  return {
+    another: async () => {
+      await waitUntil(() => (process.listenerCount('SIGUSR2') > 1 ? true : undefined), 'a wait of the step');
+      const before = waits;
+      sendUsr2();
+      return waitUntil(() => (waits > before ? true : undefined), 'one more pass of the step');
+    },
+  };
 }
