@@ -55,14 +55,14 @@ export const TRAILER = Object.freeze({ item: 'Bl-Item', flow: 'Bl-Flow', step: '
 
 /**
  * Commit `paths` in one commit with `message` and one trailer for each of
- * `trailers`, in their order. Throws, and leaves `main`, the index
- * and the files as they were, when the backlog is not a git repo of its own,
- * when its `HEAD` is on no branch, when another process holds the main sync lock past its wait, when
- * `refusals` refuses a file under `paths`, when a git command that builds the
- * commit fails, when the new tree, or `HEAD` when nothing changed, holds
- * another text for a file of `checked` (the error has the code `ECHANGED`),
- * or when `main` moved while bl committed. Gives the new commit, or null when
- * the paths hold what `HEAD` holds and nothing was committed. Once
+ * `trailers`, in their order. Throws, and leaves `main`, the index and the
+ * files as they were, when the backlog is not a git repo of its own, when its
+ * `HEAD` is on no branch, when another process holds the main sync lock past
+ * its wait, when `refusals` refuses a file under `paths`, when a git command
+ * that builds the commit fails, when the new tree, or `HEAD` when nothing
+ * changed, holds another text for a file of `checked` (the error has the code
+ * `ECHANGED`), or when `main` moved while bl committed. Gives the new commit,
+ * or null when the paths hold what `HEAD` holds and nothing was committed. Once
  * `update-ref` moved `main`, it never throws: when the index entries of
  * `paths` cannot be set to the commit, or when its temporary index cannot be
  * removed, it warns and gives the commit. When `update-ref` failed in a way
@@ -112,10 +112,9 @@ export async function commitPaths(root, paths, message, trailers, checked = new 
  * goes up as it is. When the tree is the tree of `HEAD`, it makes no commit,
  * calls `beforeMove(HEAD)` and gives null. It throws as `commitPaths` does
  * when the backlog is not a git repo of its own or its `HEAD` is on no
- * branch, when the main sync lock
- * times out, when a git command that builds the commit fails, or when `main`
- * moved while bl committed; and with the code `EUNCERTAIN` when `bl` cannot
- * know whether `main` moved.
+ * branch, when the main sync lock times out, when a git command that builds
+ * the commit fails, or when `main` moved while bl committed; and with the code
+ * `EUNCERTAIN` when `bl` cannot know whether `main` moved.
  *
  * @param {string} root  the backlog's root
  * @param {ReadonlyMap<string, string>} texts  backlog-relative path → text, at least one
@@ -141,7 +140,8 @@ export async function commitTexts(root, texts, message, trailers, beforeMove) {
  * its own whose `HEAD` is on a branch. `fn` gets the ref of that branch and
  * moves that ref, not `HEAD`: a `HEAD` that a person detaches after this check
  * then does not take the commit off the branch. Throws when the lock times
- * out, and when `HEAD` is detached; the error names the backlog and `git status`.
+ * out, and when `HEAD` is detached; the error names the backlog and `git
+ * status`.
  * @template T
  * @param {string} root
  * @param {(ref: string) => T} fn
