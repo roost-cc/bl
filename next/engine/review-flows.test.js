@@ -11,7 +11,7 @@ import { STEPS } from '../steps/index.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
-import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { flowChildUnderPty } from '../test/helpers/flow-child-run.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
@@ -26,15 +26,22 @@ const CATALOGUE = { ...UTOP_STEPS, ...STEPS };
 const NO_TERMINAL = '/nonexistent/tty';
 
 /**
- * A uTop backlog whose features have a Deferred section, with the fixture's notification texts,
- * and feature F-1, its own work unit, with `state`.
+ * A copy of its own of a uTop backlog whose features have a Deferred section, with the fixture's
+ * notification texts, which the file builds once.
+ */
+const deferring = copies(() =>
+  engineBacklog({}, 'repos: {}\n', CATALOGUE, {
+    'config/templates/en.yaml': utopText('config/templates/en.yaml'),
+    'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}sections:\n  - { name: Deferred, initial: None. }\n`,
+  }),
+);
+
+/**
+ * A copy of the backlog of `deferring` with feature F-1, its own work unit, with `state`.
  * @param {Record<string, unknown>} state
  */
 async function feature(state) {
-  const ctx = engineBacklog({}, 'repos: {}\n', CATALOGUE, {
-    'config/templates/en.yaml': utopText('config/templates/en.yaml'),
-    'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}sections:\n  - { name: Deferred, initial: None. }\n`,
-  });
+  const ctx = deferring();
   const [id] = await createItems(ctx, [{ type: 'feature', state }]);
   return { ctx, id };
 }

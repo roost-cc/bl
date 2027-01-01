@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { record } from '../store/record.js';
 import { storeWrite } from '../store/write.js';
-import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { git } from '../test/helpers/git.js';
 import { engineRecord } from './conditions.js';
 import { postConditions, stepGate, statusGate } from './gates.js';
@@ -20,6 +20,21 @@ const setStatuses = (ctx, statuses) =>
     for (const [id, status] of Object.entries(statuses)) w.state(id, { status, ...IDLE });
   });
 
+/** A copy of its own of the uTop backlog with no items, which the file builds once. */
+const bare = copies(() => engineBacklog());
+
+/** A copy of its own of a backlog with S-1 `implemented` and its open task children T-1 and T-2. */
+const twoOpenTasks = copies(async () => {
+  const ctx = bare();
+  await createItems(ctx, [
+    { type: 'story', state: { status: 'implemented', ...IDLE } },
+    { type: 'task', state: { status: 'draft', ...IDLE } },
+    { type: 'task', state: { status: 'draft', ...IDLE } },
+  ]);
+  await setGraph(ctx, 'containment', { 'T-1': { parent: 'S-1' }, 'T-2': { parent: 'S-1' } });
+  return ctx;
+});
+
 /** The backlog's HEAD and every changed, new or ignored file. */
 const snapshot = (ctx) => ({
   head: git(ctx.backlogDir, 'rev-parse', 'HEAD'),
@@ -27,7 +42,7 @@ const snapshot = (ctx) => ({
 });
 
 test("the status gate of done fails while a task child is open, with the flow's one entry, and passes when every task is closed", async () => {
-  const ctx = engineBacklog();
+  const ctx = bare();
   await createItems(ctx, [
     { type: 'story', state: { status: 'implemented', ...IDLE } },
     { type: 'task', state: { status: 'draft', ...IDLE } },
@@ -47,13 +62,7 @@ test("the status gate of done fails while a task child is open, with the flow's 
 });
 
 test('a failing children gate names every child that does not meet its condition, in the order of children()', async () => {
-  const ctx = engineBacklog();
-  await createItems(ctx, [
-    { type: 'story', state: { status: 'implemented', ...IDLE } },
-    { type: 'task', state: { status: 'draft', ...IDLE } },
-    { type: 'task', state: { status: 'draft', ...IDLE } },
-  ]);
-  await setGraph(ctx, 'containment', { 'T-1': { parent: 'S-1' }, 'T-2': { parent: 'S-1' } });
+  const ctx = await twoOpenTasks();
   assert.deepEqual(
     (await statusGate(ctx, recordOf(ctx, 'S-1'), 'done')).map(({ text }) => text),
     ['children("task").all(c, c.closed) (T-1, T-2)'],
@@ -61,13 +70,7 @@ test('a failing children gate names every child that does not meet its condition
 });
 
 test('a children gate whose condition throws for one child and is false for another fails with its plain text', async () => {
-  const ctx = engineBacklog();
-  await createItems(ctx, [
-    { type: 'story', state: { status: 'implemented', ...IDLE } },
-    { type: 'task', state: { status: 'draft', ...IDLE } },
-    { type: 'task', state: { status: 'draft', ...IDLE } },
-  ]);
-  await setGraph(ctx, 'containment', { 'T-1': { parent: 'S-1' }, 'T-2': { parent: 'S-1' } });
+  const ctx = await twoOpenTasks();
   // T-1 gives false; T-2 throws (no such key), which all() absorbs, but filter() would not.
   const condition = 'children("task").all(c, c.item_id == "T-1" ? false : c.attributes.nokey == "x")';
   const story = recordOf(ctx, 'S-1');
@@ -78,7 +81,7 @@ test('a children gate whose condition throws for one child and is false for anot
 });
 
 test('a dependency entry under the target status fails while its expression is false over the named item', async () => {
-  const ctx = engineBacklog();
+  const ctx = bare();
   await createItems(ctx, [
     { type: 'story', state: { status: 'ready_for_merge', ...IDLE } },
     { type: 'story', state: { status: 'in_progress', ...IDLE } },
@@ -107,7 +110,7 @@ test('a dependency entry under the target status fails while its expression is f
 });
 
 test("the status gate gives the flow's failing entries, then the dependency entries", async () => {
-  const ctx = engineBacklog();
+  const ctx = bare();
   await createItems(ctx, [
     { type: 'story', state: { status: 'merged', ...IDLE } },
     { type: 'task', state: { status: 'draft', ...IDLE } },

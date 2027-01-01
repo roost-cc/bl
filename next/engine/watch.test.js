@@ -32,7 +32,7 @@ import { existingItem } from '../store/items.js';
 import { LOG, readJsonl } from '../store/jsonl.js';
 import { storeWrite } from '../store/write.js';
 import { replaceBuiltin } from '../test/helpers/dir-reads.js';
-import { createItems, definedSteps, engineBacklog } from '../test/helpers/engine-backlog.js';
+import { copies, createItems, definedSteps, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { appendToTranscript, codexSessionEnded, sayInTranscript, withoutAt } from '../test/helpers/follow.js';
 import { commitFile, git, initRepo } from '../test/helpers/git.js';
@@ -243,14 +243,21 @@ test('watchItem stops the follow when state.json clears the session, and follows
   ]);
 });
 
+/** A copy of its own of a backlog with a codex profile `worker` and the story S-1, which the file builds once. */
+const codexStory = copies(async () => {
+  const ctx = engineBacklog({}, undefined, undefined, { 'config/agents.yaml': 'worker: { adapter: codex }\n' });
+  await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  return ctx;
+});
+
 // A headless codex session's events outlive its session directory.
 for (const [name, exit] of /** @type {const} */ ([
   ['succeeds', 0],
   ['fails', 2],
 ])) {
   test(`watchItem_keeps_codex_events_when_session_directory_is_removed_before_poll: a session that ${name}, then the item's next session`, async () => {
-    const ctx = engineBacklog({}, undefined, undefined, { 'config/agents.yaml': 'worker: { adapter: codex }\n' });
-    const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+    const ctx = await codexStory();
+    const id = 'S-1';
     const setState = (/** @type {string} */ box, /** @type {string} */ session) =>
       storeWrite(ctx, { message: 'chore: state' }, (w) =>
         w.state(id, { status: 'draft', run: `active: ${box}`, session: { box, profile: 'worker', id: session } }),

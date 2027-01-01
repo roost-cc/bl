@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { hostname } from 'os';
 import { itemLockPath } from '../lib/lock.js';
 import { storeWrite } from '../store/write.js';
-import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { childStates, pickOrder } from './children.js';
 
@@ -13,13 +13,16 @@ const BOX = 'prepare';
 const RUN = { type: 'story', entry: 'run', until: 'implemented' };
 const story = (/** @type {Record<string, unknown>} */ state) => ({ type: 'story', state: { run: 'idle', ...state } });
 
+/** A copy of its own of the uTop backlog with no items, which the file builds once. */
+const bare = copies(() => engineBacklog());
+
 /**
- * A backlog whose F-1 holds the stories `stories` (S-1, S-2, … in order), and
+ * A copy of the backlog whose F-1 holds the stories `stories` (S-1, S-2, … in order), and
  * whose F-2 holds one more refined story after them.
  * @param {Array<ReturnType<typeof story>>} stories
  */
 async function backlog(stories) {
-  const ctx = engineBacklog();
+  const ctx = bare();
   await createItems(ctx, [
     { type: 'feature', state: { status: 'in_progress', run: 'active: deliver_stories', host: hostname() } },
     { type: 'feature', state: { status: 'in_progress', run: 'idle' } },

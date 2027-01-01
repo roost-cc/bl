@@ -12,7 +12,7 @@ import { LOG, readJsonl } from '../store/jsonl.js';
 import { existingItem } from '../store/items.js';
 import { record } from '../store/record.js';
 import { storeWrite } from '../store/write.js';
-import { createItems, setGraph } from '../test/helpers/engine-backlog.js';
+import { copies, createItems, setGraph } from '../test/helpers/engine-backlog.js';
 import { fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { faultLines, build, buildLoaded, TASK_SUPERSEDE } from '../test/helpers/flow-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
@@ -97,20 +97,27 @@ const TASK_ITEM = [
 ].join('\n');
 
 /**
- * A uTop backlog with `FEATURE_FLOW` and `TASK_FLOW`, the feature F-1, and the children `specs`
- * of F-1: a story's unit, a task's parent.
- * @param {Array<{ type: string, state: Record<string, unknown> }>} specs
+ * A copy of its own of a uTop backlog with `FEATURE_FLOW` and `TASK_FLOW` and the feature F-1,
+ * which the file builds once.
  */
-async function backlog(specs) {
+const withFeature = copies(async () => {
   const ctx = utopBacklog({
     flows: { 'feature.yaml': FEATURE_FLOW, 'task.yaml': TASK_FLOW },
     catalogue: CATALOGUE,
     files: { 'config/items/task.yaml': TASK_ITEM },
   });
-  const [, ...ids] = await createItems(ctx, [
-    { type: 'feature', state: { status: 'in_progress', run: 'idle' } },
-    ...specs,
-  ]);
+  await createItems(ctx, [{ type: 'feature', state: { status: 'in_progress', run: 'idle' } }]);
+  return ctx;
+});
+
+/**
+ * A copy of a uTop backlog with `FEATURE_FLOW` and `TASK_FLOW`, the feature F-1, and the children `specs`
+ * of F-1: a story's unit, a task's parent.
+ * @param {Array<{ type: string, state: Record<string, unknown> }>} specs
+ */
+async function backlog(specs) {
+  const ctx = await withFeature();
+  const ids = await createItems(ctx, specs);
   await setGraph(
     ctx,
     'containment',

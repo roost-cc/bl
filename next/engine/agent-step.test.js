@@ -13,7 +13,7 @@ import { repoContexts } from '../steps/worktrees.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { fixtureText, itemStatusLines } from '../test/helpers/config-fixture.js';
-import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
+import { contextCopies, copies, createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { failSessionRemoval } from '../test/helpers/fail-session-removal.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
@@ -80,6 +80,9 @@ async function task(
   return { ctx, id };
 }
 
+/** A copy of the backlog of `task()`. */
+const taskCopy = contextCopies(() => task());
+
 /**
  * Run the task's `run` entry once with replay on `scriptPath`, the variables `env` over replay's,
  * and give its result or its crash.
@@ -112,14 +115,14 @@ test('a headless agent box on replay gets the rendered prompt and takes the scri
     ['success', 'done'],
     ['failure', 'superseded'],
   ]) {
-    const { ctx, id } = await task();
+    const { ctx, id } = await taskCopy();
     const result = await run(ctx, id, script(rendered, `{ outcome: ${outcome}, summary: done }`));
     assert.deepEqual(result, { ended: 'stop', status, outcome }, outcome);
   }
 });
 
 test("the box's commit holds one usage entry: the box path, the profile name and zero tokens", async () => {
-  const { ctx, id } = await task();
+  const { ctx, id } = await taskCopy();
   await run(ctx, id, script('Work', '{ outcome: success, summary: done }'));
   assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `${id}: first success`);
   const [entry, ...rest] = usageAtHead(ctx, id);
@@ -138,7 +141,7 @@ test("the box's commit holds one usage entry: the box path, the profile name and
 
 test("a result that fails the box's schema is a crash whose message holds ajv's error path", async () => {
   // replay checks the result against the schema bl gives it, and writes none that fails.
-  const refused = await task();
+  const refused = await taskCopy();
   const crash = await run(refused.ctx, refused.id, script('Work', '{ outcome: success, summary: 5 }'));
   assert.equal(crash.name, 'FlowCrash');
   assert.match(crash.message, /^first: no entry of agents gave a valid result: replay: replay exited 1: .*\/summary/);
@@ -235,13 +238,19 @@ test("worktree_clean() and worktree_unchanged() as post-conditions of an agent b
   const backlogYaml = "repos: { a: {} }\nplugin_registry: { stages: { repo.pre-agent: 'true' } }\n";
   const add = "run: [sh, -c, 'echo x > new']";
   const commit = 'run: [git, commit, -q, --allow-empty, -m, wip]';
+  const withAfter = Object.fromEntries(
+    ['worktree_clean()', 'worktree_unchanged()'].map((after) => [
+      after,
+      contextCopies(() => task(`${HEADLESS}, after: ['${after}']`, { backlogYaml })),
+    ]),
+  );
   for (const [after, turns, outcome] of [
     ['worktree_clean()', [add], 'failure'],
     ['worktree_clean()', [commit], 'success'],
     ['worktree_unchanged()', [commit], 'failure'],
     ['worktree_unchanged()', [], 'success'],
   ]) {
-    const { ctx, id } = await task(`${HEADLESS}, after: ['${after}']`, { backlogYaml });
+    const { ctx, id } = await withAfter[after]();
     const repos = [tempRepo('a')];
     const scriptPath = script('Work', '{ outcome: success, summary: done }', /** @type {string[]} */ (turns));
     const result = await run(ctx, id, scriptPath, { repoContexts: () => repos });
@@ -367,6 +376,9 @@ async function fixFeature(
   return { ctx, id, dir: itemDir(ctx, id).path };
 }
 
+/** A copy of the backlog of `fixFeature()`. */
+const fixCopy = contextCopies(() => fixFeature());
+
 /** A result with the answers `answers`, each `[id, answer, reason]`, as JSON text, which YAML reads as it is. */
 const answersResult = (/** @type {string} */ outcome, /** @type {string[][]} */ answers) =>
   JSON.stringify({ outcome, answers: answers.map(([id, answer, reason]) => ({ id, answer, reason })) });
@@ -376,7 +388,7 @@ const statesAt = (/** @type {any} */ ctx, /** @type {string} */ rev, /** @type {
   JSON.parse(fileAt(ctx, rev, `${dir}/findings.json`)).map((/** @type {any} */ f) => `${f.id} ${f.state}`);
 
 test("a result: answers box commits each answer as the finding's state and a change.md block before the box's commit, and fix's post-condition passes", async () => {
-  const { ctx, id, dir } = await fixFeature();
+  const { ctx, id, dir } = await fixCopy();
   const answers = answersResult('success', [
     ['R1-1', 'fixed', 'the footer formats in UTC'],
     ['R1-2', 'rejected', "the list can't be empty,\nby its schema"],
@@ -400,7 +412,7 @@ test("a result: answers box commits each answer as the finding's state and a cha
 });
 
 test('an answer to an id that was not open when the step started is not applied, and the note names it', async () => {
-  const { ctx, id, dir } = await fixFeature();
+  const { ctx, id, dir } = await fixCopy();
   const answers = answersResult('success', [
     ['R1-1', 'fixed', 'UTC'],
     ['R1-2', 'fixed', 'tested'],
@@ -420,7 +432,7 @@ test('a success that leaves R1-2 unanswered resumes the same session once with u
     [answersResult('success', [['R1-2', 'fixed', 'tested']]), { status: 'done', outcome: 'success' }],
     [answersResult('success', []), { status: 'superseded', outcome: 'failure' }],
   ]) {
-    const { ctx, id, dir } = await fixFeature();
+    const { ctx, id, dir } = await fixCopy();
     const scriptPath = scriptOf([
       ['^Fix \\S+\\n$', [`result: ${answersResult('success', [['R1-1', 'fixed', 'UTC']])}`]],
       ['^Fix \\S+ unanswered R1-2\\n$', [`result: ${second}`]],
@@ -465,7 +477,7 @@ test('a success that leaves R1-2 unanswered, when the box keeps no session, is f
     run: (/** @type {any} */ ctx, /** @type {any} */ args) =>
       STEPS.agent.run({ ...ctx, session: async () => {} }, args),
   };
-  const { ctx, id, dir } = await fixFeature();
+  const { ctx, id, dir } = await fixCopy();
   const answers = answersResult('success', [['R1-1', 'fixed', 'UTC']]);
   const { value: result, chunks } = await stderrOfAsync(() =>
     run(ctx, id, script('^Fix \\S+\\n$', answers), { catalogue: { ...CATALOGUE, agent: noIds } }),
@@ -500,8 +512,9 @@ test('a given finding that the operator deferred while the session ran is not un
       'success',
     ],
   ]);
+  const listed = contextCopies(() => fixFeature(prompt));
   for (const [why, deferred, result, resume, outcome] of rows) {
-    const { ctx, id } = await fixFeature(prompt);
+    const { ctx, id } = await listed();
     const racing = {
       ...STEPS.agent,
       run: async (/** @type {any} */ step, /** @type {any} */ args) => {
@@ -571,6 +584,15 @@ async function triageFeature(
   return ctx;
 }
 
+/**
+ * A copy of the backlog of `triageFeature(kind)`, for each kind. A test that checks the file that a
+ * fault names builds its own: a copy's flow set names the files of the backlog it was copied from.
+ */
+const triageCopy = {
+  triage: copies(() => triageFeature('triage')),
+  triage_resolution: copies(() => triageFeature('triage_resolution')),
+};
+
 /** The item's index.md in the work tree. */
 const documentOf = (/** @type {any} */ ctx, /** @type {string} */ id) =>
   readFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'index.md'), 'utf8');
@@ -599,7 +621,7 @@ test('triageResult keeps each value exactly: a quote or a line break in a reason
 });
 
 test('a result: triage box commits a Triage proposals block and changes no section; a choice outside choices is failure that names it', async () => {
-  const ctx = await triageFeature('triage');
+  const ctx = await triageCopy.triage();
   const before = documentOf(ctx, 'F-1');
   const proposals = triageResult('proposals', [
     [1, 'drop', null, 'the list is short'],
@@ -622,7 +644,7 @@ test('a result: triage box commits a Triage proposals block and changes no secti
     ].join('\n'),
   );
 
-  const refused = await triageFeature('triage');
+  const refused = await triageCopy.triage();
   const defer = triageResult('proposals', [[2, 'defer', null, 'later']]);
   const { value, chunks } = await stderrOfAsync(() => run(refused, 'F-1', script('^Triage', defer)));
   assert.deepEqual(value, { ended: 'stop', status: 'superseded', outcome: 'failure' });
@@ -650,7 +672,7 @@ test('an override of with.section that the type does not define is refused befor
     );
     assert.equal(git(refused.backlogDir, 'rev-parse', 'HEAD'), head, `${kind}: no commit`);
     // Deferred is a section of the type: the override is taken, and a document without it has no bullet.
-    const ctx = await triageFeature(/** @type {'triage'|'triage_resolution'} */ (kind));
+    const ctx = await triageCopy[/** @type {'triage'|'triage_resolution'} */ (kind)]();
     editDocument(ctx, 'F-1', (text) => text.replace(/^## Deferred\n(?:(?!## ).*\n)*/m, ''));
     const result = await run(ctx, 'F-1', none, { overrides: [{ sets: 'section', value: 'Deferred' }] });
     assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' }, kind);
@@ -665,7 +687,9 @@ test('an override that sets result: triage or triage_resolution on a box with no
   ]) {
     const typed = /** @type {'triage'|'triage_resolution'} */ (kind);
     // The configured box has neither result nor section; its schema and choices fit the kind.
+    // A refusal that names the flow file needs a backlog of its own; the other runs take a copy.
     const bare = () => triageFeature(typed, undefined, '');
+    const bareCopy = copies(bare);
     const result = { sets: 'result', value: kind };
     for (const entries of [[], [[1, 'drop', null, 'the list is short']]]) {
       const refused = await bare();
@@ -677,13 +701,13 @@ test('an override that sets result: triage or triage_resolution on a box with no
       assert.equal(git(refused.backlogDir, 'rev-parse', 'HEAD'), head, `${kind}, ${entries.length} entries: no commit`);
     }
     // Another override sets a defined section, here absent from the document: the box runs the kind.
-    const ctx = await bare();
+    const ctx = await bareCopy();
     editDocument(ctx, 'F-1', (text) => text.replace(/^## Deferred\n(?:(?!## ).*\n)*/m, ''));
     const none = script('^Triage F-1\\n$', triageResult(key, []));
     const ran = await run(ctx, 'F-1', none, { overrides: [result, { sets: 'section', value: 'Deferred' }] });
     assert.deepEqual(ran, { ended: 'stop', status: 'done', outcome: 'success' }, kind);
     // An override of an undefined section is refused as well, whatever sets the kind.
-    const missing = await bare();
+    const missing = await bareCopy();
     const head = git(missing.backlogDir, 'rev-parse', 'HEAD');
     const error = await run(missing, 'F-1', none, { overrides: [result, { sets: 'section', value: 'Missing' }] });
     assert.ok(error instanceof ConfigurationFaults, `${kind}: Missing`);
@@ -692,7 +716,7 @@ test('an override that sets result: triage or triage_resolution on a box with no
 });
 
 test('a result: triage_resolution box applies drop, carry and create in one commit, ticks every bullet, and passes its post-condition', async () => {
-  const ctx = await triageFeature('triage_resolution');
+  const ctx = await triageCopy.triage_resolution();
   const resolutions = triageResult('resolutions', [
     [1, 'drop', null, 'the list is short'],
     [2, 'carry:Acceptance Criteria', 'S-2', 'S-2 splits it'],
@@ -740,7 +764,7 @@ test('a result: triage_resolution box applies drop, carry and create in one comm
 });
 
 test('two create:story resolutions may name one story, also a closed one that the triage did not create', async () => {
-  const ctx = await triageFeature('triage_resolution');
+  const ctx = await triageCopy.triage_resolution();
   await storeWrite(ctx, { message: 'chore: S-1 is done' }, (w) => w.state('S-1', { status: 'done', run: 'idle' }));
   const resolutions = triageResult('resolutions', [
     [1, 'drop', null, 'short'],
@@ -756,7 +780,7 @@ test('text that bl writes into a bullet becomes one line: a wrapped bullet, and 
   // Each Deferred bullet wraps over two lines.
   const wrapped = ['cache the list\n  between requests', 'split the\n  module', 'add a dark theme\n  for the night'];
   const injected = 'short\n\n## Notes\n\n- [ ] injected';
-  const ctx = await triageFeature('triage_resolution');
+  const ctx = await triageCopy.triage_resolution();
   await storeWrite(ctx, { message: 'chore: wrapped' }, (w) =>
     w.set('F-1', 'Deferred', wrapped.map((text) => `- [ ] ${text}`).join('\n')),
   );
@@ -794,6 +818,9 @@ test('text that bl writes into a bullet becomes one line: a wrapped bullet, and 
 });
 
 test('a carry to a type that lacks the section or with no target, a create with no target, an unknown one or one of another type, or a choice bl does not know, changes nothing and is failure with the error', async () => {
+  const withDefer = copies(() =>
+    triageFeature('triage_resolution', "[drop, 'carry:Acceptance Criteria', 'create:story', defer]"),
+  );
   for (const [entry, error] of /** @type {const} */ ([
     [
       [3, 'carry:Acceptance Criteria', 'T-1', 'T-1 holds it'],
@@ -813,7 +840,7 @@ test('a carry to a type that lacks the section or with no target, a create with 
       "first: bullet 3 has the choice 'create:story', but its target T-1 is a task\n",
     ],
   ])) {
-    const ctx = await triageFeature('triage_resolution', "[drop, 'carry:Acceptance Criteria', 'create:story', defer]");
+    const ctx = await withDefer();
     const before = documentOf(ctx, 'F-1');
     const carried = documentOf(ctx, 'S-2');
     const head = git(ctx.backlogDir, 'rev-parse', 'HEAD');
@@ -849,7 +876,7 @@ test('a triage_resolution whose bullet the section changed while the session ran
       'first: checkbox 1 in section "Deferred" is no longer the open "cache the list": the section changed\n',
     ],
   ])) {
-    const ctx = await triageFeature('triage_resolution');
+    const ctx = await triageCopy.triage_resolution();
     // The operator edits the section after the box read the record, before its result commits.
     const racing = {
       ...STEPS.agent,
@@ -885,7 +912,7 @@ const CRASHING = {
 
 test('a box that crashed after its result commit is resumed with the kept step result: no session, nothing applied twice (review_result_retry_is_idempotent)', async () => {
   // The resume does not look at the kind of result; triage_resolution's would make an item twice.
-  const ctx = await triageFeature('triage_resolution');
+  const ctx = await triageCopy.triage_resolution();
   const id = 'F-1';
   const resolutions = triageResult('resolutions', [
     [1, 'drop', null, 'short'],
@@ -930,13 +957,17 @@ test('a resume that would stop before the step keeps the applied result: the ste
       {},
     ],
   ];
-  for (const [why, extra, env] of rows) {
+  const feature = contextCopies(async () => {
     const flow = taskFlow(FINDINGS_BOX).replace('  task:', '  feature:');
     const base = engineBacklog({ 'feature.yaml': flow }, 'repos: {}\n', CATALOGUE, {
       'config/prompts/work.md': 'Work {{item_id}}\n',
     });
     const ctx = { ...base, bl: async (/** @type {string} */ line) => `[${line}]` };
     const [id] = await createItems(ctx, [{ type: 'feature', state: ROUND_2 }]);
+    return { ctx, id };
+  });
+  for (const [why, extra, env] of rows) {
+    const { ctx, id } = await feature();
     const crash = await run(ctx, id, script('Work', TWO_FINDINGS), { catalogue: { ...CATALOGUE, agent: CRASHING } });
     assert.equal(crash.name, 'FlowCrash', why);
     const crashed = git(ctx.backlogDir, 'rev-parse', 'HEAD');
@@ -1021,7 +1052,7 @@ test('every end of a step after a result commit is kept, and a crash in the resu
   ];
   for (const [why, scriptPath, agent, note] of rows) {
     stages = 0;
-    const { ctx, id, dir } = await fixFeature();
+    const { ctx, id, dir } = await fixCopy();
     const crash = await run(ctx, id, scriptPath, { catalogue: { ...CATALOGUE, agent } });
     assert.equal(crash.name, 'FlowCrash', why);
     assert.deepEqual(stateAt(ctx, id).applied, { box: 'first', outcome: 'failure', note }, why);
@@ -1083,6 +1114,15 @@ const listTask = (/** @type {string} */ list, { mode = 'headless', ...options } 
     ...options,
   });
 
+/** Copies of the backlogs of `listTask` that more than one test takes, by their arguments. */
+const listCopy = {
+  replay: contextCopies(() => listTask('replay')),
+  replayB: contextCopies(() => listTask('replay, replay-b')),
+  replayBNext: contextCopies(() => listTask('replay, replay-b', NEXT_FIRST)),
+  replayInteractive: contextCopies(() => listTask('replay', { mode: 'interactive' })),
+  replayBInteractive: contextCopies(() => listTask('replay, replay-b', { mode: 'interactive' })),
+};
+
 /** The profile of each usage entry in HEAD. */
 const agentsAtHead = (/** @type {any} */ ctx, /** @type {string} */ id) =>
   usageAtHead(ctx, id).map((entry) => `${entry.step}: ${entry.agent}`);
@@ -1098,14 +1138,14 @@ test('without replay on the PATH, has_capacity() is false for [replay], and a bo
   const gated = await run(alone.ctx, alone.id, work, RESUME, NO_REPLAY);
   assert.deepEqual(gated, { ended: 'gated before: first', status: 'draft' });
 
-  const { ctx, id } = await listTask('replay, replay-b');
+  const { ctx, id } = await listCopy.replayB();
   const result = await run(ctx, id, script('Work', '{ outcome: success, summary: done }'), {}, NO_REPLAY);
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
   assert.deepEqual(agentsAtHead(ctx, id), ['first: replay-b']);
 });
 
 test("a step gate has_capacity() over a script whose capacity is available: false ends at 'gated before: <box>'", async () => {
-  const { ctx, id } = await listTask('replay, replay-b', NEXT_FIRST);
+  const { ctx, id } = await listCopy.replayBNext();
   const none = scriptOf([['Work', [SUCCESS]]], ['capacity: { available: false, message: busy }']);
   assert.deepEqual(await run(ctx, id, none, RESUME), { ended: 'gated before: first', status: 'draft' });
   assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `${id}: first gated before`);
@@ -1113,7 +1153,7 @@ test("a step gate has_capacity() over a script whose capacity is available: fals
 });
 
 test("a process suspended at a failing has_capacity() step gate wakes at the box's earliest capacity reset", async () => {
-  const { ctx, id } = await listTask('replay, replay-b', NEXT_FIRST);
+  const { ctx, id } = await listCopy.replayBNext();
   /** The replay script, whose profiles have no capacity, until the reset `resets_at` when it is given. */
   const noCapacity = (/** @type {string} */ resets_at = 'null') =>
     scriptOf([['Work', [SUCCESS]]], [`capacity: { available: false, resets_at: ${resets_at} }`]);
@@ -1134,7 +1174,7 @@ test("a process suspended at a failing has_capacity() step gate wakes at the box
 });
 
 test('a session with no result and an unchanged worktree makes the step run the next entry, whose outcome the box takes', async () => {
-  const { ctx, id } = await listTask('replay, replay-b');
+  const { ctx, id } = await listCopy.replayB();
   const result = await run(
     ctx,
     id,
@@ -1210,7 +1250,7 @@ test('with no entry left, the crash names each profile tried and its error, the 
 
 test('a failure result never runs the next entry', async () => {
   const log = join(mkTempDir('bl-agent-log-'), 'log');
-  const { ctx, id } = await listTask('replay, replay-b');
+  const { ctx, id } = await listCopy.replayB();
   const scriptPath = scriptOf([
     ['Work', ['result: { outcome: failure, summary: blocked }']],
     ['Work', [logTurn(log, 'second'), SUCCESS]],
@@ -1299,12 +1339,13 @@ test('an override with steps: [fix] runs each fix box with its list, which has_c
       ['^Fix', ['result: { outcome: success, answers: [] }']],
       ['^Work', [SUCCESS]],
     ]);
+  const fixTask = contextCopies(() => task(undefined, { files, flows }));
   // Without replay on the PATH, replay has no capacity; replay-b and replay-c carry their own PATH.
   for (const [overrides, want] of [
     [agentOverride(['replay-b'], ['fix']), ['fix: replay-b', 'second: replay-c']],
     [agentOverride(['replay-b']), ['fix: replay-b', 'second: replay-b']],
   ]) {
-    const { ctx, id } = await task(undefined, { files, flows });
+    const { ctx, id } = await fixTask();
     const result = await run(ctx, id, both(), { overrides }, NO_REPLAY);
     assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' }, JSON.stringify(overrides));
     // Each box has its own commit; usage.jsonl at HEAD holds both entries.
@@ -1451,7 +1492,7 @@ test('agent_step_keeps_result_when_cleanup_fails: when the session directory can
   const restore = failSessionRemoval();
   try {
     // A session that returns its result: the removal fails after the return.
-    const returned = await task();
+    const returned = await taskCopy();
     const ran = await stderrOfAsync(() =>
       run(returned.ctx, returned.id, script('Work', '{ outcome: success, summary: done }')),
     );
@@ -1464,7 +1505,7 @@ test('agent_step_keeps_result_when_cleanup_fails: when the session directory can
     assert.match(/** @type {string} */ (ran.chunks.find((line) => line.startsWith('warning:'))), warning);
     assert.equal(sessionDirs(returned.ctx).length, 1, 'the removal failed');
     // A crash: no entry is left after the first session; its error, not the removal's, ends the box.
-    const { ctx, id } = await task();
+    const { ctx, id } = await taskCopy();
     const crashed = await stderrOfAsync(() =>
       run(ctx, id, script('Work', '{ outcome: success, summary: done }', ['exit: 3'])),
     );
@@ -1503,7 +1544,7 @@ async function crashInSession(/** @type {any} */ ctx, /** @type {string} */ id, 
 }
 
 test('a session that ends at an exit: turn leaves its box, profile and id in state.json, in a commit of its own', async () => {
-  const { ctx, id } = await listTask('replay');
+  const { ctx, id } = await listCopy.replay();
   const { session } = await crashInSession(ctx, id, scriptOf([['Work', ['exit: 3', SUCCESS]]]));
   assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'active: first', host: hostname(), session });
   assert.deepEqual({ ...session, id: '' }, { box: 'first', profile: 'replay', id: '' });
@@ -1518,7 +1559,7 @@ test('a session that ends at an exit: turn leaves its box, profile and id in sta
 
 test('a resumed invocation at the box keeps the session in its flow_start commit and continues it after the exit: turn', async () => {
   const log = join(mkTempDir('bl-agent-log-'), 'log');
-  const { ctx, id } = await listTask('replay');
+  const { ctx, id } = await listCopy.replay();
   const scriptPath = scriptOf([['Work', [logTurn(log, 'before'), 'exit: 3', logTurn(log, 'after'), SUCCESS]]]);
   const { env, session } = await crashInSession(ctx, id, scriptPath);
   const result = await run(ctx, id, scriptPath, RESUME, env);
@@ -1542,7 +1583,7 @@ test('a session id dropped with ctx.session({ id: null }) is not in state.json a
       throw new Error('the launch failed');
     },
   };
-  const { ctx, id } = await listTask('replay');
+  const { ctx, id } = await listCopy.replay();
   const crash = await run(ctx, id, scriptOf([['Work', [SUCCESS]]]), { catalogue: { ...CATALOGUE, agent: ghost } });
   assert.equal(crash.name, 'FlowCrash');
   assert.equal(stateAt(ctx, id, 'HEAD~1').session.id, 'ghost');
@@ -1557,7 +1598,7 @@ test('a session id dropped with ctx.session({ id: null }) is not in state.json a
 
 test('a resume whose --agent list does not name the kept session profile starts a new session', async () => {
   const log = join(mkTempDir('bl-agent-log-'), 'log');
-  const { ctx, id } = await listTask('replay');
+  const { ctx, id } = await listCopy.replay();
   const scriptPath = scriptOf([
     ['Work', ['exit: 3', logTurn(log, 'resumed'), SUCCESS]],
     ['Work', [logTurn(log, 'new'), SUCCESS]],
@@ -1573,7 +1614,7 @@ test('a resume whose --agent list does not name the kept session profile starts 
 
 test("a plain resume starts a new session when the flow removed the kept session's profile from the box's list", async () => {
   const log = join(mkTempDir('bl-agent-log-'), 'log');
-  const { ctx, id } = await listTask('replay');
+  const { ctx, id } = await listCopy.replay();
   const scriptPath = scriptOf([
     ['Work', ['exit: 3', logTurn(log, 'resumed'), SUCCESS]],
     ['Work', [logTurn(log, 'new'), SUCCESS]],
@@ -1589,7 +1630,7 @@ test("a plain resume starts a new session when the flow removed the kept session
 });
 
 test('a resumed session with no valid result moves on to the other entries, the resumed profile skipped', async () => {
-  const { ctx, id } = await listTask('replay, replay-b');
+  const { ctx, id } = await listCopy.replayB();
   const scriptPath = scriptOf([
     ['Work', ['exit: 3']],
     ['Work', ['exit: 3', 'exit: 4']],
@@ -1607,8 +1648,11 @@ test('a resumed session with no valid result moves on to the other entries, the 
 
 const INTERACTIVE = '{ agents: [replay], prompt: work.md, schema: implement.json, mode: interactive }';
 
+/** A copy of the backlog of `task(INTERACTIVE)`. */
+const interactiveCopy = contextCopies(() => task(INTERACTIVE));
+
 test('an interactive agent box with no terminal ends the invocation idle with that box next, and prints how to resume', async () => {
-  const { ctx, id } = await task(INTERACTIVE);
+  const { ctx, id } = await interactiveCopy();
   const { value: result, chunks } = await stderrOfAsync(() =>
     run(ctx, id, script('Work', '{ outcome: success, summary: done }'), { tty: '/nonexistent/tty' }),
   );
@@ -1637,7 +1681,7 @@ test('an interactive agent box with no terminal ends the invocation idle with th
 // ---- an interactive session under a pseudo-terminal ----
 
 test('under a pseudo-terminal, an interactive agent box on replay answers a scripted ask and takes the chosen branch', async () => {
-  const { ctx, id } = await task(INTERACTIVE);
+  const { ctx, id } = await interactiveCopy();
   const ask = [
     "ask: { question: 'Ship {{id}}?', choices: { yes: [{ result: { outcome: success, summary: shipped } }],",
     'no: [{ result: { outcome: failure, summary: held } }] } }',
@@ -1705,7 +1749,7 @@ function assertNoOutcome(ctx, id, { code, output, result }) {
 
 test('an interactive session that exits 0 with no result file ends the box: no other agent starts, the item is idle at the box with the session kept, and bl resume continues that session', async () => {
   const log = join(mkTempDir('bl-agent-log-'), 'log');
-  const { ctx, id } = await listTask('replay, replay-b', { mode: 'interactive' });
+  const { ctx, id } = await listCopy.replayBInteractive();
   const env = replayEnv(exitThenSecond(log));
   const session = assertNoOutcome(ctx, id, await flowChildUnderPty(ctx.backlogDir, id, 'run', { env }).ended());
   assert.notEqual(replaySessions(env)[session.id] ?? null, null, 'replay has a record of the kept session');
@@ -1723,7 +1767,7 @@ test('a plain bl resume continues the session that an --agent override started a
     [['agents=replay'], 'second'],
   ]) {
     const log = join(mkTempDir('bl-agent-log-'), 'log');
-    const { ctx, id } = await listTask('replay', { mode: 'interactive' });
+    const { ctx, id } = await listCopy.replayInteractive();
     const env = replayEnv(exitThenSecond(log));
     const ran = await flowChildUnderPty(ctx.backlogDir, id, 'run', { env, flags: ['agents=replay-b'] }).ended();
     assert.deepEqual(ran.result, { ended: 'stop', status: 'draft' }, ran.output);
@@ -1737,7 +1781,7 @@ test('a plain bl resume continues the session that an --agent override started a
 
 test('after an interactive session that exits 0 with no result file, the entry starts a new session', async () => {
   const log = join(mkTempDir('bl-agent-log-'), 'log');
-  const { ctx, id } = await listTask('replay, replay-b', { mode: 'interactive' });
+  const { ctx, id } = await listCopy.replayBInteractive();
   const env = replayEnv(exitThenSecond(log));
   assertNoOutcome(ctx, id, await flowChildUnderPty(ctx.backlogDir, id, 'run', { env }).ended());
   const again = await flowChildUnderPty(ctx.backlogDir, id, 'run', { env }).ended();
@@ -1766,7 +1810,7 @@ test('an interactive session that commits in a repo context and exits 0 with no 
 });
 
 test('an interactive session that exits 3 with no result makes the step run the next entry', async () => {
-  const { ctx, id } = await listTask('replay, replay-b', { mode: 'interactive' });
+  const { ctx, id } = await listCopy.replayBInteractive();
   const env = replayEnv(
     scriptOf([
       ['Work', ['exit: 3']],
@@ -1794,7 +1838,7 @@ test('an interactive session resumed for unanswered findings that exits 0 with n
 });
 
 test('a headless session that exits 0 with no result file makes the step run the next entry', async () => {
-  const { ctx, id } = await listTask('replay, replay-b');
+  const { ctx, id } = await listCopy.replayB();
   const scriptPath = scriptOf([
     ['Work', ['exit: 0']],
     ['Work', [SUCCESS]],

@@ -17,7 +17,7 @@ import { storeWrite } from '../store/write.js';
 import { fileFor } from '../steps/agent.js';
 import { STEPS } from '../steps/index.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
-import { BACKLOG_YAML, setGraph } from '../test/helpers/engine-backlog.js';
+import { BACKLOG_YAML, copies, setGraph } from '../test/helpers/engine-backlog.js';
 import { startFlowChild } from '../test/helpers/flow-child-run.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git } from '../test/helpers/git.js';
@@ -53,7 +53,19 @@ const TASK = [
 const WORK_TASKS = stringify({ ...parse(BACKLOG_YAML), work_types: ['feature', 'story', 'task'] });
 
 /**
- * A backlog with the uTop flow set, its `defined-steps.yaml` with the step gates, the task
+ * A copy of its own of the backlog of `taskBacklog` before its items, which the file builds once.
+ * The items name a temporary directory of each call, so each call makes them.
+ */
+const notifying = copies(() =>
+  notifyBacklog({
+    channels: { terminal: channel('terminal'), bell: channel('bell') },
+    catalogue: CATALOGUE,
+    files: { 'backlog.yaml': WORK_TASKS, 'config/items/task.yaml': TASK },
+  }),
+);
+
+/**
+ * A copy of a backlog with the uTop flow set, its `defined-steps.yaml` with the step gates, the task
  * definition `TASK` and the channels `terminal` and `bell`; the feature F-1 at `unit`, and its
  * task child, made with `owner`, `state` and the `Task List` of the items `items`. Each item
  * appends its number to the file `ran` in `out`; item 2 then exits 1 unless `out` holds the file
@@ -61,11 +73,7 @@ const WORK_TASKS = stringify({ ...parse(BACKLOG_YAML), work_types: ['feature', '
  * @param {{ unit?: string, owner?: string, state?: Record<string, unknown> }} [options]
  */
 async function taskBacklog({ unit = 'merged', owner = 'bl', state = { status: 'refined', run: 'idle' } } = {}) {
-  const ctx = notifyBacklog({
-    channels: { terminal: channel('terminal'), bell: channel('bell') },
-    catalogue: CATALOGUE,
-    files: { 'backlog.yaml': WORK_TASKS, 'config/items/task.yaml': TASK },
-  });
+  const ctx = notifying();
   const out = mkTempDir('bl-task-flow-');
   const items = [
     `- [ ] \`echo 1 >> ${out}/ran\``,

@@ -15,7 +15,7 @@ import { attachEdge } from '../store/graphs.js';
 import { existingItem } from '../store/items.js';
 import { LOG, readJsonl } from '../store/jsonl.js';
 import { now, storeWrite } from '../store/write.js';
-import { BACKLOG_YAML, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
+import { BACKLOG_YAML, copies, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { buildLoaded, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git } from '../test/helpers/git.js';
@@ -79,6 +79,10 @@ async function backlog(specs, { args = {}, children = [], dependency = {}, backl
 }
 
 const CREATED = { by: 'F-1', box: 'refine' };
+
+/** Copies of their own of the backlogs of `backlog` with F-1 and one or two stories made at refine, which the file builds once. */
+const oneCreated = copies(() => backlog([CREATED]));
+const twoCreated = copies(() => backlog([CREATED, CREATED]));
 const status = (ctx, id) => readState(ctx, existingItem(ctx, id)).status;
 const entries = (ctx, id, event) => readJsonl(ctx, existingItem(ctx, id), LOG).filter((entry) => entry.event === event);
 const refine = (ctx, catalogue = CATALOGUE, how = { entry: 'refine' }) =>
@@ -266,7 +270,7 @@ for (const [where, options, expected, note] of /** @type {const} */ ([
 }
 
 test('a failed refinement changes no other item, and a later success changes what the failed attempt created', async () => {
-  const ctx = await backlog([CREATED]);
+  const ctx = await oneCreated();
   const failing = { ...CATALOGUE, agent: { ...CATALOGUE.agent, run: async () => 'failure' } };
   await refine(ctx, failing);
   assert.deepEqual([status(ctx, 'F-1'), status(ctx, 'S-1')], ['draft', 'draft']);
@@ -301,7 +305,7 @@ for (const [when, crashing, moved] of /** @type {const} */ ([
   ],
 ])) {
   test(`after a crash in set_status ${when}, and a resume changes each one once`, async () => {
-    const ctx = await backlog([CREATED, CREATED]);
+    const ctx = await twoCreated();
     await assert.rejects(refine(ctx, crashing), FlowCrash);
     assert.deepEqual([status(ctx, 'F-1'), status(ctx, 'S-1'), status(ctx, 'S-2')], ['draft', moved, moved]);
     assert.equal(readState(ctx, existingItem(ctx, 'F-1')).run, 'active: set_refined');
@@ -396,7 +400,7 @@ test('a gate predicate of set_status runs while no process holds the backlog loc
 });
 
 test('set_status does not move a story whose item lock a flow holds', async () => {
-  const ctx = await backlog([CREATED, CREATED]);
+  const ctx = await twoCreated();
   ensureLockDir(ctx.backlogDir);
   const lock = tryLockOnce(itemLockPath(ctx.backlogDir, 'S-1'), 'a flow of S-1');
   assert.ok('taken' in lock);
@@ -410,7 +414,7 @@ test('set_status does not move a story whose item lock a flow holds', async () =
 });
 
 test("a story's flow refuses to start when a set_status changed it after its checks, and keeps that change", async () => {
-  const ctx = await backlog([CREATED]);
+  const ctx = await oneCreated();
   // Another process commits what a set_status box of F-1 commits, after the runner of S-1 read its state.
   const other = [
     `import { load } from ${JSON.stringify(new URL('../test/helpers/config-fixture.js', import.meta.url).href)};`,
@@ -443,7 +447,7 @@ test("a story's flow refuses to start when a set_status changed it after its che
 });
 
 test('an entry option that sets the with of a set_status box is checked as the flow file is, before any commit', async () => {
-  const ctx = await backlog([CREATED]);
+  const ctx = await oneCreated();
   const base = git(ctx.backlogDir, 'rev-parse', 'HEAD');
   const path = '/flows/feature/steps/set_refined';
   for (const [sets, value, message] of /** @type {const} */ ([
@@ -502,7 +506,7 @@ const ofUnitTypes = (/** @type {string[]} */ types) => types.filter((type) => UN
  * A backlog of the seed's flows whose id prefixes, work types, graph nodes and parent slots are the uTop
  * pattern's, each cut to `UNIT_TYPES`, so that the tests run on the seed's containment rules.
  */
-function unitBacklog() {
+function buildUnitBacklog() {
   const seed = UTOP_BACKLOG;
   const value = parse(BACKLOG_YAML);
   value.id_prefixes = Object.fromEntries(
@@ -528,6 +532,9 @@ function unitBacklog() {
     ...Object.fromEntries(UNIT_TYPES.map(item)),
   });
 }
+
+/** A copy of its own of the backlog of `buildUnitBacklog`, which the file builds once. */
+const unitBacklog = copies(buildUnitBacklog);
 
 /**
  * A `unitBacklog` with `unit`, an item of the type `type` at `status`, and these draft items: `migrate`, a

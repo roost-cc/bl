@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { relative } from 'node:path';
 import test from 'node:test';
-import { copies, copyBacklog, engineBacklog } from './engine-backlog.js';
+import { contextCopies, copies, copyBacklog, engineBacklog } from './engine-backlog.js';
 import { copySeeded } from './seed-backlog.js';
 import { mkTempDir } from './tempdir.js';
 
@@ -31,6 +31,15 @@ test('copies builds once and gives each call a copy in a home of its own, also o
   const plain = copies(() => (builds++, first));
   assert.notEqual(plain().dirs.home, plain().dirs.home);
   assert.equal(builds, 2);
+});
+
+test('contextCopies gives a copy of ctx in a home of its own beside the values that the build gave', async () => {
+  const source = engineBacklog();
+  const backlog = contextCopies(async () => ({ ctx: source, id: 'T-1' }));
+  const [first, second] = await Promise.all([backlog(), backlog()]);
+  assert.equal(first.id, 'T-1');
+  assert.notEqual(first.ctx.dirs.home, second.ctx.dirs.home);
+  assert.notEqual(first.ctx.dirs.home, source.dirs.home);
 });
 
 test('copySeeded gives each copy a list of copied files of its own', () => {

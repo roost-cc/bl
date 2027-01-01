@@ -150,6 +150,25 @@ export function copies(build) {
 }
 
 /**
+ * `copies` for a wrapper that gives its backlog as `ctx` beside other values, for example the id
+ * of the item it made: each call gives a copy of `ctx` and the same other values. So those values
+ * must not name a path inside the built backlog's home.
+ * @template {{ ctx: { backlogDir: string, dirs: { home: string, backlogDir: string, operatorDir: string } } }} R
+ * @param {() => Promise<R>} build
+ * @returns {() => Promise<R>}
+ */
+export function contextCopies(build) {
+  /** @type {Omit<R, 'ctx'>} */
+  let rest;
+  const copy = copies(async () => {
+    const { ctx, ...others } = await build();
+    rest = others;
+    return ctx;
+  });
+  return async () => /** @type {R} */ ({ ctx: await copy(), ...rest });
+}
+
+/**
  * `ctx` with the item definition of `type` replaced by `edit(definition)`, for a test whose
  * definition only it needs, for example a property that fails to evaluate.
  * @template {{ config: any }} C

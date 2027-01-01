@@ -15,7 +15,7 @@ import { LOG, readJsonl } from '../store/jsonl.js';
 import { recordReader } from '../store/record.js';
 import { signedText } from '../store/signatures.js';
 import { storeWrite } from '../store/write.js';
-import { createItems, engineBacklog, setGraph, withItemDefinition } from '../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog, setGraph, withItemDefinition } from '../test/helpers/engine-backlog.js';
 import { conflictedMerge, git, tempRepo } from '../test/helpers/git.js';
 import { withEnv } from '../test/helpers/env.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
@@ -32,7 +32,7 @@ const BOX = 'deliver/self_check/test_unit';
  * this host) and the task T-1 (refined); S-1 holds the task T-2 (done).
  * @param {string} [config]  the backlog's config, as `engineBacklog` takes it
  */
-async function backlog(config) {
+async function buildBacklog(config) {
   const ctx = engineBacklog({}, config);
   await createItems(ctx, [
     { type: 'feature', state: { status: 'in_progress', run: 'idle' } },
@@ -55,6 +55,9 @@ async function backlog(config) {
   git(ctx.backlogDir, 'commit', '-q', '-am', 'T-2 in S-1');
   return ctx;
 }
+
+/** A copy of its own of the backlog of `buildBacklog` with the default config, built once. */
+const backlog = copies(() => buildBacklog());
 
 test('engineRecord: closed for a story in done and superseded, not in in_progress; a crashed active reads interrupted', async () => {
   const ctx = await backlog();
@@ -127,7 +130,7 @@ test('closedRefusal gives the one message for a closed status of the type, and u
 });
 
 test('statusHas evaluates a property that reads closed, item(item_id) or a shop predicate as of the status it is given', async () => {
-  const base = await backlog(
+  const base = await buildBacklog(
     ['repos: {}', 'plugin_registry:', '  predicates:', `    status_is: 'test {{status}} = {{args.0}}'`, ''].join('\n'),
   );
   const properties = {
@@ -421,17 +424,24 @@ const stranger = keyPair(keys, 'stranger');
 const PLAN = 'Implementation Plan';
 const SIGNED = `signed("${PLAN}", "senior-eng")`;
 
-/**
- * A signing backlog whose `config/allowed_signers` gives the signer's key to senior-eng and the
- * stranger's key to junior, with one story signed by the signer, and `check(expr)`, which
- * evaluates `expr` over the story's record.
- */
-async function signedStory() {
+/** A signing backlog and its one story, which the file builds once; each call gives a copy. */
+const signed = copies(async () => {
   const ctx = signingBacklog({
     allowed: [`senior-eng ${signer.pub}`, `junior ${stranger.pub}`],
     signingKey: signer.key,
   });
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'in_progress', run: 'idle' } }]);
+  return { ...ctx, id };
+});
+
+/**
+ * A copy of a signing backlog whose `config/allowed_signers` gives the signer's key to senior-eng
+ * and the stranger's key to junior, with one story signed by the signer, and `check(expr)`, which
+ * evaluates `expr` over the story's record.
+ */
+async function signedStory() {
+  const ctx = await signed();
+  const { id } = ctx;
   const check = (/** @type {string} */ expr) =>
     bindConditions(ctx, id).evaluate(expr, engineRecord(ctx, recordReader(ctx)(id)));
   return { ctx, id, check };
@@ -582,11 +592,20 @@ const PREDICATES = [
   '',
 ].join('\n');
 
-/** A backlog with the shop predicates, a README.md in its root that holds `widget`, and S-1 titled `story 1`. */
-async function predicateBacklog() {
+/** The backlog of `predicateBacklog`, which the file builds once; each call gives a copy. */
+const predicates = copies(async () => {
   const ctx = engineBacklog({}, PREDICATES);
   writeFileSync(join(ctx.backlogDir, 'README.md'), 'a widget\n');
   await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  return ctx;
+});
+
+/**
+ * A copy of a backlog with the shop predicates, a README.md in its root that holds `widget`, and S-1
+ * titled `story 1`.
+ */
+async function predicateBacklog() {
+  const ctx = await predicates();
   return { ctx, story: engineRecord(ctx, recordReader(ctx)('S-1')) };
 }
 
