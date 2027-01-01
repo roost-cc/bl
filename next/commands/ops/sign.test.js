@@ -82,15 +82,6 @@ test('bl-next sign <id> "Implementation Plan" commits one signature entry by the
   assert.equal(chunks.join(''), `${JSON.stringify(done.result)}\n`);
 });
 
-test('with two principals on the first line of the key, --principal b records b', async () => {
-  const { ctx, id } = await backlog({ allowed: [`a,b ${signer.pub}`] });
-  const done = /** @type {import('../dispatch.js').Run} */ (
-    await sign(ctx, id, 'Implementation Plan', '--principal', 'b')
-  );
-  assert.equal(/** @type {any} */ (done.result).principal, 'b');
-  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `sign: ${id} "Implementation Plan" by b`);
-});
-
 /**
  * sign_rejects_principal_not_authorized_for_bl_section: each class of line in config/allowed_signers,
  * and the principal that bl sign records, or none for a refusal. A recorded principal is one for
@@ -160,10 +151,10 @@ const AUTHORIZATION = [
     refusal: /ssh-keygen -Y verify refuses the signature for a in the namespace bl-section/,
   },
   {
-    name: 'two principals on one line, one named by --principal',
+    name: 'two principals on one line, the second named by --principal',
     allowed: [`a,b ${signer.pub}`],
-    argv: ['--principal', 'a'],
-    principal: 'a',
+    argv: ['--principal', 'b'],
+    principal: 'b',
   },
   { name: 'a key on no line', allowed: [`senior-eng ${stranger.pub}`], refusal: /on no line/ },
 ];
@@ -213,12 +204,6 @@ const REFUSALS = [
     options: { allowed: null },
     argv: ['Implementation Plan'],
     reason: () => "no config/allowed_signers in the backlog: bl sign finds the signer's principal there",
-  },
-  {
-    name: 'a key on no line',
-    options: { allowed: [`senior-eng ${stranger.pub}`] },
-    argv: ['Implementation Plan'],
-    reason: () => 'the key of signing_key is on no line of config/allowed_signers',
   },
   {
     name: 'a line with two principals and no --principal, listing both',

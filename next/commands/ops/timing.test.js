@@ -84,6 +84,8 @@ const times = (/** @type {Record<string, any>[]} */ records) =>
 test('bl-next timing --type story gives one record per story, closed ones included, each with its times', async () => {
   const ctx = await backlog();
   const records = await timing(ctx, ['--type', 'story']);
+  // S-1 is started at the commit of a status that a flow set with no log entry; S-2 went from
+  // draft straight to done, so it has no start.
   assert.deepEqual(times(records), [
     {
       item_id: 'S-1',
@@ -112,18 +114,6 @@ test('bl-next timing --type story gives the same records twice, with the commit 
   assert.deepEqual(times(await timing(ctx, ['--type', 'story'])), expected);
   assert.equal(existsSync(cacheFile(ctx)), true);
   assert.deepEqual(times(await timing(ctx, ['--type', 'story'])), expected);
-});
-
-test('bl-next timing gives started at the commit of a status that a flow sets with no log entry', async () => {
-  const ctx = await backlog();
-  const [s1] = await timing(ctx, ['--type', 'story']);
-  assert.equal(s1.started, '2026-03-02T10:00:00Z');
-});
-
-test('bl-next timing gives started null for an item that went from draft straight to done', async () => {
-  const ctx = await backlog();
-  const [, s2] = await timing(ctx, ['--type', 'story']);
-  assert.deepEqual({ started: s2.started, closed: s2.closed }, { started: null, closed: '2026-03-03T08:00:00Z' });
 });
 
 test('bl-next timing --where keeps only the matching items; --under selects as list does', async () => {
