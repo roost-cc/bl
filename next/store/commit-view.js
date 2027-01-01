@@ -24,8 +24,8 @@ import { keptParses } from './parse-cache.js';
  * graph files. So a file that is changed on disk and not committed does not show in it.
  *
  * 1. It takes the backlog lock, reads `HEAD` (`headOf`, `git rev-parse`), and frees the lock. A
- *    store write and a rebase of the backlog move `HEAD` under that lock, so the commit is never one
- *    that a rebase is passing through.
+ *    store write and a pull of the backlog move `main`, which `HEAD` names, under that lock, so the
+ *    commit is one that `main` holds between two of them.
  * 2. It lists every file of the commit with one `git ls-tree -r -z`.
  * 3. It gives each type's item directories from that list, under the `dir` of the type's definition,
  *    through the rule of a read of the directory on disk (`namedListing`). It checks nothing on disk,

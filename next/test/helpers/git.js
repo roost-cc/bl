@@ -102,9 +102,8 @@ export function withOrigin(dir) {
 /**
  * Wait (`waitUntil`) until the `main` of the clone `dir`'s `origin` is the
  * clone's `main`: a store write and `bl sync --commit` push through the
- * detached `bl-push`, which ends after they return. It reads `main`,
- * not `HEAD`, at each check: during the rebase of a refused push, `HEAD` is
- * detached on `origin/main`, and `main` moves when the rebase ends.
+ * detached `bl-push`, which ends after they return. It reads `main` at each
+ * check.
  * @param {string} dir
  * @returns {Promise<string>}  the commit
  */
