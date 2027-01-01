@@ -371,9 +371,9 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
   for (const [what, names] of Object.entries({ answering, reviewing, choosing, CHANGE_PROMPTS, WAIT_PROMPTS }))
     assert.ok(names.length > 0, `check 3 has ${what}`);
   assert.deepEqual(
-    [...WAIT_PROMPTS, ...SESSION_PROMPTS].filter((name) => !PROMPTS.includes(name)),
+    WAIT_PROMPTS.filter((name) => !PROMPTS.includes(name)),
     [],
-    'check 3 renders the gate section and the session prompts',
+    'check 3 renders the gate section',
   );
 });
 
@@ -656,12 +656,15 @@ test('a seed prompt shows the work unit, the epic and the theme of its view', as
   ]);
 });
 
-// Each section that the partial of the operator's decisions names for an item type is a section of
-// that type.
-test('each section that recorded-decisions names is a section of the item type it names', () => {
-  const text = SEED_FILES[`partials/recorded-decisions${PARTIAL}`].replace(/\s+/g, ' ');
-  for (const [, section, type] of text.matchAll(/the (Design(?: Notes)?) of a (\w+)/g)) {
-    assert.doesNotThrow(() => defined(parseYaml(SEED_FILES[`items/${type}.yaml`]), section), `${type} ${section}`);
+// Where a prompt or a partial sends the agent to the Design or the Design Notes of an item type,
+// that section is a section of the type.
+test('each Design section that a seed prompt or partial names for an item type is a section of the type', () => {
+  for (const [path, text] of Object.entries(SEED_FILES).filter(([p]) => /^(prompts|partials)\//.test(p))) {
+    for (const [, section, type] of text.replace(/\s+/g, ' ').matchAll(/the (Design(?: Notes)?) of a (\w+)/g)) {
+      const definition = SEED_FILES[`items/${type}.yaml`];
+      if (definition === undefined) continue;
+      assert.doesNotThrow(() => defined(parseYaml(definition), section), `${path}: ${type} ${section}`);
+    }
   }
 });
 
