@@ -13,6 +13,7 @@ import { holds } from '../../lib/kernel-lock.js';
 import { LOCK_FILE } from '../../lib/lock.js';
 import { graphs } from '../../store/graphs.js';
 import { itemTypes, typeDir } from '../../store/items.js';
+import { waitUntil } from './wait-until.js';
 
 /**
  * Each test that replaced a built-in's method → the steps that put the methods back, in the order
@@ -116,6 +117,28 @@ export const graphPaths = (ctx) =>
  * @returns {() => string[]}  the graph files read since the last call, one entry for each read, sorted
  */
 export const graphFileReads = (t, ctx) => pathReads(t, ctx, 'readFileSync', graphPaths(ctx));
+
+/**
+ * Count each `readFileSync` call on `file` until the test `t` ends: for example the polls of a
+ * loop that reads the file once in each poll.
+ * @param {import('node:test').TestContext} t
+ * @param {string} file  an absolute path
+ * @returns {{ after: (n: number) => Promise<true> }}  `after(n)` waits (`waitUntil`) until `file`
+ *   was read `n` more times than at the call
+ */
+export function fileReads(t, file) {
+  let count = 0;
+  replaceBuiltin(t, fs, 'readFileSync', (original, path, ...rest) => {
+    if (String(path) === file) count += 1;
+    return original(path, ...rest);
+  });
+  return {
+    after: (n) => {
+      const target = count + n;
+      return waitUntil(() => (count >= target ? true : undefined), `${n} more reads of ${file}`);
+    },
+  };
+}
 
 /**
  * Run `action` once, after the first `readFileSync` call on `file` returned its value and before
