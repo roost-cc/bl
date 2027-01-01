@@ -62,13 +62,7 @@ import { checkoutBytes, followEntry, journalAdd, journalSettle, underBacklogLock
 import { gitList, gitPaths, parsePorcelainZ, within } from './paths.js';
 import { digest } from './signatures.js';
 import { LockWaitTimeout, withFileLock } from '../lib/lock-wait.js';
-import {
-  MAIN_REFSPEC,
-  ORIGIN_MAIN_REF,
-  assertMainSyncLock,
-  mainSyncLockPath,
-  withMainSyncLock,
-} from '../lib/main-sync.js';
+import { MAIN_REFSPEC, ORIGIN_MAIN_REF, assertMainSyncLock, withMainSyncLock } from '../lib/main-sync.js';
 import { warn } from '../lib/stderr.js';
 import { configureMergeDrivers } from './graphs.js';
 
@@ -107,24 +101,21 @@ const gitEnv = () => ({ ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 't
 const git = (root, args, env = gitEnv()) => runGit(root, args, { env });
 
 /**
- * `git …args` in the backlog `root`, with `env`, for work that a bl lock
- * guards: a push. Git gets the descriptor of
- * each lock of `root` that this process holds (the push lock, the backlog
- * lock, the main sync lock; `heldDescriptor`) as its descriptor 3 and up,
- * which its own children inherit. The kernel frees a lock only when every
- * copy of its descriptor is closed, so each lock lasts as long as git runs,
- * also when this process is killed first, for example a `bl-push`.
- * A `bl` process that waits for a lock then waits for git too. Git's
- * automatic maintenance is off for it: its `gc` goes on in the background
- * after git ends, and would keep the locks.
+ * `git …args` in the backlog `root`, with `env`, for work that the push lock
+ * guards: a push. When this process holds the push lock of `root`, git gets
+ * its descriptor (`heldDescriptor`) as its descriptor 3, which its own
+ * children inherit. The kernel frees a lock only when every copy of its
+ * descriptor is closed, so the lock lasts as long as git runs, also when this
+ * process is killed first, for example a `bl-push`. A `bl` process that waits
+ * for the push lock then waits for git too. Git's automatic maintenance is off
+ * for it: its `gc` goes on in the background after git ends, and would keep
+ * the lock.
  * @param {string} root
  * @param {readonly string[]} args
  * @param {NodeJS.ProcessEnv} [env]
  */
 function lockedGit(root, args, env = gitEnv()) {
-  const fds = [join(root, PUSH_LOCK_FILE), join(root, LOCK_FILE), mainSyncLockPath(root)]
-    .map(heldDescriptor)
-    .filter((fd) => fd !== undefined);
+  const fds = [join(root, PUSH_LOCK_FILE)].map(heldDescriptor).filter((fd) => fd !== undefined);
   // One more `-c maintenance.auto=false`, after any that the environment gives already.
   const n = Number(env.GIT_CONFIG_COUNT ?? 0);
   const config = {
@@ -453,7 +444,7 @@ export function isNonFastForwardRejection(stderr) {
  * failed push prints its one warning here (`pushWarning`), so no caller
  * repeats it, and never throws: the commit stands, and the next push carries
  * it.
- * Each `git push` keeps the locks that this process holds (`lockedGit`).
+ * Each `git push` keeps the push lock that this process holds (`lockedGit`).
  * @param {string} root
  * @returns {Promise<BacklogPush>}
  */
@@ -485,7 +476,7 @@ export async function pushBacklog(root) {
 
 /**
  * `git push -q origin main` in the backlog at `root`, with `env`, under the
- * locks that this process holds (`lockedGit`): the push lock of `pushIfAhead`
+ * push lock that this process holds (`lockedGit`): the push lock of `pushIfAhead`
  * lasts as long as the push, also when its `bl-push` is killed while git
  * still runs.
  * @param {string} root
