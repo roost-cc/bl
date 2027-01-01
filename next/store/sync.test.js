@@ -17,13 +17,22 @@ import { LOCK_WAIT_MS } from '../lib/lock-wait.js';
 import { mainSyncLockPath } from '../lib/main-sync.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeSsh } from '../test/helpers/fake-ssh.js';
-import { cloneRepo, git, gitBefore, gitUnknownUpdate, holdPushes, initRepo, REAL_GIT } from '../test/helpers/git.js';
+import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
+import {
+  cloneRepo,
+  git,
+  gitBefore,
+  gitUnknownUpdate,
+  holdPushes,
+  initRepo,
+  REAL_GIT,
+  withOrigin,
+} from '../test/helpers/git.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { stderrOf, stderrOfAsync } from '../test/helpers/streams.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { waitUntil } from '../test/helpers/wait-until.js';
-import { commitTexts } from './commit.js';
 import { JOURNAL, underBacklogLock } from './follow.js';
 import {
   isNonFastForwardRejection,
@@ -35,6 +44,7 @@ import {
   SSH_COMMAND,
   startPush,
 } from './sync.js';
+import { storeWrite } from './write.js';
 
 const STORY = 'stories/S1-a/index.md';
 
@@ -363,7 +373,15 @@ test('a pull whose update-ref fails drops its journal entry only when main did n
 });
 
 test('SIGKILL of bl and its git children during the rebase of a pull leaves the checkout on main, and the next store write and pull go through', async () => {
-  const { tmp, alice, bob } = pausingClones();
+  const ctx = engineBacklog({}, undefined, undefined, { '.gitattributes': `/${PAUSE} merge=pause\n`, [PAUSE]: 'p\n' });
+  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  const alice = ctx.backlogDir;
+  const { origin, bobPushes } = withOrigin(alice);
+  bobPushes(PAUSE, 'bob\n', 'bob');
+  commits(alice, { [PAUSE]: 'alice\n' });
+  const tmp = mkTempDir('bl-sync-kill-');
+  // The push of the store write fails, so only the pull brings Bob's commit.
+  git(alice, 'config', 'remote.origin.pushurl', join(tmp, 'nowhere.git'));
   const paused = join(tmp, 'paused');
   // The first run of the driver waits until the kill ends it; a later one merges at once.
   pauseDriver(alice, `if [ ! -e "${paused}" ]; then : > "${paused}"; sleep 30; fi`);
@@ -375,11 +393,17 @@ test('SIGKILL of bl and its git children during the rebase of a pull leaves the 
   process.kill(-(/** @type {number} */ (child.child.pid)), 'SIGKILL');
   await child.closed;
   assert.deepEqual({ ...checkoutState(alice), worktrees: 1 }, { ...before, worktrees: 1 });
-  await commitTexts(alice, new Map([['notes.md', 'alice\n']]), 'notes', [], () => {});
+  await storeWrite(ctx, { message: 'notes' }, (w) => w.set(id, 'Acceptance Criteria', 'After the kill.'));
   assert.equal(git(alice, 'log', '-1', '--format=%s', 'refs/heads/main'), 'notes');
+  const written = git(alice, 'show', '--name-only', '--format=', 'HEAD')
+    .split('\n')
+    .find((path) => path.endsWith('.md'));
+  assert.match(readFileSync(join(alice, /** @type {string} */ (written)), 'utf8'), /After the kill\./);
+  assert.equal(git(alice, 'status', '--porcelain'), '');
+  const bobs = git(origin, 'rev-parse', 'main');
   const { res } = await pull(alice);
   assert.equal(res.state, 'pulled', res.message);
-  assert.equal(git(alice, 'rev-parse', 'HEAD~2'), git(bob, 'rev-parse', 'HEAD'));
+  assert.equal(git(alice, 'rev-parse', 'HEAD~2'), bobs);
   rmSync(temp, { recursive: true, force: true });
 });
 
