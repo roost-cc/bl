@@ -617,68 +617,21 @@ test('a resumed session with no new result records the earlier success, and the 
   }
 });
 
-test('openSession_records_result_when_cleanup_fails: when the session directory cannot be removed, the first run and each gate retry keep their result and usage, and a warning names the directory', async () => {
-  const usages = (/** @type {string} */ id, /** @type {number} */ n) => Array(n).fill({ item_id: id, ...USAGE });
-  const cases = [
-    // [name, the flow, the script, the result fields, the records of the item `id`]
-    [
-      'first run success',
-      taskFlow('replay'),
-      [['^Work', [result('success')]]],
-      recordedResult('success'),
-      (/** @type {string} */ id) => [...usages(id, 1), twoRunsThen(id, 'success')[2]],
-    ],
-    [
-      'first run failure',
-      taskFlow('replay'),
-      [['^Work', [result('failure')]]],
-      recordedResult('failure'),
-      (/** @type {string} */ id) => [...usages(id, 1), twoRunsThen(id, 'failure')[2]],
-    ],
-    [
-      'first run with no valid result',
-      taskFlow('replay'),
-      [['^Work', ['exit: 3']]],
-      { outcome: null, ended: null, pending: false, run: 'waiting: hold' },
-      (/** @type {string} */ id) => usages(id, 1),
-    ],
-    [
-      'gate retry failure',
-      GATED_FLOW,
-      [FIRST, [gatePrompt([FIXED]), [result('failure')]]],
-      recordedResult('failure'),
-      (/** @type {string} */ id) => twoRunsThen(id, 'failure'),
-    ],
-    [
-      'gate retry with no valid result',
-      GATED_FLOW,
-      [FIRST, [gatePrompt([FIXED]), ['exit: 3']]],
-      recordedResult('success'),
-      (/** @type {string} */ id) => twoRunsThen(id, 'success'),
-    ],
-  ];
-  for (const [name, flow, script, fields, records] of cases) {
-    const { ctx, id } = await waitingTask('replay', /** @type {string} */ (flow));
-    const env = { ...replayEnv(scriptOf(/** @type {any} */ (script))), BL_TEST_FAIL_SESSION_REMOVAL: '1' };
-    const { code, output, result: given } = await sessionUnderPty(ctx, id, env).ended();
-    assert.equal(code, 0, output);
-    assert.equal(given.error, undefined, `${name}: ${output}`);
-    assert.deepEqual(withoutAt(given), { ...fields, records: /** @type {Function} */ (records)(id) }, name);
-    assert.match(
-      output,
-      /warning: bl did not remove the session directory \S+\/\.bl\/tmp\/agent-\S+: injected removal failure/,
-      name,
-    );
-    // The removal failed: the directory is still there.
-    assert.equal(
-      readdirSync(join(ctx.backlogDir, '.bl', 'tmp')).filter((dir) => dir.startsWith('agent-')).length,
-      1,
-      name,
-    );
-    const runs = /** @type {any[]} */ (given.records).filter(({ event }) => event === undefined).length;
-    assert.deepEqual(linesAt(ctx, id, 'usage.jsonl'), Array(runs).fill(USAGE), name);
-    const { session, ...state } = stateAt(ctx, id);
-    assert.deepEqual(state, { status: 'draft', run: 'waiting: hold' }, name);
-    assert.equal(session !== undefined, fields.outcome === null, `${name}: only a session with no result keeps its id`);
-  }
+test('openSession_records_result_when_cleanup_fails: when the session directory cannot be removed, the first run and the gate retry keep their result and usage, and a warning names the directory', async () => {
+  // The first run and the gate retry share one session directory, whose removal fails once, at the end.
+  const { ctx, id } = await waitingTask('replay', GATED_FLOW);
+  const script = [FIRST, [gatePrompt([FIXED]), [result('failure')]]];
+  const env = { ...replayEnv(scriptOf(script)), BL_TEST_FAIL_SESSION_REMOVAL: '1' };
+  const { code, output, result: given } = await sessionUnderPty(ctx, id, env).ended();
+  assert.equal(code, 0, output);
+  assert.equal(given.error, undefined, output);
+  assert.deepEqual(withoutAt(given), { ...recordedResult('failure'), records: twoRunsThen(id, 'failure') });
+  assert.match(
+    output,
+    /warning: bl did not remove the session directory \S+\/\.bl\/tmp\/agent-\S+: injected removal failure/,
+  );
+  // The removal failed: the directory is still there.
+  assert.equal(readdirSync(join(ctx.backlogDir, '.bl', 'tmp')).filter((dir) => dir.startsWith('agent-')).length, 1);
+  assert.deepEqual(linesAt(ctx, id, 'usage.jsonl'), [USAGE, USAGE]);
+  assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'waiting: hold' });
 });

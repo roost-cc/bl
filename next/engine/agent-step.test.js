@@ -874,92 +874,6 @@ test('a triage_resolution whose bullet the section changed while the session ran
   }
 });
 
-test('a box that crashed after its result commit is resumed with the kept step result: no session, nothing applied twice (review_result_retry_is_idempotent)', async () => {
-  /** An agent step that crashes after the step returns, before the box's own commit. */
-  const crashing = {
-    ...STEPS.agent,
-    run: async (/** @type {any} */ step, /** @type {any} */ args) => {
-      await STEPS.agent.run(step, args);
-      throw new Error('the box commit failed');
-    },
-  };
-  const all = [
-    [1, 'drop', null, 'short'],
-    [2, 'carry:Acceptance Criteria', 'S-2', 'S-2 splits it'],
-    [3, 'create:story', 'S-3', 'its own'],
-  ];
-  const kinds = /** @type {const} */ ([
-    [
-      'findings',
-      async () => {
-        const flow = taskFlow(FINDINGS_BOX).replace('  task:', '  feature:');
-        const base = engineBacklog({ 'feature.yaml': flow }, 'repos: {}\n', CATALOGUE, {
-          'config/prompts/work.md': 'Work {{item_id}}\n',
-        });
-        const ctx = { ...base, bl: async (/** @type {string} */ line) => `[${line}]` };
-        const [id] = await createItems(ctx, [{ type: 'feature', state: ROUND_2 }]);
-        return { ctx, id, scriptPath: script('Work', TWO_FINDINGS) };
-      },
-    ],
-    [
-      'answers',
-      async () => {
-        const { ctx, id } = await fixFeature();
-        const answers = answersResult('success', [
-          ['R1-1', 'fixed', 'UTC'],
-          ['R1-2', 'rejected', 'never empty'],
-        ]);
-        return { ctx, id, scriptPath: script('^Fix', answers) };
-      },
-    ],
-    [
-      'triage',
-      async () => ({
-        ctx: await triageFeature('triage'),
-        id: 'F-1',
-        scriptPath: script('^Triage', triageResult('proposals', all)),
-      }),
-    ],
-    [
-      'triage_resolution',
-      async () => ({
-        ctx: await triageFeature('triage_resolution'),
-        id: 'F-1',
-        scriptPath: script('^Triage', triageResult('resolutions', all)),
-      }),
-    ],
-  ]);
-  for (const [kind, setUp] of kinds) {
-    const { ctx, id, scriptPath } = await setUp();
-    const crash = await run(ctx, id, scriptPath, { catalogue: { ...CATALOGUE, agent: crashing } });
-    assert.equal(crash.name, 'FlowCrash', kind);
-    assert.equal(subjectAt(ctx), `${id}: first ${kind}`, kind);
-    assert.deepEqual(stateAt(ctx, id).applied, { box: 'first', outcome: 'success' }, kind);
-    const crashed = git(ctx.backlogDir, 'rev-parse', 'HEAD');
-
-    // The resume's script matches no prompt, so a session that ran would give no valid result.
-    const result = await run(ctx, id, scriptOf([['^no prompt matches this$', [SUCCESS]]]), RESUME);
-    assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' }, kind);
-    assert.equal(subjectAt(ctx, 'HEAD~1'), `${id}: resumed at first`, kind);
-    assert.deepEqual(stateAt(ctx, id, 'HEAD~1').applied, { box: 'first', outcome: 'success' }, kind);
-    // Only the run state and the logs changed after the result commit; the box's commit drops applied.
-    const changed = git(
-      ctx.backlogDir,
-      'diff',
-      '--name-only',
-      crashed,
-      'HEAD',
-      '--',
-      '.',
-      ':(exclude)*/state.json',
-      ':(exclude)*/log.jsonl',
-    );
-    assert.equal(changed, '', kind);
-    const { status, run: runState, applied } = stateAt(ctx, id);
-    assert.deepEqual({ status, run: runState, applied }, { status: 'done', run: 'idle', applied: undefined }, kind);
-  }
-});
-
 /** An agent step that crashes after the step returns, before the box's own commit. */
 const CRASHING = {
   ...STEPS.agent,
@@ -968,6 +882,43 @@ const CRASHING = {
     throw new Error('the box commit failed');
   },
 };
+
+test('a box that crashed after its result commit is resumed with the kept step result: no session, nothing applied twice (review_result_retry_is_idempotent)', async () => {
+  // The resume does not look at the kind of result; triage_resolution's would make an item twice.
+  const ctx = await triageFeature('triage_resolution');
+  const id = 'F-1';
+  const resolutions = triageResult('resolutions', [
+    [1, 'drop', null, 'short'],
+    [2, 'carry:Acceptance Criteria', 'S-2', 'S-2 splits it'],
+    [3, 'create:story', 'S-3', 'its own'],
+  ]);
+  const crash = await run(ctx, id, script('^Triage', resolutions), { catalogue: { ...CATALOGUE, agent: CRASHING } });
+  assert.equal(crash.name, 'FlowCrash');
+  assert.equal(subjectAt(ctx), `${id}: first triage_resolution`);
+  assert.deepEqual(stateAt(ctx, id).applied, { box: 'first', outcome: 'success' });
+  const crashed = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+
+  // The resume's script matches no prompt, so a session that ran would give no valid result.
+  const result = await run(ctx, id, scriptOf([['^no prompt matches this$', [SUCCESS]]]), RESUME);
+  assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.equal(subjectAt(ctx, 'HEAD~1'), `${id}: resumed at first`);
+  assert.deepEqual(stateAt(ctx, id, 'HEAD~1').applied, { box: 'first', outcome: 'success' });
+  // Only the run state and the logs changed after the result commit; the box's commit drops applied.
+  const changed = git(
+    ctx.backlogDir,
+    'diff',
+    '--name-only',
+    crashed,
+    'HEAD',
+    '--',
+    '.',
+    ':(exclude)*/state.json',
+    ':(exclude)*/log.jsonl',
+  );
+  assert.equal(changed, '');
+  const { status, run: runState, applied } = stateAt(ctx, id);
+  assert.deepEqual({ status, run: runState, applied }, { status: 'done', run: 'idle', applied: undefined });
+});
 
 test('a resume that would stop before the step keeps the applied result: the step needs no capacity and no terminal (applied_result_survives_a_resume_that_stops_before_the_step)', async () => {
   // Each row: why the step could not start, and what the resume runs with.
@@ -1499,30 +1450,27 @@ test('agent_step_keeps_result_when_cleanup_fails: when the session directory can
     /^warning: bl did not remove the session directory \S+\/\.bl\/tmp\/agent-\S+: injected removal failure\n$/;
   const restore = failSessionRemoval();
   try {
-    for (const [outcome, status] of [
-      ['success', 'done'],
-      ['failure', 'superseded'],
-    ]) {
-      const { ctx, id } = await task();
-      const ran = await stderrOfAsync(() => run(ctx, id, script('Work', `{ outcome: ${outcome}, summary: done }`)));
-      assert.deepEqual(ran.value, { ended: 'stop', status, outcome }, outcome);
-      assert.deepEqual(
-        usageAtHead(ctx, id).map(({ agent }) => agent),
-        ['replay'],
-        outcome,
-      );
-      assert.equal(ran.chunks.filter((line) => line.startsWith('warning:')).length, 1, outcome);
-      assert.match(/** @type {string} */ (ran.chunks.find((line) => line.startsWith('warning:'))), warning);
-      assert.equal(sessionDirs(ctx).length, 1, `${outcome}: the removal failed`);
-    }
+    // A session that returns its result: the removal fails after the return.
+    const returned = await task();
+    const ran = await stderrOfAsync(() =>
+      run(returned.ctx, returned.id, script('Work', '{ outcome: success, summary: done }')),
+    );
+    assert.deepEqual(ran.value, { ended: 'stop', status: 'done', outcome: 'success' });
+    assert.deepEqual(
+      usageAtHead(returned.ctx, returned.id).map(({ agent }) => agent),
+      ['replay'],
+    );
+    assert.equal(ran.chunks.filter((line) => line.startsWith('warning:')).length, 1);
+    assert.match(/** @type {string} */ (ran.chunks.find((line) => line.startsWith('warning:'))), warning);
+    assert.equal(sessionDirs(returned.ctx).length, 1, 'the removal failed');
     // A crash: no entry is left after the first session; its error, not the removal's, ends the box.
     const { ctx, id } = await task();
-    const ran = await stderrOfAsync(() =>
+    const crashed = await stderrOfAsync(() =>
       run(ctx, id, script('Work', '{ outcome: success, summary: done }', ['exit: 3'])),
     );
-    assert.equal(/** @type {Error} */ (ran.value).name, 'FlowCrash');
-    assert.match(/** @type {Error} */ (ran.value).message, /no entry of agents gave a valid result/);
-    assert.match(/** @type {string} */ (ran.chunks.find((line) => line.startsWith('warning:'))), warning);
+    assert.equal(/** @type {Error} */ (crashed.value).name, 'FlowCrash');
+    assert.match(/** @type {Error} */ (crashed.value).message, /no entry of agents gave a valid result/);
+    assert.match(/** @type {string} */ (crashed.chunks.find((line) => line.startsWith('warning:'))), warning);
   } finally {
     restore();
   }

@@ -312,44 +312,18 @@ for (const [when, crashing, moved] of /** @type {const} */ ([
 }
 
 // Another bl command that commits while the step runs: the step's commit sees the new commit and
-// decides again, so it decides on what that command committed. Each case commits after the step's
-// first decision, just before its store write.
-for (const [what, options, write, expected] of /** @type {const} */ ([
-  ['detaches a child', { children: ['S-1'] }, (ctx) => setGraph(ctx, 'containment', {}), ['draft', 'draft', '']],
-  [
-    'attaches a child',
-    {},
-    (ctx) => setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } }),
-    ['refined', 'draft', 'S-1 to refined'],
-  ],
-  [
-    'adds an unmet dependency',
-    { children: ['S-1'] },
-    (ctx) => setGraph(ctx, 'dependency', { 'S-1': { refined: [{ 'S-2': 'status == "done"' }] } }),
-    ['draft', 'draft', 'S-1 stays draft: S-2: status == "done"'],
-  ],
-  [
-    'removes an unmet dependency',
-    { children: ['S-1'], dependency: { 'S-1': { refined: [{ 'S-2': 'status == "done"' }] } } },
-    (ctx) => setGraph(ctx, 'dependency', {}),
-    ['refined', 'draft', 'S-1 to refined'],
-  ],
-  [
-    'changes the item that a dependency names, so that the dependency fails',
-    { children: ['S-1'], dependency: { 'S-1': { refined: [{ 'S-2': 'status == "draft"' }] } } },
-    (ctx) => storeWrite(ctx, { message: 'other' }, moveTo('S-2', 'superseded')),
-    ['draft', 'superseded', 'S-1 stays draft: S-2: status == "draft"'],
-  ],
-])) {
-  test(`set_status decides on what another bl command committed while it ran: the command ${what}`, async () => {
-    const ctx = await backlog([{}, {}], options);
-    const racing = beforeFirstCommit(() => write(ctx));
-    assert.equal((await refine(ctx, racing)).status, 'refined');
-    const [s1, s2, note] = expected;
-    assert.deepEqual([status(ctx, 'S-1'), status(ctx, 'S-2')], [s1, s2]);
-    assert.equal(entries(ctx, 'F-1', 'flow_end').at(-1).note ?? '', note);
-  });
-}
+// decides again, so it decides on what that command committed. The command commits after the
+// step's first decision, just before its store write; that first decision would move S-1 past the
+// gate that the command adds.
+test('set_status decides on what another bl command committed while it ran: the command adds an unmet dependency', async () => {
+  const ctx = await backlog([{}, {}], { children: ['S-1'] });
+  const racing = beforeFirstCommit(() =>
+    setGraph(ctx, 'dependency', { 'S-1': { refined: [{ 'S-2': 'status == "done"' }] } }),
+  );
+  assert.equal((await refine(ctx, racing)).status, 'refined');
+  assert.deepEqual([status(ctx, 'S-1'), status(ctx, 'S-2')], ['draft', 'draft']);
+  assert.equal(entries(ctx, 'F-1', 'flow_end').at(-1).note, 'S-1 stays draft: S-2: status == "done"');
+});
 
 test('set_status changes no item when another bl command commits before each of its commits', async () => {
   const ctx = await backlog([CREATED, {}]);

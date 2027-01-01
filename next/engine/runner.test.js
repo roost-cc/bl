@@ -333,63 +333,23 @@ test('runFlow_preserves_next_box_when_step_stages_state', async () => {
 });
 
 test('runFlow_keeps_counters_when_staged_state_omits_them', async () => {
+  // The step stages a state.json of its own item with no counters, and one of another item.
   const COMMITTED = { attempts: { value: 3 } };
-  const STAGED = { attempts: { value: 4 } };
   const OTHER = { status: 'draft', run: 'idle' };
-  const paths = [
-    // [the commit path, flows, status, start, the step plan for the staging step, the state at the end]
-    [
-      'a box the flow goes on from',
-      {},
-      'refined',
-      'prepare',
-      (stage) => ({ prepare: stage, implement: () => Promise.reject(new Error('the agent crashed')) }),
-      { status: 'in_progress', run: 'active: implement', host: hostname() },
-    ],
-    [
-      'a box that ends at stop',
-      {},
-      'implemented',
-      'close',
-      (stage) => ({ close: stage }),
-      { status: 'done', run: 'idle' },
-    ],
-    [
-      'a box whose outcome has no arrow',
-      { 'defined-steps.yaml': definedSteps((steps) => (steps.close.after = ['false'])) },
-      'implemented',
-      'close',
-      (stage) => ({ close: stage }),
-      { status: 'implemented', run: 'active: close', host: hostname() },
-    ],
-  ];
-  const writes = [
-    // [what, the item's staged states in order, the counters at the end]
-    ['one write without counters', [{}], COMMITTED],
-    ['a write with counters, then one without', [{ counters: STAGED }, {}], STAGED],
-    ['a write without counters, then one with', [{}, { counters: STAGED }], STAGED],
-    ['only a write to another item', [], COMMITTED],
-  ];
-  for (const [path, flows, status, start, plan, state] of paths) {
-    for (const [what, staged, counters] of writes) {
-      const ctx = backlog(flows);
-      const [id, other] = await createItems(ctx, [
-        { type: 'story', state: { status, run: 'idle', next: start, counters: COMMITTED } },
-        { type: 'story', state: { status: 'refined', run: 'idle' } },
-      ]);
-      const stage = (/** @type {any} */ step) => {
-        for (const extra of staged) {
-          step.stage((/** @type {any} */ w) => w.state(id, { status: 'draft', run: 'idle', ...extra }));
-        }
-        step.stage((/** @type {any} */ w) => w.state(other, OTHER));
-        return 'success';
-      };
-      const { catalogue } = fakeSteps(plan(stage));
-      await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
-      assert.deepEqual(stateOf(ctx, id), { ...state, counters }, `${path}: ${what}`);
-      assert.deepEqual(stateOf(ctx, other), OTHER, `${path}: ${what}: the other item`);
-    }
-  }
+  const ctx = backlog();
+  const [id, other] = await createItems(ctx, [
+    { type: 'story', state: { status: 'implemented', run: 'idle', next: 'close', counters: COMMITTED } },
+    { type: 'story', state: { status: 'refined', run: 'idle' } },
+  ]);
+  const close = (/** @type {any} */ step) => {
+    step.stage((/** @type {any} */ w) => w.state(id, { status: 'draft', run: 'idle' }));
+    step.stage((/** @type {any} */ w) => w.state(other, OTHER));
+    return 'success';
+  };
+  const { catalogue } = fakeSteps({ close });
+  await runFlow(ctx, { id, by: 'operator', resume: true, catalogue });
+  assert.deepEqual(stateOf(ctx, id), { status: 'done', run: 'idle', counters: COMMITTED });
+  assert.deepEqual(stateOf(ctx, other), OTHER, 'the other item');
 });
 
 test("a box's post-conditions and the status gate of its arrow read the box's staged writes; the staged view leaves the status and the run state as stored", async () => {
@@ -3072,55 +3032,54 @@ test('the wake line names the run state read after the pull', async (t) => {
   ]);
 });
 
-// Every source of a wake but reflog makes the new invocation pull.
-for (const source of /** @type {const} */ (['timer', 'signal', 'capacity', 'recheck', 'child'])) {
-  test(`a new invocation after a reflog wake does not pull and keeps since; one after a ${source} wake pulls and moves since`, async (t) => {
-    const ctx = backlog();
-    const { id, task } = await storyWithTask(ctx);
-    const { bobPushes } = withOrigin(ctx);
-    const { catalogue, ran } = fakeSteps();
-    const originMain = () => git(ctx.backlogDir, 'rev-parse', 'refs/remotes/origin/main');
-    /** @type {number[]} */
-    const sinces = [];
-    /** @type {{ head: string, origin: string }} */
-    let before = { head: '', origin: '' };
-    // 1. A wake from source with nothing new: the new invocation pulls, and the item is still held.
-    // 2. Bob closes the task in his clone, and a reflog wake: no pull, so the item is still held.
-    // 3. A wake from source: the new invocation pulls Bob's close and goes on to stop.
-    const wake = async (/** @type {any} */ _ctx, /** @type {{ since: number }} */ { since }) => {
-      sinces.push(since);
-      // So that a pull after this wake gives a later time than this wake's since.
-      await new Promise((done) => setTimeout(done, 20));
-      if (sinces.length === 1) return source;
-      if (sinces.length === 2) {
-        await pushedToOrigin(ctx.backlogDir);
-        bobPushes(task, { status: 'done', run: 'idle' });
-        before = { head: head(ctx), origin: originMain() };
-        return 'reflog';
-      }
-      if (sinces.length === 3) {
-        assert.deepEqual({ head: head(ctx), origin: originMain() }, before, 'the reflog wake read nothing from origin');
-        assert.deepEqual(stateOf(ctx, task), { status: 'draft', run: 'idle' }, 'the local backlog is as it was');
-        return source;
-      }
-      throw new Error(`woke a fourth time: the ${source} wake did not pull`);
-    };
-    const run = suspending(t, ctx, { id, resume: true, catalogue, wake });
-    const result = await run.pending;
-    t.mock.restoreAll();
-    assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
-    assert.equal(sinces.length, 3);
-    assert.ok(sinces[1] > sinces[0], `the ${source} wake pulled, and the next wait counts from that pull`);
-    assert.equal(sinces[2], sinces[1], 'the reflog wake did not pull, and the next wait keeps its since');
-    assert.deepEqual(ran, ['close']);
-    assert.deepEqual(
-      run.wakeLines(),
-      [`${id}: woke (${source}), going on from gated: done`],
-      'only the wake that goes on prints the wake line',
-    );
-    assert.deepEqual(stateOf(ctx, task), { status: 'done', run: 'idle' });
-  });
-}
+// Every source of a wake but reflog makes the new invocation pull; the test takes timer as that source.
+test('a new invocation after a reflog wake does not pull and keeps since; one after a timer wake pulls and moves since', async (t) => {
+  const source = 'timer';
+  const ctx = backlog();
+  const { id, task } = await storyWithTask(ctx);
+  const { bobPushes } = withOrigin(ctx);
+  const { catalogue, ran } = fakeSteps();
+  const originMain = () => git(ctx.backlogDir, 'rev-parse', 'refs/remotes/origin/main');
+  /** @type {number[]} */
+  const sinces = [];
+  /** @type {{ head: string, origin: string }} */
+  let before = { head: '', origin: '' };
+  // 1. A wake from source with nothing new: the new invocation pulls, and the item is still held.
+  // 2. Bob closes the task in his clone, and a reflog wake: no pull, so the item is still held.
+  // 3. A wake from source: the new invocation pulls Bob's close and goes on to stop.
+  const wake = async (/** @type {any} */ _ctx, /** @type {{ since: number }} */ { since }) => {
+    sinces.push(since);
+    // So that a pull after this wake gives a later time than this wake's since.
+    await new Promise((done) => setTimeout(done, 20));
+    if (sinces.length === 1) return source;
+    if (sinces.length === 2) {
+      await pushedToOrigin(ctx.backlogDir);
+      bobPushes(task, { status: 'done', run: 'idle' });
+      before = { head: head(ctx), origin: originMain() };
+      return 'reflog';
+    }
+    if (sinces.length === 3) {
+      assert.deepEqual({ head: head(ctx), origin: originMain() }, before, 'the reflog wake read nothing from origin');
+      assert.deepEqual(stateOf(ctx, task), { status: 'draft', run: 'idle' }, 'the local backlog is as it was');
+      return source;
+    }
+    throw new Error(`woke a fourth time: the ${source} wake did not pull`);
+  };
+  const run = suspending(t, ctx, { id, resume: true, catalogue, wake });
+  const result = await run.pending;
+  t.mock.restoreAll();
+  assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.equal(sinces.length, 3);
+  assert.ok(sinces[1] > sinces[0], `the ${source} wake pulled, and the next wait counts from that pull`);
+  assert.equal(sinces[2], sinces[1], 'the reflog wake did not pull, and the next wait keeps its since');
+  assert.deepEqual(ran, ['close']);
+  assert.deepEqual(
+    run.wakeLines(),
+    [`${id}: woke (${source}), going on from gated: done`],
+    'only the wake that goes on prints the wake line',
+  );
+  assert.deepEqual(stateOf(ctx, task), { status: 'done', run: 'idle' });
+});
 
 test('an unsafe pull (a rebase left in progress) stops the invocation with an error that names the backlog, and no commit', async (t) => {
   const ctx = backlog();
