@@ -2,7 +2,7 @@
 // gate, with fake steps, on a committed backlog repo.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { join } from 'path';
 import { parse, stringify } from 'yaml';
@@ -2363,6 +2363,25 @@ test('a definition that a start refuses ends a running flow: the box commit that
     assert.match(crash.message, /^close: config\/.*\n.*changed while this process ran.*bl resume/s, what);
     assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'active: close', host: hostname() }, what);
   }
+});
+
+test('a configuration file that a running flow cannot read ends the flow with the way on', async () => {
+  /** @type {any} */
+  let ctx;
+  const { catalogue } = fakeSteps({
+    close: () => {
+      // A link to itself: reading its metadata fails with ELOOP.
+      symlinkSync('views.yaml', join(ctx.backlogDir, 'config', 'views.yaml'));
+      return 'success';
+    },
+  });
+  ctx = started(catalogue);
+  const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
+  const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
+  assert.ok(crash instanceof FlowCrash, String(crash));
+  assert.match(crash.message, /ELOOP/);
+  assert.match(crash.message.split('\n').at(-1) ?? '', /configuration changed while this process ran.*bl resume/);
+  assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'active: close', host: hostname() });
 });
 
 test('a state.json that is missing or does not parse wakes a suspended process, and its next invocation ends it with the faults that bl-validate gives', async (t) => {
