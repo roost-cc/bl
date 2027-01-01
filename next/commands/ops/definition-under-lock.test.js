@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { setTimeout as delay } from 'timers/promises';
 import { flowWrite } from '../../engine/runner.js';
 import { LOCK_FILE } from '../../lib/lock.js';
 import { currentContext, itemDir } from '../../store/items.js';
@@ -13,7 +12,7 @@ import { StoreCheckError } from '../../store/write.js';
 import { createItems } from '../../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
 import { git } from '../../test/helpers/git.js';
-import { holdLock } from '../../test/helpers/hold-lock.js';
+import { changeWhileWaiting } from '../../test/helpers/lock-announcement.js';
 import { commitStoryDefinition, startedBacklog } from '../../test/helpers/utop-backlog.js';
 import { dispatch } from '../dispatch.js';
 import { depend } from './depend.js';
@@ -35,23 +34,28 @@ const head = (/** @type {{ backlogDir: string }} */ ctx) => git(ctx.backlogDir, 
  * @returns {Promise<{ results: unknown[], changed: string }>}  what each write gave, or its error,
  *   and the commit of the change
  */
-async function changeWhileWaiting(t, ctx, writes, edit) {
-  const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));
-  t.after(lock.release);
-  const waits = t.mock.method(console, 'error', () => {});
-  const pending = writes.map((write) =>
-    write().then(
-      (result) => result,
-      (/** @type {unknown} */ error) => error,
-    ),
+async function changeDefinitionWhileWaiting(t, ctx, writes, edit) {
+  let changed = '';
+  const results = await changeWhileWaiting(
+    t,
+    join(ctx.backlogDir, LOCK_FILE),
+    () =>
+      Promise.all(
+        writes.map((write) =>
+          write().then(
+            (result) => result,
+            (/** @type {unknown} */ error) => error,
+          ),
+        ),
+      ),
+    () => {
+      const base = head(ctx);
+      commitStoryDefinition(ctx, edit);
+      changed = head(ctx);
+      assert.notEqual(changed, base);
+    },
   );
-  while (waits.mock.callCount() === 0) await delay(10);
-  const base = head(ctx);
-  commitStoryDefinition(ctx, edit);
-  const changed = head(ctx);
-  assert.notEqual(changed, base);
-  lock.release();
-  return { results: await Promise.all(pending), changed };
+  return { results, changed };
 }
 
 test('a store write checks the item definitions that the files hold when it takes the backlog lock: a definition change while it waits refuses a flow commit that closes the item, bl force, bl rank and bl depend, and a new item is then written by the new definition', async (t) => {
@@ -60,7 +64,7 @@ test('a store write checks the item definitions that the files hold when it take
     { type: 'story', state: { status: 'implemented', run: 'idle' } },
     { type: 'story', state: { status: 'draft', run: 'idle' } },
   ]);
-  const { results, changed } = await changeWhileWaiting(
+  const { results, changed } = await changeDefinitionWhileWaiting(
     t,
     ctx,
     [
@@ -101,7 +105,7 @@ test('bl new refuses a type that another process retires while it waits for the 
   const {
     results: [waited],
     changed,
-  } = await changeWhileWaiting(t, ctx, [() => dispatch(argv, { ...ctx, ops: OPS })], (definition) =>
+  } = await changeDefinitionWhileWaiting(t, ctx, [() => dispatch(argv, { ...ctx, ops: OPS })], (definition) =>
     Object.assign(definition, { retired: true }),
   );
   const later = await dispatch(argv, { ...currentContext(ctx), ops: OPS });

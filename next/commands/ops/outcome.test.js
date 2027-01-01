@@ -1,18 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'fs';
+import { readdirSync, readFileSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { join, sep } from 'path';
 import { STEPS } from '../../engine/flow-set.js';
 import { holderOf } from '../../lib/kernel-lock.js';
-import { itemLockPath } from '../../lib/lock.js';
+import { itemLockPath, LOCK_FILE } from '../../lib/lock.js';
 import { itemDir } from '../../store/items.js';
-import { storeWrite } from '../../store/write.js';
 import { copies, createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { assertPushHoldsNoBacklogLock } from '../../test/helpers/fake-ssh.js';
 import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
 import { assertSubject, git, subjectAt, withOrigin } from '../../test/helpers/git.js';
 import { holdLockInChild } from '../../test/helpers/hold-lock.js';
+import { changeWhileWaiting } from '../../test/helpers/lock-announcement.js';
 import { recorder } from '../../test/helpers/streams.js';
 import { recordingWake, suspending } from '../../test/helpers/suspending.js';
 import { waitUntil } from '../../test/helpers/wait-until.js';
@@ -144,20 +144,24 @@ test("bl-next outcome on a closed item that waits at a box refuses with closedRe
   assert.equal(head(ctx), base);
 });
 
-test('bl-next outcome reads the run state again in its store write: a store write queued before it that changes the run state makes it refuse', async () => {
+test('bl-next outcome reads the run state again in its store write: another process that changes the run state while the outcome waits for the backlog lock makes it refuse', async (t) => {
   for (const [run, message] of [
     ['idle', 'the run state is idle; an outcome is for a box that is active, interrupted or waiting'],
     ['waiting: close', 'the run state changed to waiting: close; no outcome is recorded'],
   ]) {
     const ctx = backlog();
     const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
-    // Queued first, and slow, so the outcome reads waiting before this write lands.
-    const before = storeWrite(ctx, { message: `${id}: force /run` }, async (w) => {
-      await new Promise((done) => setTimeout(done, 200));
-      w.state(id, { status: 'in_progress', run });
-    });
-    const recorded = OPS.outcome.run({ id, outcome: 'success' }, /** @type {any} */ ({ ...ctx, ops: OPS }));
-    await before;
+    // The outcome reads waiting, then waits for the lock while the other process changes the run state.
+    const recorded = changeWhileWaiting(
+      t,
+      join(ctx.backlogDir, LOCK_FILE),
+      () => OPS.outcome.run({ id, outcome: 'success' }, /** @type {any} */ ({ ...ctx, ops: OPS })),
+      () => {
+        const state = join(ctx.backlogDir, itemDir(ctx, id).path, 'state.json');
+        writeFileSync(state, `${JSON.stringify({ status: 'in_progress', run })}\n`);
+        git(ctx.backlogDir, 'commit', '-qm', `${id}: force /run`, '--', state);
+      },
+    );
     await assert.rejects(recorded, { message: `${id}: ${message}` }, run);
     assert.deepEqual(
       logOf(ctx, id).filter((entry) => entry.event === 'outcome'),

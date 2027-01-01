@@ -13,9 +13,10 @@ import { STAGING_DIR } from '../../lib/staging.js';
 import { DOCUMENT } from '../../store/document.js';
 import { itemDir } from '../../store/items.js';
 import { digest, signedText } from '../../store/signatures.js';
-import { storeWrite } from '../../store/write.js';
+import { LOCK_FILE } from '../../lib/lock.js';
 import { contextCopies, createItems } from '../../test/helpers/engine-backlog.js';
 import { git, subjectAt } from '../../test/helpers/git.js';
+import { changeWhileWaiting } from '../../test/helpers/lock-announcement.js';
 import { blSign as sign, editDocument, keyPair, signingBacklog } from '../../test/helpers/signing.js';
 import { recorder } from '../../test/helpers/streams.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
@@ -255,25 +256,19 @@ for (const { name, options, argv, edit, reason } of REFUSALS) {
   });
 }
 
-test('sign_rechecks_section_under_lock_before_log_append: a section edit that commits while bl-next sign signs makes it refuse, with no signature entry', async () => {
+test('sign_rechecks_section_under_lock_before_log_append: a section edit that commits while bl-next sign signs makes it refuse, with no signature entry', async (t) => {
   const { ctx, id } = await backlog();
-  /** @type {() => void} */
-  let entered = () => {};
-  const started = new Promise((resolve) => (entered = () => resolve(undefined)));
-  /** @type {() => void} */
-  let release = () => {};
-  const held = new Promise((resolve) => (release = () => resolve(undefined)));
-  // The edit holds the backlog lock until bl-next sign has read the section and signed it.
-  const edit = storeWrite(ctx, { message: 'edit while bl sign signs' }, async (w) => {
-    entered();
-    await held;
-    w.set(id, 'Implementation Plan', '1. Read it.');
-  });
-  await started;
-  const signing = sign(ctx, id, 'Implementation Plan');
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  release();
-  await edit;
+  // Another process holds the backlog lock until bl-next sign has read the section, signed it and
+  // waits for the lock, then edits the section.
+  const signing = changeWhileWaiting(
+    t,
+    join(ctx.backlogDir, LOCK_FILE),
+    () => sign(ctx, id, 'Implementation Plan'),
+    () =>
+      editDocument(ctx, id, (text) =>
+        text.replace('## Implementation Plan\n', '## Implementation Plan\n\n1. Read it.\n'),
+      ),
+  );
   await assert.rejects(signing, { message: `${id}: "Implementation Plan" changed while bl sign signed it` });
   assert.deepEqual(
     logOf(ctx, id).filter(({ event }) => event === 'signature'),

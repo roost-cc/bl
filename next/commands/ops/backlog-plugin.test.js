@@ -6,12 +6,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { setTimeout as delay } from 'timers/promises';
 import { fileURLToPath } from 'url';
 import { checkValue } from '../../config/check.js';
 import { LOCK_FILE } from '../../lib/lock.js';
 import { contextCopies, createItems } from '../../test/helpers/engine-backlog.js';
-import { holdLock } from '../../test/helpers/hold-lock.js';
+import { changeWhileWaiting } from '../../test/helpers/lock-announcement.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
 import { blNextOn, utopBacklog } from '../../test/helpers/utop-backlog.js';
 import { dispatch } from '../dispatch.js';
@@ -156,20 +155,22 @@ test('bl-next format leaves a file that a link in the backlog points to outside 
   assert.equal(readFileSync(outside, 'utf8'), '# external\n');
 });
 
-test('backlog_plugin_format_lists_files_after_lock', async () => {
+test('backlog_plugin_format_lists_files_after_lock', async (t) => {
   const { ctx } = await formatting();
   const outside = join(mkTempDir('backlog-plugin-outside-'), 'external.md');
   writeFileSync(outside, '# external\n');
-  const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));
-  const pending = run(ctx, 'format', '--path', 'docs');
-  await delay(200);
   // While the op waits for the lock: a file is created, one deleted, one replaced by a link out.
-  writeFileSync(join(ctx.backlogDir, 'docs/new.md'), '# new\n');
-  rmSync(join(ctx.backlogDir, 'docs/b.md'));
-  rmSync(join(ctx.backlogDir, 'docs/a.md'));
-  symlinkSync(outside, join(ctx.backlogDir, 'docs/a.md'));
-  lock.release();
-  const { result } = await pending;
+  const { result } = await changeWhileWaiting(
+    t,
+    join(ctx.backlogDir, LOCK_FILE),
+    () => run(ctx, 'format', '--path', 'docs'),
+    () => {
+      writeFileSync(join(ctx.backlogDir, 'docs/new.md'), '# new\n');
+      rmSync(join(ctx.backlogDir, 'docs/b.md'));
+      rmSync(join(ctx.backlogDir, 'docs/a.md'));
+      symlinkSync(outside, join(ctx.backlogDir, 'docs/a.md'));
+    },
+  );
   assert.deepEqual(result, [{ stage: 'backlog.format', path: 'docs/new.md', status: 0, note: null }]);
   assert.equal(readFileSync(join(ctx.backlogDir, 'docs/new.md'), 'utf8'), '# new\nformatted\n');
   assert.equal(readFileSync(outside, 'utf8'), '# external\n');

@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { setTimeout as delay } from 'timers/promises';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
@@ -11,6 +10,7 @@ import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { assertPushHoldsNoBacklogLock } from '../test/helpers/fake-ssh.js';
 import {
+  blPushEnded,
   git,
   gitBefore,
   gitUnknownUpdate,
@@ -23,7 +23,7 @@ import {
 import { commandLines, readHistory, recording } from '../test/helpers/recording.js';
 import { waitUntil } from '../test/helpers/wait-until.js';
 import { inBox } from '../lib/command-history.js';
-import { holdLock } from '../test/helpers/hold-lock.js';
+import { changeWhileWaiting } from '../test/helpers/lock-announcement.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { LOCK_FILE } from '../lib/lock.js';
 import { attachEdge, listingView } from './graphs.js';
@@ -306,15 +306,17 @@ test("inside a box, the commit of a store write is bl's bookkeeping, and bl-push
   );
 });
 
-test('inside a box, the wait of a store write for the backlog lock gives no progress message', async () => {
+test('inside a box, the wait of a store write for the backlog lock gives no progress message', async (t) => {
   const ctx = backlog();
   const box = { run: '2026-12-16T10:00:00.000Z-1-00', item: 'S-1', box: 'merge_unit/merge' };
-  const other = holdLock(join(ctx.backlogDir, LOCK_FILE));
-  setTimeout(other.release, 100);
-  const { chunks, value } = await stderrOfAsync(() =>
-    recording(() => inBox(box, () => storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.')))),
+  // The helper releases the lock once the write announces its wait for it.
+  const value = await changeWhileWaiting(
+    t,
+    join(ctx.backlogDir, LOCK_FILE),
+    () =>
+      recording(() => inBox(box, () => storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.')))),
+    () => {},
   );
-  assert.match(chunks.join(''), /Waiting for lock/, 'the write waited for the lock');
   assert.deepEqual(
     value.records.filter(({ kind }) => kind === 'message'),
     [],
@@ -391,15 +393,15 @@ test('a store write in a backlog with no origin remote, and one that makes no co
     assert.deepEqual(chunks, []);
     await storeWrite(ctx, { message: 'm' }, () => {});
     await storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'First.'));
-    // bl-push starts in about 0.1 s and runs git at once.
-    await delay(1000);
-    assert.deepEqual(others(), [], 'no bl-push ran git');
     assert.equal(git(origin, 'rev-parse', 'main'), pushed);
-    // The check sees a bl-push: a write that commits starts one.
+    // A write that commits starts one bl-push. A write awaits the start of its bl-push, so a
+    // bl-push of the writes before would have started by now too.
     await storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Third.'));
-    await waitUntil(() => (others().length > 0 ? true : undefined), 'a git of bl-push');
+    await pushedToOrigin(ctx.backlogDir);
+    await blPushEnded(ctx.backlogDir);
+    await blPushEnded(lone.backlogDir);
   });
-  await pushedToOrigin(ctx.backlogDir);
+  assert.equal(new Set(others()).size, 1, 'the git children of one bl-push');
 });
 
 test('while bl-push pushes, the backlog lock and the main sync lock are free', async () => {
@@ -1340,13 +1342,8 @@ test('storeWrite_serializes_same_process_callers_and_rejects_changed_source', as
       await gate;
     });
     await inFirst;
-    let secondRan = false;
-    const second = storeWrite(ctx, { message: 'second' }, (w) => {
-      secondRan = true;
-      w.append('S-1', 'Summary', 'Bob.');
-    });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.equal(secondRan, false);
+    // The content and the order of the commits show that the second write ran after the first.
+    const second = storeWrite(ctx, { message: 'second' }, (w) => w.append('S-1', 'Summary', 'Bob.'));
     release();
     await Promise.all([first, second]);
     assert.match(read(ctx, S1), /## Summary\n\nAlice\.\nBob\.\n/);
