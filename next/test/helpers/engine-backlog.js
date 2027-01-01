@@ -120,6 +120,36 @@ export function copyBacklog(ctx) {
 }
 
 /**
+ * A function that gives a copy of its own (`copyBacklog`) of the backlog that `build` makes, and
+ * runs `build` only at its first call. So a test file builds a fixture, with the items that its
+ * wrapper makes, once, and each test or case gets a copy to write to. A file with several argument
+ * sets makes one `copies` for each set: a key made from the arguments would not match a new
+ * catalogue object, and would match a function that it should not.
+ * @template {{ backlogDir: string, dirs: { home: string, backlogDir: string, operatorDir: string } }} C
+ * @overload
+ * @param {() => Promise<C>} build
+ * @returns {() => Promise<C>}
+ */
+/**
+ * @template {{ backlogDir: string, dirs: { home: string, backlogDir: string, operatorDir: string } }} C
+ * @overload
+ * @param {() => C} build
+ * @returns {() => C}
+ */
+/**
+ * @param {() => any} build
+ * @returns {() => any}
+ */
+export function copies(build) {
+  /** @type {any} */
+  let built;
+  return () => {
+    built ??= build();
+    return built instanceof Promise ? built.then(copyBacklog) : copyBacklog(built);
+  };
+}
+
+/**
  * `ctx` with the item definition of `type` replaced by `edit(definition)`, for a test whose
  * definition only it needs, for example a property that fails to evaluate.
  * @template {{ config: any }} C

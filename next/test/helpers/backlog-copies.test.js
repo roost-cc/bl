@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { relative } from 'node:path';
 import test from 'node:test';
-import { copyBacklog, engineBacklog } from './engine-backlog.js';
+import { copies, copyBacklog, engineBacklog } from './engine-backlog.js';
 import { copySeeded } from './seed-backlog.js';
 import { mkTempDir } from './tempdir.js';
 
@@ -20,6 +20,17 @@ test('copyBacklog names only the directories of the copy', () => {
   assert.equal(copy.dirs.backlogDir, copy.backlogDir);
   for (const path of [copy.backlogDir, copy.dirs.backlogDir, copy.dirs.operatorDir])
     assert.ok(inside(copy.dirs.home, path), path);
+});
+
+test('copies builds once and gives each call a copy in a home of its own, also of a promise', async () => {
+  let builds = 0;
+  const backlog = copies(async () => (builds++, engineBacklog()));
+  const [first, second] = await Promise.all([backlog(), backlog()]);
+  assert.equal(builds, 1);
+  assert.notEqual(first.dirs.home, second.dirs.home);
+  const plain = copies(() => (builds++, first));
+  assert.notEqual(plain().dirs.home, plain().dirs.home);
+  assert.equal(builds, 2);
 });
 
 test('copySeeded gives each copy a list of copied files of its own', () => {

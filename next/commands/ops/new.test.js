@@ -8,7 +8,7 @@ import { itemDir } from '../../store/items.js';
 import { OPEN_CLOSED_LINES, itemStatusLines } from '../../test/helpers/config-fixture.js';
 import {
   BACKLOG_YAML,
-  copyBacklog,
+  copies,
   createItems,
   engineBacklog,
   withItemDefinition,
@@ -50,11 +50,8 @@ async function buildBacklog() {
   return ctx;
 }
 
-/** @type {ReturnType<typeof buildBacklog>|undefined} */
-let built;
-
 /** A copy of its own of the backlog of `buildBacklog`, which the file builds once. */
-const backlog = async () => copyBacklog(await (built ??= buildBacklog()));
+const backlog = copies(buildBacklog);
 
 /** Run `bl-next new <argv>` through `dispatch`, and give its outcome. */
 const run = (ctx, ...argv) => dispatch(['new', ...argv], { ...ctx, ops: OPS });
