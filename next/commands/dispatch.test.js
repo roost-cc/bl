@@ -11,7 +11,7 @@ import { KINDS } from '../config/kinds.js';
 import { loadConfiguration } from '../config/load.js';
 import { ALERTS, itemStatusLines, TEMPLATES, withRequiredKeys } from '../test/helpers/config-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
-import { faultFacts, shownFaults } from '../test/helpers/faults.js';
+import { assertFaults, faultFacts, shownFaults } from '../test/helpers/faults.js';
 import { buildLoaded, step } from '../test/helpers/flow-fixture.js';
 import { perType } from '../test/helpers/configured-op.js';
 import { ESCAPE, recorder } from '../test/helpers/streams.js';
@@ -533,16 +533,14 @@ function entryArgFaultsOf(story, task = {}) {
 }
 
 /**
- * Asserts that the faults are one fault at `fact`, whose message holds each of `named`.
+ * Asserts that the faults are one fault at `fact` (`<file>: <path>: <rule>`), whose message holds
+ * each of `named`.
  * @param {import('../config/check.js').Fault[]} faults
- * @param {string} fact  `<file>: <path>: <rule>`
+ * @param {string} fact
  * @param {readonly string[]} named
  * @param {string} [what]
  */
-function assertOneFault(faults, fact, named, what = fact) {
-  assert.deepEqual(faultFacts(faults), [fact], what);
-  for (const name of named) assert.ok(faults[0].message.includes(name), `${what}: ${faults[0].message}`);
-}
+const assertOneFault = (faults, fact, named, what = fact) => assertFaults(faults, [[fact, ...named]], what);
 
 /** The fault of the option `name` of the `fix` entry of `type`, as `<file>: <path>: <rule>`. */
 const refused = (/** @type {string} */ type, /** @type {string} */ name) =>
@@ -675,18 +673,14 @@ stories:
   style: owner
   footer: 'size(items)'
 `;
-  const faults = viewFaults(views);
-  assert.deepEqual(faultFacts(faults), [
-    'config/views.yaml: /stories/columns/0/field: cel',
-    'config/views.yaml: /stories/columns/1/field: cel',
-    'config/views.yaml: /stories/columns/1/indent: cel',
-    'config/views.yaml: /stories/footer: cel',
-    'config/views.yaml: /stories/style: cel',
-  ]);
   // Each unknown name is in its fault's message.
-  ['points', 'level', 'items', 'owner'].forEach((name, i) =>
-    assert.ok(faults[i + 1].message.includes(name), faults[i + 1].message),
-  );
+  assertFaults(viewFaults(views), [
+    ['config/views.yaml: /stories/columns/0/field: cel'],
+    ['config/views.yaml: /stories/columns/1/field: cel', 'points'],
+    ['config/views.yaml: /stories/columns/1/indent: cel', 'level'],
+    ['config/views.yaml: /stories/footer: cel', 'items'],
+    ['config/views.yaml: /stories/style: cel', 'owner'],
+  ]);
 });
 
 test('a view of an entry command is checked against the entry record schema: its fields, and item_id', () => {
@@ -729,15 +723,10 @@ test('a color_scheme that no layer has is a fault in backlog.yaml at /color_sche
 });
 
 test('a format that util.styleText refuses is a fault in the scheme file that writes it, at its path', () => {
-  const faults = schemeFaults({ schemes: { mocha: 'match: [blod]\ndone: [green, "#zzz"]\n' } });
-  assert.deepEqual(faultFacts(faults), [
-    'config/color-schemes/mocha.yaml: /done/1: format',
-    'config/color-schemes/mocha.yaml: /match/0: format',
+  assertFaults(schemeFaults({ schemes: { mocha: 'match: [blod]\ndone: [green, "#zzz"]\n' } }), [
+    ['config/color-schemes/mocha.yaml: /done/1: format', "'#zzz'"],
+    ['config/color-schemes/mocha.yaml: /match/0: format', "'blod'"],
   ]);
-  assert.ok(
-    faults[0].message.includes("'#zzz'") && faults[1].message.includes("'blod'"),
-    faults.map((f) => f.message).join('\n'),
-  );
   assertOneFault(
     schemeFaults({ operatorSchemes: { mocha: 'done: [blod]\n' } }),
     'operator/color-schemes/mocha.yaml: /done/0: format',
@@ -757,13 +746,11 @@ test('startFaults gives a raw-name fault for {{{with.a}}} in a shop step and {{&
     '',
   ].join('\n');
   const at = fixture(COMMANDS, { registry });
-  const faults = startFaultsOf(at);
-  assert.deepEqual(faultFacts(faults), [
-    'backlog.yaml: /plugin_registry/stages/notify.terminal: raw-name',
-    'backlog.yaml: /plugin_registry/steps/tag: raw-name',
-  ]);
   // Each message names the fix for its name.
-  assert.ok(faults[0].message.includes('{{message}}') && faults[1].message.includes('{{with.a}}'));
+  assertFaults(startFaultsOf(at), [
+    ['backlog.yaml: /plugin_registry/stages/notify.terminal: raw-name', '{{message}}'],
+    ['backlog.yaml: /plugin_registry/steps/tag: raw-name', '{{with.a}}'],
+  ]);
   const fine = fixture(COMMANDS, { registry: 'plugin_registry: { steps: { fine: "tag {{with.a}}" } }\n' });
   assert.deepEqual(startFaults(fine.config, OPS), []);
 });

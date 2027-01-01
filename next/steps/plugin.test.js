@@ -10,7 +10,7 @@ import { pathToFileURL } from 'url';
 import { runChild } from '../lib/child.js';
 import { isPidAlive, scopeAvailable, scopeUnitName } from '../lib/process-scope.js';
 import { fixture, load } from '../test/helpers/config-fixture.js';
-import { faultFacts, shownFaults } from '../test/helpers/faults.js';
+import { assertFaults, faultFacts, shownFaults } from '../test/helpers/faults.js';
 import { recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { exitOutcome, pluginCommand, pluginFaults, runPlugin, runPredicate } from './plugin.js';
@@ -348,16 +348,6 @@ function faultsOf(registry) {
   return shownFaults(pluginFaults(load(dirs)), dirs.backlogDir);
 }
 
-/**
- * Asserts that each raw-name fault's message names the fix for its name, `{{<name>}}`.
- * @param {import('../config/check.js').Fault[]} faults
- * @param {string[]} names  the raw name of each fault, in order
- */
-function assertRawNames(faults, names) {
-  assert.equal(faults.length, names.length);
-  faults.forEach(({ message }, i) => assert.ok(message.includes(`{{${names[i]}}}`), message));
-}
-
 test('a raw name in a shop step or a notify.<channel> channel is one raw-name fault at its file and path; {{with.a}} is none', () => {
   const faults = faultsOf(
     [
@@ -371,11 +361,11 @@ test('a raw name in a shop step or a notify.<channel> channel is one raw-name fa
       '',
     ].join('\n'),
   );
-  assert.deepEqual(faultFacts(faults), [
-    'backlog.yaml: /plugin_registry/stages/notify.terminal: raw-name',
-    'backlog.yaml: /plugin_registry/steps/tag/command: raw-name',
+  // Each message names the fix for its raw name.
+  assertFaults(faults, [
+    ['backlog.yaml: /plugin_registry/stages/notify.terminal: raw-name', '{{message}}'],
+    ['backlog.yaml: /plugin_registry/steps/tag/command: raw-name', '{{with.a}}'],
   ]);
-  assertRawNames(faults, ['message', 'with.a']);
   assert.deepEqual(faultsOf('repos: {}\nplugin_registry: { steps: { fine: "tag {{with.a}}" } }\n'), []);
 });
 
@@ -389,11 +379,10 @@ test("a raw name in a repo's stage is a fault at the repo entry's path, and a to
       '',
     ].join('\n'),
   );
-  assert.deepEqual(faultFacts(faults), [
-    'backlog.yaml: /plugin_registry/predicates/p: raw-name',
-    'backlog.yaml: /repos/a/plugin_registry/stages/repo.pre-agent: raw-name',
+  assertFaults(faults, [
+    ['backlog.yaml: /plugin_registry/predicates/p: raw-name', '{{args.0}}'],
+    ['backlog.yaml: /repos/a/plugin_registry/stages/repo.pre-agent: raw-name', '{{repo}}'],
   ]);
-  assertRawNames(faults, ['args.0', 'repo']);
 });
 
 test('a plugin command that Mustache does not parse is a mustache fault', () => {

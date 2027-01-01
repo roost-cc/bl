@@ -12,7 +12,7 @@ import { wait } from '../steps/wait.js';
 import { copies, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeAgentPath } from '../test/helpers/fake-agent.js';
-import { faultFacts } from '../test/helpers/faults.js';
+import { assertFaults } from '../test/helpers/faults.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { applyOverrides, overrideFaults } from './overrides.js';
 
@@ -85,16 +85,11 @@ test('overrideFaults refuses a with that fails the step schema, and an undefined
    * @param {unknown} value
    * @param {string[][]} named
    */
-  const assertRefused = (value, named) => {
-    const faults = faultsOf(value);
-    assert.deepEqual(
-      faultFacts(faults),
-      named.map(() => `${file}: ${path}: override`),
+  const assertRefused = (value, named) =>
+    assertFaults(
+      faultsOf(value),
+      named.map((facts) => [`${file}: ${path}: override`, 'with.agents', ...facts]),
     );
-    faults.forEach(({ message }, i) => {
-      for (const fact of ['with.agents', ...named[i]]) assert.ok(message.includes(fact), message);
-    });
-  };
   assert.deepEqual(
     withEnv({ PATH: fakeAgentPath('codex') }, () => faultsOf(['replay', 'codex'])),
     [],

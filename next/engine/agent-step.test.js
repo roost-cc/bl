@@ -16,7 +16,7 @@ import { fixtureText, itemStatusLines } from '../test/helpers/config-fixture.js'
 import { contextCopies, copies, createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { failSessionRemoval } from '../test/helpers/fail-session-removal.js';
-import { faultFacts } from '../test/helpers/faults.js';
+import { assertFaults } from '../test/helpers/faults.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { assertSubject, git, subjectAt, tempRepo } from '../test/helpers/git.js';
 import { editDocument } from '../test/helpers/signing.js';
@@ -661,9 +661,8 @@ test('an override of with.section that the type does not define is refused befor
     const head = git(refused.backlogDir, 'rev-parse', 'HEAD');
     const error = await run(refused, 'F-1', none, { overrides: [{ sets: 'section', value: 'Missing' }] });
     assert.ok(error instanceof ConfigurationFaults, kind);
-    assert.deepEqual(faultFacts(error.faults), [at], kind);
     // The message names the key that the override sets and the section that the type lacks.
-    assert.ok(error.message.includes('with.section') && error.message.includes("'Missing'"), error.message);
+    assertFaults(error.faults, [[at, 'with.section', "'Missing'"]], kind);
     assert.equal(git(refused.backlogDir, 'rev-parse', 'HEAD'), head, `${kind}: no commit`);
     // Deferred is a section of the type: the override is taken, and a document without it has no bullet.
     const ctx = await triageCopy[/** @type {'triage'|'triage_resolution'} */ (kind)]();
@@ -691,9 +690,8 @@ test('an override that sets result: triage or triage_resolution on a box with no
       const script_ = script('^Triage F-1\\n$', triageResult(key, entries));
       const error = await run(refused, 'F-1', script_, { overrides: [result] });
       assert.ok(error instanceof ConfigurationFaults, `${kind}, ${entries.length} entries`);
-      assert.deepEqual(faultFacts(error.faults), [at], kind);
       // The message names the key that the override sets and the key that the box lacks.
-      assert.ok(error.message.includes('with.result') && error.message.includes('needs section'), error.message);
+      assertFaults(error.faults, [[at, 'with.result', 'needs section']], kind);
       assert.equal(git(refused.backlogDir, 'rev-parse', 'HEAD'), head, `${kind}, ${entries.length} entries: no commit`);
     }
     // Another override sets a defined section, here absent from the document: the box runs the kind.
@@ -1280,8 +1278,7 @@ test('an override whose with fails the step schema, or names a profile with a fa
     const what = JSON.stringify(profiles);
     const error = await run(ctx, id, scriptPath, { overrides: agentOverride(profiles) });
     assert.ok(error instanceof ConfigurationFaults, what);
-    assert.deepEqual(faultFacts(error.faults), [at], what);
-    for (const name of ['with.agents', ...names]) assert.ok(error.message.includes(name), `${what}: ${error.message}`);
+    assertFaults(error.faults, [[at, 'with.agents', ...names]], what);
   }
   assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD'), head, 'no commit');
   // A profile that the box check takes runs.

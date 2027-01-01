@@ -25,7 +25,7 @@ import {
   withRequiredKeys,
   WORKTREES,
 } from '../test/helpers/config-fixture.js';
-import { faultFacts } from '../test/helpers/faults.js';
+import { assertFaults, faultFacts } from '../test/helpers/faults.js';
 import { utopText } from '../test/helpers/utop-pattern.js';
 
 /** The shipped backlog kind alone: the fixture kinds below reuse the names and paths of other shipped kinds. */
@@ -698,9 +698,11 @@ test('each refused plugin_registry or language is one fault with its file and pa
     ['color_scheme: mocha\nrepos: {}\n', ['backlog.yaml: /language: required']],
   ];
   for (const [text, lines, named = []] of rows) {
-    const faults = faultsOf(fixture({ 'backlog/backlog.yaml': text }));
-    assert.deepEqual(faultFacts(faults), lines, text);
-    for (const name of named) assert.ok(faults[0].message.includes(name), `${text}: ${faults[0].message}`);
+    assertFaults(
+      faultsOf(fixture({ 'backlog/backlog.yaml': text })),
+      lines.map((line, i) => (i === 0 ? [line, ...named] : [line])),
+      text,
+    );
   }
   // Each code from 1 to 125 maps to success or failure.
   const codes = Array.from({ length: 125 }, (_, i) => `${i + 1}: ${i % 2 === 0 ? 'success' : 'failure'}`).join(', ');
@@ -825,9 +827,9 @@ test('a condition that calls a shop predicate compiles with its definition, and 
   }
   // One cel fault at the condition, whose message names the call.
   const assertNoOverload = (backlog, flow) => {
-    const faults = faultsOf(withFlow(backlog, flow), [...BACKLOG_KINDS, FLOW]);
-    assert.deepEqual(faultFacts(faults), ['config/flow.yaml: /when: cel']);
-    assert.ok(faults[0].message.includes('readme_mentions'), faults[0].message);
+    assertFaults(faultsOf(withFlow(backlog, flow), [...BACKLOG_KINDS, FLOW]), [
+      ['config/flow.yaml: /when: cel', 'readme_mentions'],
+    ]);
   };
   assertNoOverload(SHOP_ONLY['backlog/backlog.yaml'], call);
   assertNoOverload(WITH_PREDICATE('grep -q {{args.0}} README.md'), 'when: predicates.readme_mentions("x", "y")\n');
@@ -869,10 +871,11 @@ test('predicate_sparse_argument_index', () => {
   for (const [predicate, name, last] of rows) {
     const backlog = `color_scheme: mocha\nlanguage: en\nrepos: {}\nplugin_registry:\n  predicates:\n    p: ${predicate}\n`;
     const dirs = fixture({ 'backlog/backlog.yaml': backlog, 'backlog/config/flow.yaml': call });
-    const faults = faultsOf(dirs, [...BACKLOG_KINDS, FLOW]);
-    assert.deepEqual(faultFacts(faults), ['backlog.yaml: /plugin_registry/predicates/p: args'], predicate);
-    const { message } = faults[0];
-    assert.ok(message.includes(`'${name}'`) && message.includes(`to ${last}`), `${predicate}: ${message}`);
+    assertFaults(
+      faultsOf(dirs, [...BACKLOG_KINDS, FLOW]),
+      [['backlog.yaml: /plugin_registry/predicates/p: args', `'${name}'`, `to ${last}`]],
+      predicate,
+    );
   }
   // Indexes 0 to n - 1, in any order and read more than once, give n arguments.
   for (const [predicate, arity] of [

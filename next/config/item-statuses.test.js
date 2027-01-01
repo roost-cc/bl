@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { itemStatusFaults } from './item-statuses.js';
 import { fixture, itemStatusLines, load } from '../test/helpers/config-fixture.js';
-import { faultFacts, shownFaults } from '../test/helpers/faults.js';
+import { assertFaults, faultFacts, shownFaults } from '../test/helpers/faults.js';
 
 const BACKLOG = 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n';
 
@@ -26,16 +26,15 @@ test('a well-formed item definition, the uTop story, has no fault', () => {
 });
 
 test('a status in both lists is one fault at its place in the closed list', () => {
-  const faults = faultsOf('dir: stories\ninitial: draft\nstatuses: { open: [draft, done], closed: [gone, done] }\n');
-  assert.deepEqual(faultFacts(faults), ['config/items/story.yaml: /statuses/closed/1: status']);
-  assert.ok(faults[0].message.includes("'done'"), faults[0].message);
+  assertFaults(faultsOf('dir: stories\ninitial: draft\nstatuses: { open: [draft, done], closed: [gone, done] }\n'), [
+    ['config/items/story.yaml: /statuses/closed/1: status', "'done'"],
+  ]);
 });
 
 test('an initial that is not an open status is one fault at /initial, closed or unknown', () => {
   for (const initial of ['done', 'gone']) {
     const faults = faultsOf(`dir: stories\ninitial: ${initial}\nstatuses: { open: [draft], closed: [done] }\n`);
-    assert.deepEqual(faultFacts(faults), ['config/items/story.yaml: /initial: initial']);
-    assert.ok(faults[0].message.includes(`'${initial}'`), faults[0].message);
+    assertFaults(faults, [['config/items/story.yaml: /initial: initial', `'${initial}'`]], initial);
   }
 });
 
@@ -48,13 +47,10 @@ properties:
   in_scope: 'status != "done"'
   started: '"working" == status'
 `;
-  const faults = faultsOf(story);
-  assert.deepEqual(faultFacts(faults), [
-    'config/items/story.yaml: /properties/ready: property',
-    'config/items/story.yaml: /properties/started: property',
+  assertFaults(faultsOf(story), [
+    ['config/items/story.yaml: /properties/ready: property', "'approved'"],
+    ['config/items/story.yaml: /properties/started: property', "'working'"],
   ]);
-  assert.ok(faults[0].message.includes("'approved'"), faults[0].message);
-  assert.ok(faults[1].message.includes("'working'"), faults[1].message);
 });
 
 test('an attribute schema that the value checker does not compile is one fault at its schema, at load', () => {

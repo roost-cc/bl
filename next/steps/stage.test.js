@@ -13,7 +13,7 @@ import { record } from '../store/record.js';
 import { fixture, load, rawFixture } from '../test/helpers/config-fixture.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
-import { faultFacts, shownFaults } from '../test/helpers/faults.js';
+import { assertFaults, faultFacts, shownFaults } from '../test/helpers/faults.js';
 import { git, initRepo } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { stderrOf } from '../test/helpers/streams.js';
@@ -233,10 +233,8 @@ test('stage_definitions_reject_missing_or_non_string_commands_at_load', () => {
     ];
     for (const [tail, path, name] of cases) {
       const what = `${stage} ${definition} ${tail}`;
-      const faults = stageFaultsOf(tail);
-      assert.deepEqual(faultFacts(faults), [`backlog.yaml: ${path}: stage`], what);
       // The message names the stage and the definition that lacks its command.
-      assert.ok(faults[0].message.includes(`'${stage}'`) && faults[0].message.includes(`'${name}'`), what);
+      assertFaults(stageFaultsOf(tail), [[`backlog.yaml: ${path}: stage`, `'${stage}'`, `'${name}'`]], what);
     }
   }
   /**
@@ -245,11 +243,12 @@ test('stage_definitions_reject_missing_or_non_string_commands_at_load', () => {
    * @param {string} stage
    * @param {string} named
    */
-  const notShared = (tail, stage, named) => {
-    const faults = stageFaultsOf(tail);
-    assert.deepEqual(faultFacts(faults), [`backlog.yaml: /plugin_registry/stages/${stage}/0: stage`], named);
-    assert.ok(faults[0].message.includes(`'${named}'`), faults[0].message);
-  };
+  const notShared = (tail, stage, named) =>
+    assertFaults(
+      stageFaultsOf(tail),
+      [[`backlog.yaml: /plugin_registry/stages/${stage}/0: stage`, `'${named}'`]],
+      named,
+    );
   // A list that names no shared definition is a fault at its entry.
   notShared('repos: {}\nplugin_registry: { stages: { repo.cleanup: [gone] } }\n', 'repo.cleanup', 'gone');
   // A list that names a stage under a reserved prefix is a fault, though the stage is defined.

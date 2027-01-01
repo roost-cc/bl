@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ConfigurationFaults } from '../config/check.js';
 import { STEPS } from '../steps/index.js';
-import { faultFacts } from '../test/helpers/faults.js';
+import { assertFaults } from '../test/helpers/faults.js';
 import { build, buildFaults, faultLines, statusItem, step, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { taskListSections } from './flow-set.js';
 
@@ -22,23 +22,6 @@ const arrowsOf = (node) =>
   );
 
 const SETTINGS = { max_box_visits: 20, gate_recheck_minutes: 15 };
-
-/**
- * Asserts the faults, each as `<file>: <path>: <rule>` followed by the names that its message holds.
- * @param {import('../config/check.js').Fault[]} faults
- * @param {string[][]} expected
- * @param {string} [what]
- */
-function assertFaults(faults, expected, what) {
-  assert.deepEqual(
-    faultFacts(faults),
-    expected.map(([fact]) => fact),
-    what,
-  );
-  faults.forEach(({ message }, i) => {
-    for (const name of expected[i].slice(1)) assert.ok(message.includes(name), `${what ?? ''} ${message}`);
-  });
-}
 
 test('the uTop flow set gives a flat flow per item type, with box paths and return nodes, and no fault', () => {
   const set = build(UTOP, UTOP_STEPS);
