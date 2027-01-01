@@ -331,6 +331,21 @@ const objectOf = (/** @type {string} */ root, /** @type {string} */ rev) =>
 /** The commit `HEAD` names in `root`, or `''` before the first commit. */
 export const headOf = (/** @type {string} */ root) => objectOf(root, 'HEAD');
 
+/** The branch that `root` has checked out, or `''` on a detached `HEAD`. */
+export const checkedOutBranch = (/** @type {string} */ root) =>
+  String(git(root, ['symbolic-ref', '--short', '-q', 'HEAD']).stdout ?? '').trim();
+
+/**
+ * Whether the commit `ancestor` is in the history of the commit `head` in
+ * `root` (`git merge-base --is-ancestor`). A commit that git does not have is
+ * not, and neither is one that git fails to answer for.
+ * @param {string} root
+ * @param {string} ancestor
+ * @param {string} head
+ */
+export const isAncestor = (root, ancestor, head) =>
+  git(root, ['merge-base', '--is-ancestor', ancestor, head]).status === 0;
+
 /**
  * The paths of `git ls-files -u -z` output: each record is `<info>\t<path>`,
  * so the path is all that follows the first tab, and a path may hold tabs too.

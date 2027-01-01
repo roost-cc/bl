@@ -43,6 +43,7 @@ import { BL_PUSH_PATH, describeExit, git as runGit, interruptKept, raiseAfter, s
 import { recorderKeepDays } from '../lib/command-history.js';
 import { heldDescriptor, holderOf } from '../lib/kernel-lock.js';
 import { LOCK_DIR, LOCK_FILE } from '../lib/lock.js';
+import { checkedOutBranch } from './commit.js';
 import { underBacklogLock } from './follow.js';
 import { LockWaitTimeout, withFileLock } from '../lib/lock-wait.js';
 import {
@@ -141,10 +142,6 @@ function networkEnv(root) {
  */
 const hasOrigin = (root) => existsSync(join(root, '.git')) && git(root, ['remote', 'get-url', 'origin']).status === 0;
 
-/** The branch the backlog has checked out, or `''` on a detached `HEAD`. */
-const branchOf = (/** @type {string} */ root) =>
-  String(git(root, ['symbolic-ref', '--short', '-q', 'HEAD']).stdout ?? '').trim();
-
 /**
  * A `not-main` pull when the backlog is not on `main`, else null. Off the
  * locks, a read that is not `main` may be another process's rebase, which
@@ -154,7 +151,7 @@ const branchOf = (/** @type {string} */ root) =>
  * @returns {BacklogPull | null}
  */
 function notOnMain(root) {
-  const branch = branchOf(root);
+  const branch = checkedOutBranch(root);
   return branch === 'main' ? null : { state: 'not-main', branch: branch || '(detached HEAD)' };
 }
 
@@ -251,7 +248,7 @@ export async function pullBacklog(root) {
   if (!hasOrigin(root)) return { state: 'no-remote' };
   const fetch = git(root, ['fetch', '-q', 'origin', MAIN_REFSPEC], networkEnv(root));
   if (fetch.status !== 0) return { state: 'fetch-failed', message: describeExit(fetch, 'git fetch') };
-  if (branchOf(root) === 'main' && !originBrings(root)) return { state: 'current' };
+  if (checkedOutBranch(root) === 'main' && !originBrings(root)) return { state: 'current' };
   return /** @type {Promise<BacklogPull>} */ (withBacklogLocks(root, () => pullLocked(root)));
 }
 
@@ -500,7 +497,7 @@ function restored(root, start, res) {
 /** @param {string} root @param {PullStart} start @returns {string|null} */
 function restoreProblem(root, { before, dirty, index, stash }) {
   if (rebaseInProgress(root)) return 'a rebase is still in progress';
-  const branch = branchOf(root);
+  const branch = checkedOutBranch(root);
   if (branch !== 'main') return `HEAD is ${branch || 'detached'}, not main`;
   if (String(git(root, ['rev-parse', 'HEAD']).stdout ?? '').trim() !== before) {
     return `main is no longer at ${before.slice(0, 7)}`;

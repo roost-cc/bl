@@ -35,7 +35,7 @@ import { withMainSyncLock } from '../lib/main-sync.js';
 import { shellWord } from '../lib/shell-word.js';
 import { warn } from '../lib/stderr.js';
 import { checkValue } from '../config/check.js';
-import { committedBytes } from './commit.js';
+import { checkedOutBranch, committedBytes, isAncestor } from './commit.js';
 import { jsonFile, jsonText, throwFaults } from './item-json.js';
 import { checkInside } from './items.js';
 import { literal } from './paths.js';
@@ -242,20 +242,6 @@ function warnHeld(root, path, commit) {
 }
 
 /**
- * Whether `commit` is an ancestor of `HEAD` in `root`: false also for a commit
- * that git does not have.
- * @param {string} root
- * @param {string} commit
- */
-function reached(root, commit) {
-  const r = git(root, ['merge-base', '--is-ancestor', commit, 'HEAD']);
-  if (r.status === 0) return true;
-  if (r.status === 1) return false;
-  if (git(root, ['cat-file', '-e', `${commit}^{commit}`]).status !== 0) return false;
-  throw new Error(describeExit(r, `git merge-base --is-ancestor ${commit} HEAD`));
-}
-
-/**
  * Finish the journal of `root`, which a `bl` that was killed may have left.
  * The caller holds the backlog lock. While `HEAD` is detached it does nothing.
  * Else, under the main sync lock, it takes each entry in order: an entry whose
@@ -269,11 +255,11 @@ export async function finishJournal(root) {
   assertHeld(join(root, LOCK_FILE), 'the backlog lock', 'finishing the journal');
   const journal = readJournal(root);
   if (journal.entries.length === 0 && Object.keys(journal.held).length === 0) return;
-  if (git(root, ['symbolic-ref', '-q', 'HEAD']).status !== 0) return;
+  if (checkedOutBranch(root) === '') return;
   const finish = () => {
     const held = { ...journal.held };
     for (const { commit, files } of journal.entries) {
-      if (!reached(root, commit)) continue;
+      if (!isAncestor(root, commit, 'HEAD')) continue;
       for (const path of follow(root, commit, files)) {
         if (held[path] === undefined) warnHeld(root, path, commit);
         held[path] = commit;
