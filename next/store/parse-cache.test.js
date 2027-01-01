@@ -8,7 +8,7 @@ import fs, { appendFileSync, existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path';
 import { DatabaseSync } from 'node:sqlite';
 import { replaceBuiltin } from '../test/helpers/dir-reads.js';
-import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { cacheFile, markRow, raiseVersion, rowsOf, withConnection, writtenRows } from '../test/helpers/parse-cache.js';
 import { signatureEntry } from '../test/helpers/signatures.js';
 import { parseSource } from '../test/helpers/source-ast.js';
@@ -23,15 +23,15 @@ import { digest, signedText } from './signatures.js';
 
 const DRAFT = { status: 'draft', run: 'idle' };
 
-/** A committed backlog with the stories S-1 and S-2. */
-async function backlog() {
+/** A copy of its own of a committed backlog with the stories S-1 and S-2, which the file builds once. */
+const backlog = copies(async () => {
   const ctx = engineBacklog();
   await createItems(ctx, [
     { type: 'story', state: DRAFT },
     { type: 'story', state: DRAFT },
   ]);
   return ctx;
-}
+});
 
 /** The backlog path of the document of the item `id`. */
 const documentOf = (ctx, id) => documentPath(existingItem(ctx, id));

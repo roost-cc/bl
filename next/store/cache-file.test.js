@@ -4,10 +4,13 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname } from 'path';
 import * as commitCaches from '../test/helpers/commit-cache.js';
-import { engineBacklog } from '../test/helpers/engine-backlog.js';
+import { copies, engineBacklog } from '../test/helpers/engine-backlog.js';
 import * as parseCaches from '../test/helpers/parse-cache.js';
 import * as commitCache from './commit-cache.js';
 import * as parseCache from './parse-cache.js';
+
+/** A copy of its own of the default `engineBacklog`, which the file builds once. */
+const backlog = copies(() => engineBacklog());
 
 const VERSION_ERROR = (/** @type {string} */ file, /** @type {number} */ version) =>
   `${file} has schema version ${version + 1}, and this bl reads version ${version}.\n` +
@@ -63,7 +66,7 @@ const unreadableSchema = (/** @type {Buffer} */ bytes) =>
 
 for (const { name, helpers, use } of CACHES) {
   test(`a marked cache of a higher schema version whose schema this SQLite cannot read: ${name}, and the file stays as it is`, () => {
-    const ctx = engineBacklog();
+    const ctx = backlog();
     mkdirSync(dirname(helpers.cacheFile(ctx)), { recursive: true });
     helpers.withConnection(ctx, (db) => db.exec('CREATE TABLE newer (value TEXT)'));
     helpers.raiseVersion(ctx);
@@ -80,7 +83,7 @@ const OTHER_MARK = 777;
 
 for (const { cacheName, module, helpers, table, readWrite } of FOREIGN) {
   test(`a database with the mark of another application and a table of the cache's name, at the cache's version, is not ${cacheName}: a read and a write leave it as it is`, () => {
-    const ctx = engineBacklog();
+    const ctx = backlog();
     mkdirSync(dirname(helpers.cacheFile(ctx)), { recursive: true });
     helpers.withConnection(ctx, (db) => {
       db.exec(`CREATE TABLE ${table} (message TEXT); INSERT INTO ${table} VALUES ('save')`);

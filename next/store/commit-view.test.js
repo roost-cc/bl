@@ -6,7 +6,7 @@ import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { gitChildren, typeDirReads } from '../test/helpers/dir-reads.js';
-import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { git } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { commitView } from './commit-view.js';
@@ -18,8 +18,11 @@ import { storeWrite } from './write.js';
 
 const DRAFT = { status: 'draft', run: 'idle' };
 
-/** A backlog with the stories S-1 and S-2 and the feature F-1, S-1 under F-1, all committed. */
-async function backlog() {
+/**
+ * A copy of its own of a backlog with the stories S-1 and S-2 and the feature F-1, S-1 under F-1,
+ * all committed, which the file builds once.
+ */
+const backlog = copies(async () => {
   const ctx = engineBacklog();
   await createItems(ctx, [
     { type: 'story', state: DRAFT },
@@ -28,7 +31,7 @@ async function backlog() {
   ]);
   await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } });
   return ctx;
-}
+});
 
 test('a commit view gives the items, the records and the graphs of the commit, whatever the disk holds', async () => {
   const ctx = await backlog();
