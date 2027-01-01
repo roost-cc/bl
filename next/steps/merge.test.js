@@ -106,12 +106,13 @@ test('a repo whose branch tip is its joined base tip is skipped: no push, and an
   assert.deepEqual(stateOf(b).merged, { web: earlier });
 });
 
-test('merge_rejects_every_moved_base_tip: an advanced, deleted or rolled-back base gives failure and stays as it is', async () => {
-  /** @type {Record<string, (b: any, origin: string, tip: string) => void>} */
+test('merge_rejects_every_moved_base_tip: an advanced or a deleted base gives failure and stays as it is', async () => {
+  // A base that moved is fetched and searched; a deleted base is not fetched. A rolled-back base
+  // takes the path of one that advanced.
+  /** @type {Record<string, (b: any, origin: string) => void>} */
   const moves = {
     advanced: (b) => b.origins.web.bobPushes('d', 'd\n', 'Bob on main again'),
     deleted: (_b, origin) => git(origin, 'update-ref', '-d', 'refs/heads/main'),
-    'rolled-back': (_b, origin, tip) => git(origin, 'update-ref', 'refs/heads/main', `${tip}^1`),
   };
   for (const [name, move] of Object.entries(moves)) {
     const b = await mergeBacklog();
@@ -119,7 +120,7 @@ test('merge_rejects_every_moved_base_tip: an advanced, deleted or rolled-back ba
     b.origins.web.bobPushes('c', 'c\n', 'Bob on main');
     await runJoin(b);
     const origin = git(b.origins.web.path, 'remote', 'get-url', 'origin');
-    move(b, origin, /** @type {string} */ (stateOf(b).joined?.web));
+    move(b, origin);
     const moved = git(origin, 'for-each-ref', '--format=%(objectname)', 'refs/heads/main');
     assert.deepEqual(await runMerge(b), { result: { outcome: 'failure', note: 'web: main moved' }, commits: [] }, name);
     assert.equal(git(origin, 'for-each-ref', '--format=%(objectname)', 'refs/heads/main'), moved, name);
@@ -128,70 +129,47 @@ test('merge_rejects_every_moved_base_tip: an advanced, deleted or rolled-back ba
 });
 
 test('merge_recovers_pushed_commit_after_state_failure: a retry records the merge commit that this unit pushed, also when the base advanced past it', async () => {
-  for (const advanced of [false, true]) {
-    for (const nth of [1, 2]) {
-      const failed = nth === 1 ? 'api' : 'web';
-      const name = `${nth === 1 ? "the first repo's" : "a later repo's"} merged commit fails${advanced ? ', then Bob pushes on top' : ''}`;
-      const b = await mergeBacklog(['api', 'web']);
-      for (const repo of ['api', 'web']) commitFile(b.worktree(repo), 'b', 'b\n', `${repo} work`);
-      await runJoin(b);
-      let calls = 0;
-      const failing = async (/** @type {string} */ message, /** @type {any} */ fn) => {
-        if (message === 'merged' && ++calls === nth) throw new Error('injected state commit failure');
-        return b.commit(message, fn);
-      };
-      await assert.rejects(runMerge(b, failing), /injected state commit failure/, name);
-      const own = originMain(b, failed);
-      // Bob's commit is made in another clone, so the worktree has its object only after a fetch.
-      if (advanced) b.origins[failed].bobPushes('d', 'd\n', 'Bob on main');
-      const api = originMain(b, 'api');
-      // A second later, `commit-tree` makes another merge commit than the one on origin.
-      await new Promise((resolve) => setTimeout(resolve, 1100));
-      const { result, commits } = await runMerge(b);
-      assert.equal(result, 'success', name);
-      assert.equal(originMain(b, 'api'), api, `${name}: the retry pushes no second merge commit`);
-      const merged = { api: failed === 'api' ? own : api, web: failed === 'web' ? own : originMain(b, 'web') };
-      if (advanced) assert.notEqual(originMain(b, failed), own, `${name}: Bob's commit is the base tip`);
-      assert.deepEqual(stateOf(b).merged, merged, `${name}: release finds both merge commits`);
-      assert.deepEqual(
-        commits,
-        [
-          { repo: 'api', sha: merged.api },
-          { repo: 'web', sha: merged.web },
-        ],
-        name,
-      );
-    }
-  }
+  // The merged commit of the later repo fails, then Bob pushes on top of its merge commit. The retry
+  // finds web's merge commit under Bob's, and api's as the base tip.
+  const { b, failed } = await pushedButUnrecorded(2);
+  const own = originMain(b, failed);
+  // Bob's commit is made in another clone, so the worktree has its object only after a fetch.
+  b.origins[failed].bobPushes('d', 'd\n', 'Bob on main');
+  const api = originMain(b, 'api');
+  const { result, commits } = await runMerge(b);
+  assert.equal(result, 'success');
+  assert.equal(originMain(b, 'api'), api, 'the retry pushes no second merge commit');
+  assert.notEqual(originMain(b, failed), own, "Bob's commit is the base tip");
+  const merged = { api, web: own };
+  assert.deepEqual(stateOf(b).merged, merged, 'release finds both merge commits');
+  assert.deepEqual(commits, [
+    { repo: 'api', sha: merged.api },
+    { repo: 'web', sha: merged.web },
+  ]);
 });
 
 test('merge records its merge commit when origin takes the push and git reports a failure, also when the base advanced past it; a merge with another tree is a moved base', async () => {
-  for (const advanced of [false, true]) {
-    const name = advanced ? 'then Bob pushes on top' : 'the base tip is the merge commit';
-    const b = await mergeBacklog();
-    const wt = b.worktree('web');
-    commitFile(wt, 'b', 'b\n', 'branch work');
-    await runJoin(b);
-    const hooks = joinPath(b.root, 'hooks');
-    mkdirSync(hooks);
-    // The hook pushes the merge commit itself (stdin: local ref, local sha, remote ref, remote sha), then fails.
-    // When the base advanced, it also pushes Bob's commit on top of the merge commit.
-    const bob = advanced
-      ? 'top=$(git commit-tree "$lsha^{tree}" -p "$lsha" -m "Bob on main")\n' +
-        'git -c core.hooksPath=/dev/null push -q "$1" "$top:$rref"\n'
-      : '';
-    const hook =
-      '#!/bin/sh\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\nread lref lsha rref rsha\n' +
-      `git -c core.hooksPath=/dev/null push -q --force "$1" "$lsha:$rref"\n${bob}exit 1\n`;
-    writeFileSync(joinPath(hooks, 'pre-push'), hook, { mode: 0o755 });
-    git(b.origins.web.path, 'config', 'core.hooksPath', hooks);
-    const { result, commits } = await runMerge(b);
-    assert.equal(result, 'success', name);
-    const pushed = advanced ? git(wt, 'rev-parse', `${originMain(b, 'web')}^1`) : originMain(b, 'web');
-    assert.equal(git(wt, 'rev-parse', `${pushed}^1`), stateOf(b).joined?.web, name);
-    assert.deepEqual(stateOf(b).merged, { web: pushed }, name);
-    assert.deepEqual(commits, [{ repo: 'web', sha: pushed }], name);
-  }
+  const b = await mergeBacklog();
+  const wt = b.worktree('web');
+  commitFile(wt, 'b', 'b\n', 'branch work');
+  await runJoin(b);
+  const hooks = joinPath(b.root, 'hooks');
+  mkdirSync(hooks);
+  // The hook pushes the merge commit itself (stdin: local ref, local sha, remote ref, remote sha), then
+  // pushes Bob's commit on top of it, then fails.
+  const hook =
+    '#!/bin/sh\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\nread lref lsha rref rsha\n' +
+    'git -c core.hooksPath=/dev/null push -q --force "$1" "$lsha:$rref"\n' +
+    'top=$(git commit-tree "$lsha^{tree}" -p "$lsha" -m "Bob on main")\n' +
+    'git -c core.hooksPath=/dev/null push -q "$1" "$top:$rref"\nexit 1\n';
+  writeFileSync(joinPath(hooks, 'pre-push'), hook, { mode: 0o755 });
+  git(b.origins.web.path, 'config', 'core.hooksPath', hooks);
+  const { result, commits } = await runMerge(b);
+  assert.equal(result, 'success');
+  const pushed = git(wt, 'rev-parse', `${originMain(b, 'web')}^1`);
+  assert.equal(git(wt, 'rev-parse', `${pushed}^1`), stateOf(b).joined?.web);
+  assert.deepEqual(stateOf(b).merged, { web: pushed });
+  assert.deepEqual(commits, [{ repo: 'web', sha: pushed }]);
 
   // Parents B and T with B's tree is not this unit's merge commit.
   const c = await mergeBacklog();

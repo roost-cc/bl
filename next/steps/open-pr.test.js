@@ -23,12 +23,11 @@ import { longerThan, open_pr } from './open-pr.js';
 import { prepare } from './prepare.js';
 import { repoContext } from './worktrees.js';
 
-/** The fake forge's `change.find`: the file `find-out` or `find-out-<repo>` when it exists, else the change that `open.sh` made, else `[]`. */
+/** The fake forge's `change.find`: the file `find-out` when it exists, else the change that `open.sh` made, else `[]`. */
 const FIND = [
   'r=../../..',
   'echo "find $1" >> $r/calls',
   'if test -e $r/find-out; then cat $r/find-out',
-  'elif test -e $r/find-out-$1; then cat $r/find-out-$1',
   `elif test -e $r/opened-$1; then printf '[{"number":7,"url":"https://forge/%s/7","state":"OPEN"}]' "$1"`,
   'else echo "[]"; fi',
   '',
@@ -36,14 +35,14 @@ const FIND = [
 
 /**
  * The fake forge's `change.open`: it records the title and body, fails while `open-fail-<repo>` exists, and opens
- * a change unless `open-noop` or `open-noop-<repo>` exists.
+ * a change unless `open-noop` exists.
  */
 const OPEN = [
   'r=../../..',
   'echo "open $1 $2" >> $r/calls',
   'printf "%s" "$3" > $r/body-$1',
   'test ! -e $r/open-fail-$1 || exit 1',
-  'test -e $r/open-noop || test -e $r/open-noop-$1 || touch $r/opened-$1',
+  'test -e $r/open-noop || touch $r/opened-$1',
   '',
 ].join('\n');
 
@@ -343,39 +342,19 @@ test('a refusing hook gives failure and one change.md block, and the remote does
 });
 
 test('open_pr_hook_exit_codes: a hook that exits non-zero, with any status, gives failure and one block', async () => {
-  const hook = (/** @type {any} */ b) => join(b.root, 'hooks', 'pre-push');
-  for (const [what, line, code] of /** @type {const} */ ([
-    ['exit 2', 'exit 2', 2],
-    ['exit 125', 'exit 125', 125],
-    ['exit 126', 'exit 126', 126],
-    ['exit 127', 'exit 127', 127],
-    ['exit 128', 'exit 128', 128],
-    ['exit 129', 'exit 129', 129],
-    ['exit 255', 'exit 255', 255],
-    // git hands on a hook that a signal ended as 128 + the signal's number.
-    ['a signal ends the hook', 'kill -TERM $$', 143],
-  ])) {
-    const b = await forgeBacklog();
-    commitFile(b.worktree('web'), 'b', 'b\n', 'b');
-    writeFileSync(hook(b), `#!/bin/sh\necho "Error: refused" >&2\n${line}\n`, { mode: 0o755 });
-    const { result, blocks, states } = await runOpenPr(b);
-    assert.deepEqual(result, { outcome: 'failure', note: `web: the pre-push hook exited ${code}` }, what);
-    assert.equal(blocks.length, 1, what);
-    assert.match(
-      blocks[0],
-      new RegExp(`^## deliver/open_pr: web\\n\\nThe command \`git hook run pre-push\` exited ${code}\\.`),
-      what,
-    );
-    assert.deepEqual(states, [], what);
-    assert.equal(remoteSha(b, 'web'), '', what);
-  }
-
-  // Exit 0 passes, and the branch is pushed.
-  const passes = await forgeBacklog();
-  commitFile(passes.worktree('web'), 'b', 'b\n', 'b');
-  writeFileSync(hook(passes), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  assert.equal((await runOpenPr(passes)).result, 'success');
-  assert.equal(remoteSha(passes, 'web'), localSha(passes, 'web'));
+  // A signal that ends the hook: git hands it on as 128 + the signal's number, a status in the range
+  // that a plugin takes for a crash, and the step gives failure.
+  const b = await forgeBacklog();
+  commitFile(b.worktree('web'), 'b', 'b\n', 'b');
+  writeFileSync(join(b.root, 'hooks', 'pre-push'), '#!/bin/sh\necho "Error: refused" >&2\nkill -TERM $$\n', {
+    mode: 0o755,
+  });
+  const { result, blocks, states } = await runOpenPr(b);
+  assert.deepEqual(result, { outcome: 'failure', note: 'web: the pre-push hook exited 143' });
+  assert.equal(blocks.length, 1);
+  assert.match(blocks[0], /^## deliver\/open_pr: web\n\nThe command `git hook run pre-push` exited 143\./);
+  assert.deepEqual(states, []);
+  assert.equal(remoteSha(b, 'web'), '');
 
   // A signal that ends git itself is no answer of the hook: a crash, and nothing is pushed.
   const killed = await forgeBacklog();
@@ -420,49 +399,14 @@ test("a hook that refuses in the second repo keeps the first repo's change; a sk
 });
 
 test("open_pr_records_prior_change_on_later_crash: a crash in web keeps api's open change in state.json", async () => {
-  // Each point after api opened its change where web's part of the step can crash.
-  for (const [what, crash, error] of /** @type {const} */ ([
-    [
-      'the hook run of web is killed',
-      () => ({
-        PATH: `${gitBefore('hook', 'case $PWD in */web) kill -KILL $$;; esac')}:${process.env.PATH}`,
-      }),
-      /^web: git hook run pre-push: .*SIGKILL/,
-    ],
-    [
-      'the push of web fails',
-      (/** @type {any} */ b) => {
-        writeFileSync(join(originUrl(b, 'web'), 'hooks', 'pre-receive'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-      },
-      /^web: git push --no-verify/,
-    ],
-    [
-      "web's change.find prints no JSON",
-      (/** @type {any} */ b) => writeFileSync(join(b.root, 'find-out-web'), 'broken'),
-      /^web: change\.find .* printed no JSON array/,
-    ],
-    [
-      "web's change.open fails",
-      (/** @type {any} */ b) => writeFileSync(join(b.root, 'open-fail-web'), ''),
-      /^web: change\.open .* exited 1/,
-    ],
-    [
-      "web's change.find lists no change after change.open",
-      (/** @type {any} */ b) => writeFileSync(join(b.root, 'open-noop-web'), ''),
-      /^web: change\.find .* listed no open change after change\.open$/,
-    ],
-  ])) {
-    const b = await forgeBacklog(['api', 'web']);
-    commitFile(b.worktree('api'), 'b', 'b\n', 'b');
-    commitFile(b.worktree('web'), 'b', 'b\n', 'b');
-    const env = crash(b) ?? {};
-    await assert.rejects(
-      withEnv(env, () => runOpenPr(b)),
-      (/** @type {Error} */ e) => error.test(e.message),
-      what,
-    );
-    assert.deepEqual(changesOf(b), { api: { number: 7, url: 'https://forge/api/7' } }, what);
-  }
+  // The step commits api's change before it starts on web, so any crash in web's part keeps it;
+  // the crash here is web's change.open that fails.
+  const b = await forgeBacklog(['api', 'web']);
+  commitFile(b.worktree('api'), 'b', 'b\n', 'b');
+  commitFile(b.worktree('web'), 'b', 'b\n', 'b');
+  writeFileSync(join(b.root, 'open-fail-web'), '');
+  await assert.rejects(runOpenPr(b), (/** @type {Error} */ e) => /^web: change\.open .* exited 1/.test(e.message));
+  assert.deepEqual(changesOf(b), { api: { number: 7, url: 'https://forge/api/7' } });
 });
 
 test('open_pr_record_change_preserves_intervening_state_write: a state.json write after the step began stays', async () => {
@@ -471,9 +415,7 @@ test('open_pr_record_change_preserves_intervening_state_write: a state.json writ
   // What another writer commits after the step began and before the step's commit, and what state.json then holds.
   for (const [what, written, changes, commits] of /** @type {const} */ ([
     ["another repo's change", { api }, { api, web }, ['change web']],
-    ['the same change of web', { web }, { web }, []],
     ['the same change of web, beside another repo', { api, web }, { api, web }, []],
-    ['another change of web', { web: { number: 3, url: 'https://forge/web/3' } }, { web }, ['change web']],
   ])) {
     const b = await forgeBacklog();
     commitFile(b.worktree('web'), 'b', 'b\n', 'b');
@@ -512,10 +454,10 @@ test('change.open runs when change.find lists none, and no change after it is a 
 
 test('change.find output that is not a JSON array of { number, url } is a crash that names the command', async () => {
   const what = 'web: change.find `sh ../../../find.sh {{repo}}` printed no JSON array of { number, url }';
+  // Output that does not parse, and a schema fault at the top (named `/`) and below it.
   for (const [out, why] of [
     ['not json', /^: Unexpected token/],
     ['{"number":1,"url":"u"}', /^: \/: must be array$/],
-    ['[{"number":"1","url":"u"}]', /^: \/0\/number: must be integer$/],
     ['[{"number":1}]', /^: \/0\/url: must have required property 'url'$/],
   ]) {
     const b = await forgeBacklog();

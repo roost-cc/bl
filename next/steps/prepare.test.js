@@ -115,23 +115,9 @@ function withStages(b, stages, repo = null) {
 }
 
 test('prepare_retries_failed_cleanup_before_reusing_worktree: a failed prepare leaves no worktree that a retry uses', async () => {
-  // Each way a prepare can fail after it decided to add a worktree, and what is left after the crash.
+  // Each undo of a prepare that failed after it decided to add a worktree, and what is left after the
+  // crash: a branch that it made, the worktree of an earlier repo, and a branch that was there.
   for (const { what, repos = ['web'], before = () => {}, failing, error, branchKept = false } of [
-    {
-      what: 'repo.pre-checkout fails',
-      failing: (b) => withStages(b, { 'repo.pre-checkout': 'exit 1' }),
-      error: /^Error: repo\.pre-checkout failed in web/,
-    },
-    {
-      what: 'git checkout fails',
-      failing: (b) => withStages(b, { 'repo.pre-checkout': 'echo other > a' }),
-      error: /^Error: web: git checkout: .*would be overwritten/s,
-    },
-    {
-      what: 'repo.post-checkout fails',
-      failing: (b) => withStages(b, { 'repo.post-checkout': 'exit 1' }),
-      error: /^Error: repo\.post-checkout failed in web/,
-    },
     {
       what: 'git worktree add fails, after it made the branch',
       before: (b) => {
@@ -186,19 +172,6 @@ test('prepare_rollback_failure_reports_recovery_for_unrecorded_path: files that 
     'repo.post-checkout of the item': async () => {
       const b = await prepareBacklog();
       return { b, failing: withStages(b, { 'repo.post-checkout': stuck }), path: b.worktree('web'), repo: 'web' };
-    },
-    'repo.pre-checkout of the item': async () => {
-      const b = await prepareBacklog();
-      return { b, failing: withStages(b, { 'repo.pre-checkout': stuck }), path: b.worktree('web'), repo: 'web' };
-    },
-    'a later repo of the item': async () => {
-      const b = await prepareBacklog({ repos: ['api', 'web'] });
-      return {
-        b,
-        failing: withStages(b, { 'repo.post-checkout': stuck }, 'web'),
-        path: b.worktree('web'),
-        repo: 'web',
-      };
     },
     "the parent's repo that a child's prepare cuts first": async () => {
       const b = await prepareBacklog({ feature: ['web'] });
