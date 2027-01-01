@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { setTimeout as delay } from 'timers/promises';
 import { BL_PUSH_PATH } from '../lib/child.js';
@@ -53,19 +53,40 @@ function writeFiles(/** @type {string} */ dir, /** @type {Record<string, string>
  * @param {Record<string, string>} files
  */
 function clones(files) {
+  return copyOf(`clones ${JSON.stringify(files)}`, (tmp) => {
+    const seed = join(tmp, 'seed');
+    mkdirSync(seed);
+    initRepo(seed);
+    writeFiles(seed, { '.gitignore': '.bl/\n', ...files });
+    git(seed, 'add', '.');
+    git(seed, 'commit', '-q', '-m', 'base');
+    git(tmp, 'clone', '-q', '--bare', seed, join(tmp, 'origin.git'));
+    cloneRepo(join(tmp, 'origin.git'), join(tmp, 'alice'));
+    cloneRepo(join(tmp, 'origin.git'), join(tmp, 'bob'));
+  });
+}
+
+/** The directory of each set of clones that `copyOf` built, by its key. */
+const BUILT = new Map();
+
+/**
+ * A copy of the origin and the clones that `build(tmp)` makes in `tmp`: each key is built once, and
+ * each call gets a copy of its own, whose clones have the copied origin as their `origin`.
+ * @param {string} key
+ * @param {(tmp: string) => void} build
+ */
+function copyOf(key, build) {
+  if (!BUILT.has(key)) {
+    const built = mkTempDir('bl-sync-built-');
+    build(built);
+    BUILT.set(key, built);
+  }
   const tmp = mkTempDir('bl-sync-');
-  const seed = join(tmp, 'seed');
-  mkdirSync(seed);
-  initRepo(seed);
-  writeFiles(seed, { '.gitignore': '.bl/\n', ...files });
-  git(seed, 'add', '.');
-  git(seed, 'commit', '-q', '-m', 'base');
+  cpSync(BUILT.get(key), tmp, { recursive: true, verbatimSymlinks: true });
   const origin = join(tmp, 'origin.git');
-  git(tmp, 'clone', '-q', '--bare', seed, origin);
   const alice = join(tmp, 'alice');
   const bob = join(tmp, 'bob');
-  cloneRepo(origin, alice);
-  cloneRepo(origin, bob);
+  for (const clone of [alice, bob]) git(clone, 'remote', 'set-url', 'origin', origin);
   return { tmp, origin, alice, bob };
 }
 
@@ -131,10 +152,12 @@ const PAUSE = 'pause.md';
  * `PAUSE` and `STORY`, so the rebase runs the merge driver `pause`.
  */
 function pausingClones() {
-  const all = clones({ '.gitattributes': `/${PAUSE} merge=pause\n`, [PAUSE]: 'p\n', [STORY]: 'a\n' });
-  pushes(all.bob, { [PAUSE]: 'bob\n', [STORY]: 'bob\n' });
-  commits(all.alice, { [PAUSE]: 'alice\n' });
-  return all;
+  return copyOf('pausing', (tmp) => {
+    const all = clones({ '.gitattributes': `/${PAUSE} merge=pause\n`, [PAUSE]: 'p\n', [STORY]: 'a\n' });
+    pushes(all.bob, { [PAUSE]: 'bob\n', [STORY]: 'bob\n' });
+    commits(all.alice, { [PAUSE]: 'alice\n' });
+    cpSync(all.tmp, tmp, { recursive: true, verbatimSymlinks: true });
+  });
 }
 
 /**
