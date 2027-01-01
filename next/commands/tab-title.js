@@ -31,12 +31,11 @@
  * has shown a title owes the tab an end state and registers `exitOnSignal`.
  *
  * An empty `BL_TAB_TITLE` turns titles off; any other value changes
- * nothing. `bl` sets it so for every agent session (`agentEnv`), for
- * the child processes that `bl review` starts in parallel for several
- * targets, and for every `bl` it starts for data: the `bl sync` of a merge
- * (`runBacklogSync`), the `bl new` of `bl side`, the view of `bl top`, and
- * the `bl inbox --json` that the shell completions run. The tab belongs to
- * the `bl` the operator started, so nothing below it renames the window.
+ * nothing. `bl` sets it so for every agent session (`agentEnv`), and
+ * nothing else sets it. The tab belongs to the `bl` the operator started,
+ * so a `bl` that an agent runs does not rename the window. A profile's
+ * `env` goes over `agentEnv`, so a profile that sets `BL_TAB_TITLE` to a
+ * value that is not empty lets that `bl` rename it.
  *
  * The title's width only grows while the process runs: a shorter
  * title is sent with trailing spaces up to the widest title shown so far, so

@@ -1084,16 +1084,18 @@ test('fix.md acts on an Operator decision finding whose decision is recorded', a
     }
   }
   for (const step of ['fix', 'resolve_conflict', 'fix_test_failure']) assert.ok(again.has(step), `${step} runs again`);
-  // implement.md reads the whole story; fix.md and review-verify.md say where the decisions are
-  // (below); each other prompt that runs after a wait box includes the partial that says DECISIONS.
+  // implement.md reads the whole story. Each other prompt that runs after a wait box, and the
+  // verify pass, which reads the decisions that fix acts on, includes the partial that says
+  // DECISIONS.
   const DECISIONS =
     "The operator's decisions are in the dated bullets under Notes of F-1, and in the Design of a feature or the Design Notes of a story. Follow each decision that applies, also when no escalation came before this pass.";
-  const READS_DECISIONS = ['implement.md', 'fix.md', 'review-verify.md'];
-  const others = [...prompts].filter((name) => !READS_DECISIONS.includes(name));
-  assert.ok(others.length > 0, 'a prompt after a wait box includes the partial');
+  const READS_DECISIONS = ['implement.md'];
+  const readers = [...prompts];
+  const others = readers.filter((name) => !READS_DECISIONS.includes(name));
+  for (const name of ['fix.md', 'review-verify.md']) assert.ok(others.includes(name), `${name} runs after a wait box`);
   for (const name of others) assert.ok(includedBy(name).has('recorded-decisions'), name);
   await assertSays(
-    [...prompts].map((name) => ({
+    readers.map((name) => ({
       name,
       has: READS_DECISIONS.includes(name) ? [] : [DECISIONS],
       lacks: ['If you run after an escalation', 'after an escalation, read'],
@@ -1112,8 +1114,6 @@ test('fix.md acts on an Operator decision finding whose decision is recorded', a
     {
       name: 'fix.md',
       has: [
-        'its Design and its Notes',
-        "The operator's decisions are in the Design or in dated bullets under Notes",
         '**Decided**: act on the decision as on any finding',
         'answer `fixed`, or answer `rejected` when it leaves the code as it is',
         '**Not decided**: do not make the change: escalate',
@@ -1124,7 +1124,6 @@ test('fix.md acts on an Operator decision finding whose decision is recorded', a
     {
       name: 'review-verify.md',
       has: [
-        'its Design and its Notes',
         "so that `fix` escalates it or acts on the operator's decision",
         'a decision already answers its question and the code follows that decision',
         'unless a decision of the operator already accepts that and says to go on',
