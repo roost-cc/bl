@@ -17,7 +17,7 @@ import { LOCK_WAIT_MS } from '../lib/lock-wait.js';
 import { mainSyncLockPath } from '../lib/main-sync.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeSsh } from '../test/helpers/fake-ssh.js';
-import { cloneRepo, git, gitBefore, holdPushes, initRepo, REAL_GIT } from '../test/helpers/git.js';
+import { cloneRepo, git, gitBefore, gitUnknownUpdate, holdPushes, initRepo, REAL_GIT } from '../test/helpers/git.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { stderrOf, stderrOfAsync } from '../test/helpers/streams.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
@@ -287,6 +287,31 @@ test('a git child of a pull that fails before main moves gives failed, and chang
   assert.equal(res.state, 'failed');
   assert.match(res.message, /injected/);
   assert.deepEqual(checkoutState(alice), start);
+});
+
+test('a pull whose update-ref fails drops its journal entry only when main did not move', async (t) => {
+  await t.test('main did not move: failed, and nothing changed', async () => {
+    const { alice, bob } = clones({ [STORY]: 'a\n' });
+    pushes(bob, { [STORY]: 'bob\n' });
+    const start = checkoutState(alice);
+    const failing = gitBefore('update-ref', 'echo "fatal: injected" >&2; exit 1');
+    const { res } = await withEnv({ PATH: `${failing}:${process.env.PATH}` }, () => pull(alice));
+    assert.equal(res.state, 'failed');
+    assert.match(res.message, /injected/);
+    assert.deepEqual(checkoutState(alice), start);
+    assert.equal(existsSync(join(alice, JOURNAL)), false);
+  });
+  await t.test('bl cannot read main: EUNCERTAIN, and the next take of the lock follows main', async () => {
+    const { alice, bob } = clones({ [STORY]: 'a\n' });
+    pushes(bob, { [STORY]: 'bob\n' });
+    await withEnv({ PATH: `${gitUnknownUpdate(true)}:${process.env.PATH}` }, () =>
+      assert.rejects(pullBacklog(alice), { code: 'EUNCERTAIN' }),
+    );
+    assert.equal(git(alice, 'rev-parse', 'refs/heads/main'), git(bob, 'rev-parse', 'HEAD'));
+    await underBacklogLock(alice, () => {});
+    assert.equal(readFileSync(join(alice, STORY), 'utf8'), 'bob\n');
+    assert.equal(git(alice, 'status', '--porcelain'), '');
+  });
 });
 
 test('SIGKILL of bl and its git children during the rebase of a pull leaves the checkout on main, and the next store write and pull go through', async () => {

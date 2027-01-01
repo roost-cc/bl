@@ -319,7 +319,26 @@ function commitAndMove(root, ref, parent, tree, message, trailers, beforeMove, s
   const made = gitOut(root, ['commit-tree', tree, ...(parent === '' ? [] : ['-p', parent]), '-F', '-'], stdin(text));
   const subject = text.split('\n')[0];
   beforeMove(made);
-  const moved = gitResult(root, ['update-ref', '-m', `commit: ${subject}`, ref, made, parent]);
+  moveBranch(root, ref, made, parent, `commit: ${subject}`, settle);
+  return made;
+}
+
+/**
+ * Move the branch `ref` of `root` from `parent` to `made` with one
+ * `git update-ref`, whose reflog line is `reason`. Throws why `ref` did not
+ * move, or with the code `EUNCERTAIN` when bl cannot read `ref` to know
+ * whether `update-ref` moved it; `settle` then gives the end of the message.
+ * An `update-ref` that fails, or whose output bl cannot read, may still have
+ * moved `ref`: it moved when `ref` names `made`.
+ * @param {string} root
+ * @param {string} ref
+ * @param {string} made
+ * @param {string} parent  the commit `ref` named before, or `''` when it named none
+ * @param {string} reason
+ * @param {((commit: string) => string)|undefined} settle
+ */
+export function moveBranch(root, ref, made, parent, reason, settle) {
+  const moved = gitResult(root, ['update-ref', '-m', reason, ref, made, parent]);
   if (moved.error || moved.status !== 0) {
     // An update-ref whose output could not be read back moved `main` all the same.
     let head;
@@ -336,10 +355,9 @@ function commitAndMove(root, ref, parent, tree, message, trailers, beforeMove, s
         { code: 'EUNCERTAIN' },
       );
     }
-    if (head === made) return made;
+    if (head === made) return;
     throw new Error(head === parent ? describeExit(moved, 'git update-ref') : 'main moved while bl committed');
   }
-  return made;
 }
 
 /**
@@ -454,13 +472,19 @@ export const checkedOutBranch = (/** @type {string} */ root) => branchRef(root).
 /**
  * Whether the commit `ancestor` is in the history of the commit `head` in
  * `root` (`git merge-base --is-ancestor`). A commit that git does not have is
- * not, and neither is one that git fails to answer for.
+ * not, and neither is any commit when git does not have `head`. Throws when
+ * git fails to answer: a failed answer says nothing about the history.
  * @param {string} root
  * @param {string} ancestor
  * @param {string} head
  */
-export const isAncestor = (root, ancestor, head) =>
-  git(root, ['merge-base', '--is-ancestor', ancestor, head]).status === 0;
+export function isAncestor(root, ancestor, head) {
+  const r = git(root, ['merge-base', '--is-ancestor', ancestor, head]);
+  if (!r.error && (r.status === 0 || r.status === 1)) return r.status === 0;
+  // git fails also for a commit that it does not have.
+  if ([ancestor, head].some((commit) => objectOf(root, `${commit}^{commit}`) === '')) return false;
+  throw new Error(describeExit(r, 'git merge-base'));
+}
 
 /**
  * The records of the `-z` output of `git ls-files -s`, `git ls-files -u` or

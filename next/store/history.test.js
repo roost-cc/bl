@@ -1046,11 +1046,24 @@ test('a commit cache whose kept commit is not in the history of HEAD, or that gi
   // A rewritten history: the newest commit gets a new id.
   git(ctx.backlogDir, 'commit', '-q', '--amend', '-m', 'chore: refine, rewritten');
   const run = gitRuns(t, ctx);
-  const rewritten = () => {
+  const rewritten = (/** @type {boolean} */ lacks) => {
     const { value: history, args } = run(() => readThree(ctx));
-    // The second git merge-base finds that the cache is not ahead of HEAD.
-    assert.deepEqual(subcommands(args), ['rev-parse', 'is-shallow', 'merge-base', 'log', 'cat-file', 'merge-base']);
-    assert.deepEqual(args[3].slice(-2), [headOf(ctx.backlogDir), '--'], 'git log lists every commit');
+    // The second git merge-base finds that the cache is not ahead of HEAD. A merge-base that fails
+    // is followed by a git rev-parse of each commit, which finds the commit that git does not have.
+    const checks = (/** @type {string[]} */ found) => ['merge-base', ...(lacks ? found : [])];
+    assert.deepEqual(subcommands(args), [
+      'rev-parse',
+      'is-shallow',
+      ...checks(['rev-parse']),
+      'log',
+      'cat-file',
+      ...checks(['rev-parse', 'rev-parse']),
+    ]);
+    assert.deepEqual(
+      args.find(([subcommand]) => subcommand === 'log')?.slice(-2),
+      [headOf(ctx.backlogDir), '--'],
+      'git log lists every commit',
+    );
     assert.deepEqual(statuses(history), THREE);
     assert.deepEqual(
       history.get('S-1')?.commits.map(({ subject }) => subject),
@@ -1066,9 +1079,9 @@ test('a commit cache whose kept commit is not in the history of HEAD, or that gi
     assert.deepEqual(readThree(ctx), history);
   };
   assert.notEqual(old, headOf(ctx.backlogDir));
-  rewritten();
+  rewritten(false);
   withConnection(ctx, (db) => db.prepare('UPDATE kept SET sha = ?').run('0'.repeat(40)));
-  rewritten();
+  rewritten(true);
 });
 
 test('a read of a commit older than the one that the commit cache holds lists every commit and leaves the cache as it is, also when a row that it reads is damaged', async (t) => {

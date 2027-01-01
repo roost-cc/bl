@@ -57,8 +57,8 @@ import {
 import { recorderKeepDays } from '../lib/command-history.js';
 import { heldDescriptor, holderOf } from '../lib/kernel-lock.js';
 import { LOCK_DIR, LOCK_FILE } from '../lib/lock.js';
-import { checkedOutBranch } from './commit.js';
-import { checkoutBytes, followEntry, journalAdd, journalSettle, underBacklogLock } from './follow.js';
+import { checkedOutBranch, moveBranch } from './commit.js';
+import { FOLLOWS_LATER, checkoutBytes, followEntry, journalAdd, journalSettle, underBacklogLock } from './follow.js';
 import { gitList, gitPaths, parsePorcelainZ, within } from './paths.js';
 import { digest } from './signatures.js';
 import { LockWaitTimeout, withFileLock } from '../lib/lock-wait.js';
@@ -248,7 +248,9 @@ function originBrings(root) {
  * `no-remote` without a fetch. Never throws for a failure of the pull before
  * `main` moves, of a git child or of a file read: each comes back as a state.
  * The follow after `main`
- * moved throws when it fails (`followEntry`). The finish of a journal that a
+ * moved throws when it fails (`followEntry`), and so does a move of `main`
+ * whose outcome bl cannot know (the code `EUNCERTAIN`, `moveBranch`): its
+ * journal entry stays. The finish of a journal that a
  * killed `bl` left, under the backlog lock (`underBacklogLock`), throws for a
  * git failure of its follow, or when the main sync lock stays taken past its
  * wait.
@@ -310,11 +312,13 @@ function pullUndoable(root) {
   }
   if ('state' in ready) return ready;
   const { before, head, files } = ready;
-  const moved = git(root, ['update-ref', '-m', 'bl pull', 'refs/heads/main', head, before]);
-  // An update-ref that failed, or that an interrupt ended, may still have moved `main`.
-  if (moved.status !== 0 && git(root, ['rev-parse', 'refs/heads/main']).stdout.trim() !== head) {
+  try {
+    moveBranch(root, 'refs/heads/main', head, before, 'bl pull', () => FOLLOWS_LATER);
+  } catch (e) {
+    // `main` may hold the rebased commit: its journal entry stays for the next take of the lock.
+    if (/** @type {NodeJS.ErrnoException} */ (e).code === 'EUNCERTAIN') throw e;
     journalSettle(root, head, []);
-    return { state: 'failed', message: describeExit(moved, 'git update-ref') };
+    return { state: 'failed', message: /** @type {Error} */ (e).message };
   }
   followEntry(root, head, files);
   return { state: 'pulled', before, head };

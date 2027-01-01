@@ -5,7 +5,8 @@ import { cpSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, wri
 import { join } from 'path';
 import { _hooks } from '../lib/atomic-write.js';
 import { mainSyncLockPath } from '../lib/main-sync.js';
-import { git, initRepo } from '../test/helpers/git.js';
+import { withEnv } from '../test/helpers/env.js';
+import { git, gitBefore, initRepo } from '../test/helpers/git.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -240,6 +241,23 @@ test('finishing the journal drops an entry whose commit never reached main, and 
   await underBacklogLock(root, () => {});
   assert.equal(text(root, 'a.md'), 'a1\n');
   assert.equal(existsSync(join(root, JOURNAL)), false);
+});
+
+test('finishing the journal keeps it, and touches no file, when git fails to answer whether main holds a commit', async () => {
+  const { root, commit } = backlog();
+  const journal = { entries: [{ commit, files: { 'a.md': NOTED['a.md'] } }], held: {} };
+  writeJournal(root, journal);
+  const failing = gitBefore('merge-base', 'echo "fatal: injected" >&2; exit 128');
+  await withEnv({ PATH: `${failing}:${process.env.PATH}` }, () =>
+    assert.rejects(
+      underBacklogLock(root, () => {}),
+      /injected/,
+    ),
+  );
+  assert.equal(text(root, 'a.md'), 'a1\n');
+  assert.deepEqual(readJournal(root), journal);
+  await underBacklogLock(root, () => {});
+  assert.equal(text(root, 'a.md'), 'a2\n');
 });
 
 test('finishing the journal does nothing while HEAD is detached', async () => {

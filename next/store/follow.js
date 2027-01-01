@@ -349,6 +349,13 @@ export function journalSettle(root, commit, held) {
 }
 
 /**
+ * The end of the message of a writer that cannot know whether `main` holds its
+ * commit (the code `EUNCERTAIN`): its journal entry stays for the next take of
+ * the backlog lock, which follows the commit when `main` holds it.
+ */
+export const FOLLOWS_LATER = 'the next bl command that takes the backlog lock makes the checkout follow main';
+
+/**
  * The end of a writer that moved `main` of `root` to `commit` after it noted
  * `files` in the journal (`journalAdd`): the checkout follows (`follow`, with
  * `given`), and the entry goes with its held paths noted (`journalSettle`).
@@ -379,7 +386,9 @@ export function followEntry(root, commit, files, given) {
  * commit is not an ancestor of `HEAD` never reached `main`, and goes with no
  * file touched; any other entry is followed, its held paths go to `held`, and
  * it goes. Then each held path whose file holds what `HEAD` holds is cleared.
- * Each path that is held anew gives one warning. When the main sync lock stays
+ * Each path that is held anew gives one warning. When git fails to answer
+ * whether `HEAD` holds an entry's commit, it throws before it touches a file,
+ * and the journal stays as it was. When the main sync lock stays
  * taken past `lockTimeoutMs` (`withMainSyncLock`'s default when not given), it
  * throws an error that names the journal.
  * @param {string} root
@@ -392,9 +401,9 @@ export async function finishJournal(root, { lockTimeoutMs } = {}) {
   if (checkedOutBranch(root) === '') return;
   const finish = () => {
     const held = { ...journal.held };
-    for (const { commit, files } of journal.entries) {
-      if (isAncestor(root, commit, 'HEAD')) hold(root, held, follow(root, commit, files), commit);
-    }
+    // Every answer comes before the first follow, so a git that fails to answer leaves no file touched.
+    const reached = journal.entries.filter(({ commit }) => isAncestor(root, commit, 'HEAD'));
+    for (const { commit, files } of reached) hold(root, held, follow(root, commit, files), commit);
     for (const path of Object.keys(held)) {
       if (settled(root, path)) delete held[path];
     }

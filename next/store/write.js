@@ -90,7 +90,15 @@ import { isMapping } from '../config/files.js';
 import { notStatus } from '../config/item-statuses.js';
 import { repoNames } from '../config/load.js';
 import { canonical } from '../lib/lock.js';
-import { followEntry, journalAdd, journalSettle, readJournal, settleCommands, underBacklogLock } from './follow.js';
+import {
+  FOLLOWS_LATER,
+  followEntry,
+  journalAdd,
+  journalSettle,
+  readJournal,
+  settleCommands,
+  underBacklogLock,
+} from './follow.js';
 import { commitTexts, TRAILER } from './commit.js';
 import { DOCUMENT, checkDocument, parseDocument } from './document.js';
 import {
@@ -898,7 +906,7 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
     } catch (e) {
       if (/** @type {NodeJS.ErrnoException} */ (e).code === 'EUNCERTAIN') {
         const error = /** @type {Error} */ (e);
-        error.message += '; the next bl command that takes the backlog lock makes the checkout follow main';
+        error.message += `; ${FOLLOWS_LATER}`;
         throw error;
       }
       // `main` did not move: the entry goes, and no file of the checkout was touched.
