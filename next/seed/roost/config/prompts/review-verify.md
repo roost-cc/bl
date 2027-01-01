@@ -12,8 +12,9 @@ The verify pass runs headless: nobody answers a question, so do not ask one.
 ## Steps
 
 1. Read the item file: its Premise where it has one, its Acceptance or Acceptance Criteria, its
-   Design and its Notes. The operator's decisions are in the Design or in dated bullets under
-   Notes. If it has children, `bl list --under {{item_id}}` lists them.
+   Design or Design Notes, and its Notes. If it has children, `bl list --under {{item_id}}` lists
+   them.
+   {{> recorded-decisions}}
 2. Run the tests that cover the change (see **Tools**).
 3. Judge each `open` finding of the list, in order. Answer only those: `bl` ignores an answer to
    any other id, and an id answered twice is an error.
