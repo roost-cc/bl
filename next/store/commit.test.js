@@ -946,6 +946,22 @@ test('commitTexts calls beforeMove with the commit before main moves, and a thro
   }
 });
 
+test('commitTexts reports an unknown update-ref outcome as EUNCERTAIN, with no command for the index', async () => {
+  const root = backlog();
+  const index = git(root, 'ls-files', '-s');
+  const seen = [];
+  const commit = withPath(gitUnknownUpdate(true), () =>
+    commitTexts(root, new Map([['a.md', 'a2\n']]), 'm', [], (made) => seen.push(made)),
+  );
+  await assert.rejects(commit, (error) => {
+    assert.equal(error.code, 'EUNCERTAIN');
+    assert.match(error.message, new RegExp(`may have moved main to ${seen[0]}, .* log -1$`));
+    return true;
+  });
+  assert.equal(seen.length, 1);
+  assert.equal(git(root, 'ls-files', '-s'), index);
+});
+
 test('commitTexts of the texts of HEAD makes no commit, gives HEAD and still calls beforeMove', async () => {
   const root = backlog();
   const head = git(root, 'rev-parse', 'HEAD');
