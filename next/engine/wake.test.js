@@ -196,7 +196,7 @@ test('open, checked after the watchers start, wakes it at once when it gives tru
   assert.equal(usr2(), before);
 });
 
-test('a capacity reset that passes while open runs still wakes it at once', async () => {
+test('a capacity reset that passes after the start of the wait, while the checks run, still wakes it at once', async () => {
   const ctx = backlog(LONG_MINUTES);
   const env = replayEnv(capacityScript('{ available: true }'));
   // open moves soon's reset to 1 ms ahead: after the start of the wait, and passed by the time the
