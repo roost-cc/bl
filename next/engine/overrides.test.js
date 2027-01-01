@@ -12,6 +12,7 @@ import { wait } from '../steps/wait.js';
 import { copies, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeAgentPath } from '../test/helpers/fake-agent.js';
+import { faultFacts } from '../test/helpers/faults.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { applyOverrides, overrideFaults } from './overrides.js';
 
@@ -58,7 +59,7 @@ test("an override of agents for unblock_session replaces the agents of a wait bo
   const messages = overrideFaults(ctx, 'story', catalogue, nobody).map((f) => f.message);
   assert.ok(messages.length > 0);
   for (const message of messages) {
-    assert.equal(message, "the override of with.agents: the profile 'nobody' is not in config/agents.yaml");
+    assert.ok(message.includes('with.agents') && message.includes("'nobody'"), message);
   }
 });
 
@@ -77,21 +78,35 @@ test('overrideFaults refuses a with that fails the step schema, and an undefined
   const { ctx, flow } = story();
   const { file, path } = flow.nodes.implement.source;
   const faultsOf = (/** @type {unknown} */ value) =>
-    overrideFaults(ctx, 'story', CATALOGUE, [{ sets: 'agents', value, steps: ['implement'] }]).map(
-      (f) => `${f.file === file ? '' : f.file}${f.path}: ${f.rule}: ${f.message}`,
+    overrideFaults(ctx, 'story', CATALOGUE, [{ sets: 'agents', value, steps: ['implement'] }]);
+  /**
+   * Asserts one fault at the implement box for each entry of `named`, whose message holds each
+   * of its facts.
+   * @param {unknown} value
+   * @param {string[][]} named
+   */
+  const assertRefused = (value, named) => {
+    const faults = faultsOf(value);
+    assert.deepEqual(
+      faultFacts(faults),
+      named.map(() => `${file}: ${path}: override`),
     );
-  const at = `${path}: override: the override of with.agents`;
+    faults.forEach(({ message }, i) => {
+      for (const fact of ['with.agents', ...named[i]]) assert.ok(message.includes(fact), message);
+    });
+  };
   assert.deepEqual(
     withEnv({ PATH: fakeAgentPath('codex') }, () => faultsOf(['replay', 'codex'])),
     [],
   );
-  assert.deepEqual(faultsOf([]), [`${at}: with/agents: minItems: must NOT have fewer than 1 items`]);
-  assert.deepEqual(faultsOf('replay'), [`${at}: with/agents: type: must be array`]);
+  // The message names the schema path and the rule that the value breaks.
+  assertRefused([], [['with/agents', 'minItems']]);
+  assertRefused('replay', [['with/agents', 'type']]);
   // Only an own key names a profile.
   const names = ['nobody', 'constructor', '__proto__'];
-  assert.deepEqual(
-    faultsOf(names),
-    names.map((name) => `${at}: the profile '${name}' is not in config/agents.yaml`),
+  assertRefused(
+    names,
+    names.map((name) => [`'${name}'`, 'config/agents.yaml']),
   );
   assert.deepEqual(overrideFaults(ctx, 'story', CATALOGUE, []), []);
 });

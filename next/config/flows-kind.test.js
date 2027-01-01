@@ -145,6 +145,6 @@ test('a gate condition or an after entry that does not compile is a cel fault wi
   for (const [what, file, edit, path] of cases) {
     const lines = faultLines(flowSet(file, edit));
     assert.equal(lines.length, 1, `${what}: ${lines.join('\n')}`);
-    assert.ok(lines[0].startsWith(`config/flows/${file}: ${path}: cel: `), `${what}: ${lines[0]}`);
+    assert.equal(lines[0], `config/flows/${file}: ${path}: cel`, what);
   }
 });

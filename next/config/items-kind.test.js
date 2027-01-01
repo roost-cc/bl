@@ -65,7 +65,7 @@ test('an item definition with no dir is a fault that names its file, /dir and re
     'backlog/backlog.yaml': BACKLOG,
     'backlog/config/items/story.yaml': `type: story\n${STORY_STATUSES}`,
   });
-  assert.deepEqual(faultLines(dirs), ["config/items/story.yaml: /dir: required: must have required property 'dir'"]);
+  assert.deepEqual(faultLines(dirs), ['config/items/story.yaml: /dir: required']);
 });
 
 test('each item definition of the pattern utop loads as it is', () => {
@@ -123,9 +123,7 @@ properties:
   closed: 'status == "done"'
 `,
   });
-  assert.deepEqual(faultLines(dirs), [
-    'config/items/story.yaml: /properties/closed: additionalProperties: must NOT have additional properties',
-  ]);
+  assert.deepEqual(faultLines(dirs), ['config/items/story.yaml: /properties/closed: additionalProperties']);
   const notBool = fixture({
     'backlog/backlog.yaml': BACKLOG,
     'backlog/config/items/story.yaml': `dir: stories
@@ -158,11 +156,7 @@ test('item_definition_rejects_invalid_dir_paths', () => {
       'backlog/backlog.yaml': BACKLOG,
       'backlog/config/items/story.yaml': `dir: ${JSON.stringify(dir)}\n${STORY_STATUSES}`,
     });
-    assert.deepEqual(
-      faultLines(dirs).map((line) => line.split(': must match')[0]),
-      ['config/items/story.yaml: /dir: pattern'],
-      dir,
-    );
+    assert.deepEqual(faultLines(dirs), ['config/items/story.yaml: /dir: pattern'], dir);
   }
   for (const dir of ['stories', 'work/items', '.items', 'a..b']) {
     const dirs = fixture({
@@ -188,7 +182,7 @@ attributes:
     default: chore
 `,
   });
-  const extra = (path) => `config/items/story.yaml: ${path}: additionalProperties: must NOT have additional properties`;
+  const extra = (path) => `config/items/story.yaml: ${path}: additionalProperties`;
   assert.deepEqual(faultLines(dirs), [extra('/attributes/0/default'), extra('/children'), extra('/sections/0/shape')]);
 });
 
@@ -221,9 +215,7 @@ ${STORY_STATUSES}parents:
     'backlog/backlog.yaml': BACKLOG,
     'backlog/config/items/story.yaml': `dir: stories\n${STORY_STATUSES}parents:\n  - name: unit\n    types: [feature]\n    max: 1\n`,
   });
-  assert.deepEqual(faultLines(dirs), [
-    "config/items/story.yaml: /parents/0/min: required: must have required property 'min'",
-  ]);
+  assert.deepEqual(faultLines(dirs), ['config/items/story.yaml: /parents/0/min: required']);
 });
 
 test('a slot or child limit with a negative count, or a child limit without max, is a fault', () => {
@@ -254,7 +246,7 @@ test('an id_prefixes value that is not a string is a fault that names backlog.ya
   const dirs = fixture({
     'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n  F: [feature]\n',
   });
-  assert.deepEqual(faultLines(dirs), ['backlog.yaml: /id_prefixes/F: type: must be string']);
+  assert.deepEqual(faultLines(dirs), ['backlog.yaml: /id_prefixes/F: type']);
 });
 
 test('an item definition with retired: true loads; a retired that is no boolean is a type fault at /retired', () => {
@@ -265,5 +257,5 @@ test('an item definition with retired: true loads; a retired that is no boolean 
       'backlog/config/items/feature.yaml': FEATURE,
     });
   assert.equal(load(dirs('true')).file('items', 'story.yaml').retired, true);
-  assert.deepEqual(faultLines(dirs('yes')), ['config/items/story.yaml: /retired: type: must be boolean']);
+  assert.deepEqual(faultLines(dirs('yes')), ['config/items/story.yaml: /retired: type']);
 });

@@ -57,7 +57,7 @@ test('seed and item directory paths share one relative path rule', () => {
       'backlog/config/items/story.yaml': `dir: ${JSON.stringify(path)}\n${itemStatusLines('story')}`,
     });
     if (ok) assert.equal(load(dirs).file('items', 'story.yaml').dir, path);
-    else assert.match(faultLines(dirs).join('\n'), /^config\/items\/story\.yaml: \/dir: pattern: /, `dir ${path}`);
+    else assert.deepEqual(faultLines(dirs), ['config/items/story.yaml: /dir: pattern'], `dir ${path}`);
     assert.equal(checkValue(SEED_SCHEMA, { files: [path] }).length === 0, ok, `seed file ${JSON.stringify(path)}`);
   }
 });

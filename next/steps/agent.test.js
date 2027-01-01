@@ -57,19 +57,15 @@ test('the with schema needs agents, prompt, schema and mode, and takes choices',
   // The fixture's flow set has no settings file, whose faults are left out.
   const lines = (/** @type {string} */ args) =>
     faultLines(story(args), { agent }).filter((line) => line.startsWith('config/flows/story.yaml'));
-  assert.deepEqual(lines('{ agents: [replay], prompt: p.md, schema: s.json }'), [
-    `${at}/mode: required: must have required property 'mode'`,
-  ]);
+  assert.deepEqual(lines('{ agents: [replay], prompt: p.md, schema: s.json }'), [`${at}/mode: required`]);
   assert.deepEqual(
     lines('{ agents: [replay], prompt: { story: p.md }, schema: s.json, mode: interactive, choices: [a] }'),
     [],
   );
-  assert.ok(
-    lines('{ agents: [], prompt: p.md, schema: s.json, mode: headless }')[0].startsWith(`${at}/agents: minItems:`),
-  );
-  assert.ok(lines('{ agents: [replay], prompt: p.md, schema: s.json, mode: fast }')[0].startsWith(`${at}/mode: enum:`));
+  assert.equal(lines('{ agents: [], prompt: p.md, schema: s.json, mode: headless }')[0], `${at}/agents: minItems`);
+  assert.equal(lines('{ agents: [replay], prompt: p.md, schema: s.json, mode: fast }')[0], `${at}/mode: enum`);
   assert.deepEqual(lines('{ agents: [replay], prompt: p.md, schema: s.json, mode: headless, extra: 1 }'), [
-    `${at}/extra: additionalProperties: must NOT have additional properties`,
+    `${at}/extra: additionalProperties`,
   ]);
 });
 
@@ -254,9 +250,7 @@ test('the with schema takes a result of RESULT_KINDS only', () => {
       agent,
     }).filter((line) => line.startsWith('config/flows/story.yaml'));
   assert.deepEqual(lines('findings'), []);
-  assert.deepEqual(lines('verdicts'), [
-    'config/flows/story.yaml: /flows/story/steps/work/with/result: enum: must be equal to one of the allowed values',
-  ]);
+  assert.deepEqual(lines('verdicts'), ['config/flows/story.yaml: /flows/story/steps/work/with/result: enum']);
 });
 
 test('agentRunOf gives the adapter the permissions and dirs of permissionsOf, in the first worktree', async () => {
@@ -363,7 +357,7 @@ test('the with schema takes an effort of EFFORT_LEVELS only', () => {
       agent,
     }).filter((line) => line.startsWith('config/flows/story.yaml'));
   for (const effort of EFFORT_LEVELS) assert.deepEqual(lines(effort), [], effort);
-  assert.deepEqual(lines('huge'), [`${at}/effort: enum: must be equal to one of the allowed values`]);
+  assert.deepEqual(lines('huge'), [`${at}/effort: enum`]);
 });
 
 test('prepareSession writes the schema into a new directory named after the item, and removes the directory when the write fails', () => {

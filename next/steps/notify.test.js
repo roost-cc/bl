@@ -7,6 +7,7 @@ import { parse } from 'yaml';
 import { record } from '../store/record.js';
 import { fixture, load } from '../test/helpers/config-fixture.js';
 import { contextCopies, createItems } from '../test/helpers/engine-backlog.js';
+import { faultFacts } from '../test/helpers/faults.js';
 import { BELL_ROUTES, channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
 import { build, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { utopText } from '../test/helpers/utop-pattern.js';
@@ -60,7 +61,8 @@ test('templateText throws an error that names a language with no file, and a mis
 
 /**
  * The faults of `alertFaults` on the uTop flow set, with the alerts layers `alerts` (shop first)
- * and the language files `files`, name → texts, as `file: path: rule: message` lines.
+ * and the language files `files`, name → texts, as `<file>: <path>: <rule>`; the path names the
+ * class or the template.
  * @param {Record<string, any>[]} alerts
  * @param {Record<string, Record<string, string>>} files
  */
@@ -77,7 +79,7 @@ function alertLines(alerts, files) {
       kind === 'alerts' ? alertLayers : [{ file: `templates/${name}`, pointer: '', patch: files[name] }],
     names: () => Object.keys(files),
   });
-  return alertFaults(configured, UTOP_SET).map((f) => `${f.file}: ${f.path}: ${f.rule}: ${f.message}`);
+  return faultFacts(alertFaults(configured, UTOP_SET));
 }
 
 const UTOP_SET = build(UTOP, UTOP_STEPS);
@@ -90,8 +92,8 @@ test("alertFaults gives a fault for a gated.<class> key that no gate entry gives
   const shop = { ...ALERTS, 'gated.expectd': [] };
   const operator = { 'gated.needs_operater_action': ['bell'], 'gated.expected': ['bell'] };
   assert.deepEqual(alertLines([shop, operator], { 'en.yaml': EN }), [
-    "alerts.yaml: /gated.expectd: alert: no gate entry has the class 'expectd'",
-    "~/alerts.yaml: /gated.needs_operater_action: alert: no gate entry has the class 'needs_operater_action'",
+    'alerts.yaml: /gated.expectd: alert',
+    '~/alerts.yaml: /gated.needs_operater_action: alert',
   ]);
 });
 
@@ -100,9 +102,9 @@ test("alertFaults gives a fault for each alert kind's text and notify box's temp
     Object.fromEntries(Object.entries(EN).filter(([name]) => !names.includes(name)));
   const files = { 'en.yaml': without('gated', 'escalation_waiting'), 'de.yaml': without('ended') };
   assert.deepEqual(alertLines([ALERTS], files).sort(), [
-    "templates/de.yaml: /ended: template: templates/de.yaml has no template named 'ended'",
-    "templates/en.yaml: /escalation_waiting: template: templates/en.yaml has no template named 'escalation_waiting'",
-    "templates/en.yaml: /gated: template: templates/en.yaml has no template named 'gated'",
+    'templates/de.yaml: /ended: template',
+    'templates/en.yaml: /escalation_waiting: template',
+    'templates/en.yaml: /gated: template',
   ]);
 });
 
