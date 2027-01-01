@@ -3137,26 +3137,6 @@ for (const source of /** @type {const} */ (['timer', 'signal', 'capacity', 'rech
   });
 }
 
-test('an unsafe pull (a rebase left in progress) stops the invocation with an error that names the backlog, and no commit', async (t) => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
-  const { bobPushes } = withOrigin(ctx);
-  bobPushes(id, { status: 'refined', run: 'idle', next: 'close' });
-  mkdirSync(join(ctx.backlogDir, '.git', 'rebase-merge'));
-  const base = head(ctx);
-  const { catalogue, ran } = fakeSteps();
-  /** @type {string[]} */
-  const printed = [];
-  t.mock.method(process.stderr, 'write', (/** @type {string} */ text) => printed.push(String(text)) > 0);
-  await assert.rejects(runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue }), {
-    message: `${id}: the pull of the backlog ${ctx.backlogDir} left its checkout unsafe; the flow does not run`,
-  });
-  t.mock.restoreAll();
-  assert.match(printed.join(''), /^error: backlog pull could not put the checkout back \(a rebase is still in/m);
-  assert.deepEqual(ran, []);
-  assert.equal(head(ctx), base, 'no commit');
-});
-
 test('a pull whose fetch fails prints its warning, and the invocation goes on from the local backlog', async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'refined', run: 'idle' });

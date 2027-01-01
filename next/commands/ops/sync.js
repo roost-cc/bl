@@ -3,8 +3,7 @@
  * commit the backlog files that an agent or the operator wrote.
  *
  * - `bl sync` pulls (`pullBacklog`, `reportPull`), then pushes a `main` that
- *   is ahead (`pushIfAhead`). An `unsafe` pull fails the command, and nothing
- *   is pushed.
+ *   is ahead (`pushIfAhead`).
  * - `bl sync --commit -m <msg>… --item <id>… [--path <p>…]` takes the backlog
  *   lock and, under it, resolves the named paths (`namedPaths`), formats
  *   their changed Markdown through `backlog.format` (a failure is a warning),
@@ -67,9 +66,6 @@ const ARGS = Object.freeze({
 async function pullAndPush(ctx) {
   const pull = await pullBacklog(ctx.backlogDir);
   reportPull(pull, ctx.backlogDir);
-  if (pull.state === 'unsafe') {
-    throw new Error(`the pull of the backlog ${ctx.backlogDir} left its checkout unsafe; nothing was pushed`);
-  }
   await pushIfAhead(ctx.backlogDir);
   return { pull: pull.state, commit: null, paths: [] };
 }

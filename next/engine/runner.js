@@ -9,7 +9,7 @@
  * wake but a local commit's (`reflog`), first pulls the backlog
  * (`pullBacklog`), so its checks see what other clones pushed: a
  * pull that fails is a warning and the invocation goes on from the local
- * backlog, and an `unsafe` pull throws with no commit. Then it applies the
+ * backlog. Then it applies the
  * flow-change reset. An entry starts at its `start` box, after the entry checks
  * (`entryRefusal`): the run state as `bl` reads it is `idle` or one of the entry's
  * `run_states`, never `active`; the status is in the entry's `from`; the
@@ -349,8 +349,7 @@ export function entryOf(item, flow, name) {
  * hold the item (`held`) or the entries its status allows (`entries`), with no
  * commit but the reset's. Throws `FlowCrash` on a crash, and an error without a
  * commit when another process holds the item lock, when the item's flow has
- * no entry `entry`, when the item is `active` on another host, or when the pull of
- * the backlog is `unsafe`, or with no
+ * no entry `entry`, or when the item is `active` on another host, or with no
  * commit but the reset's when a check of `entryRefusal` refuses the entry.
  * @param {EngineContext} ctx  a store context with the flow set (the op context is one)
  * @param {object} invocation
@@ -694,11 +693,6 @@ async function invoke(
   if (pull) {
     const pulled = await pullBacklog(ctx.backlogDir);
     reportPull(pulled, ctx.backlogDir);
-    if (pulled.state === 'unsafe') {
-      throw new Error(
-        `${id}: the pull of the backlog ${ctx.backlogDir} left its checkout unsafe; the flow does not run`,
-      );
-    }
   }
   // Every decision below reads one configuration: the one that the files hold after the pull.
   const fresh = currentContext(ctx);
