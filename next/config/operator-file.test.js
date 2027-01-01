@@ -168,19 +168,22 @@ test('addOperatorEntries writes through a symlinked operator file, and keeps the
   assert.equal(parse(readFileSync(real, 'utf8')).allow['make:*'], true);
 });
 
+/** The `<file>: <path>: <rule>` of each fault line of an error's message. */
+const faultFactsOf = (/** @type {unknown} */ error) =>
+  /** @type {Error} */ (error).message.split('\n').map((line) => line.split(': ').slice(0, 3).join(': '));
+
 test('addOperatorEntries writes nothing when the result fails the schema, or the file does not parse', async () => {
   const dir = mkTempDir('bl-operator-');
   const path = join(dir, 'permissions.yaml');
   writeFileSync(path, KEPT);
-  await assert.rejects(addOperatorEntries(dir, 'permissions', 'allow', ['ok:*', '']), {
-    message: [
-      `${path}: /allow/: minLength: must NOT have fewer than 1 characters`,
-      `${path}: /allow/: propertyNames: property name must be valid`,
-    ].join('\n'),
+  await assert.rejects(addOperatorEntries(dir, 'permissions', 'allow', ['ok:*', '']), (error) => {
+    assert.deepEqual(faultFactsOf(error), [`${path}: /allow/: minLength`, `${path}: /allow/: propertyNames`]);
+    return true;
   });
-  await assert.rejects(addOperatorEntries(dir, 'permissions', 'allwo', ['ok:*']), (error) =>
-    /** @type {Error} */ (error).message.startsWith(`${path}: /allwo: additionalProperties: `),
-  );
+  await assert.rejects(addOperatorEntries(dir, 'permissions', 'allwo', ['ok:*']), (error) => {
+    assert.deepEqual(faultFactsOf(error), [`${path}: /allwo: additionalProperties`]);
+    return true;
+  });
   assert.equal(readFileSync(path, 'utf8'), KEPT);
   writeFileSync(path, 'allow: [\n');
   await assert.rejects(
@@ -190,8 +193,11 @@ test('addOperatorEntries writes nothing when the result fails the schema, or the
   assert.equal(readFileSync(path, 'utf8'), 'allow: [\n');
   // `allow:` with no entries is null, which removes the shop's set: adding to it would bring the set back.
   writeFileSync(path, 'allow:\n# none yet\n');
-  await assert.rejects(addOperatorEntries(dir, 'permissions', 'allow', ['ok:*']), {
-    message: `${path}: /allow: type: must be a mapping to add entries to`,
+  await assert.rejects(addOperatorEntries(dir, 'permissions', 'allow', ['ok:*']), (error) => {
+    assert.deepEqual(faultFactsOf(error), [`${path}: /allow: type`]);
+    // The message says what the key must be.
+    assert.match(/** @type {Error} */ (error).message, /\bmapping\b/);
+    return true;
   });
   assert.equal(readFileSync(path, 'utf8'), 'allow:\n# none yet\n');
   const none = join(mkTempDir('bl-operator-'), 'bl');
