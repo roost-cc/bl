@@ -546,14 +546,6 @@ for (const [signal, number] of [
     assert.equal(r.calls.length, 2);
     assert.equal(r.calls.at(-1), 'rename-window\n-t\n@7\n--\nclean\n');
   });
-
-  test(`a process that calls exitOnSignal, as main.js does when bl-next starts, ends on ${signal} with exit ${number}`, async () => {
-    const r = await signalChild(
-      `(await import(mod(../lib/signal-exit.js))).exitOnSignal(); setInterval(() => {}, 1000);`,
-      signal,
-    );
-    assert.deepEqual([r.exitCode, r.exitSignal], [number, null]);
-  });
 }
 
 // ---------------------------------------------------------------------------

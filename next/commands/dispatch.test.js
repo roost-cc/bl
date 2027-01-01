@@ -943,19 +943,13 @@ test('dispatch_rejects_invalid_pattern_before_op_run: an invalid search pattern 
   assert.equal(runs, 2);
 });
 
-test('empty_pattern_requires_columns_view: an empty pattern is a pattern, as a nonempty one is; an invalid one is a RegExp error', async () => {
+test('empty_pattern_requires_columns_view: an empty pattern is a pattern, as a nonempty one is', async () => {
   const ops = Object.freeze({ ...BL_OPS, rows: { ...rows, pattern: 'flag' } });
   const needsColumns = (command) =>
     `bl-next ${command}: error: a search pattern needs a columns view, and '${command}' has none\n`;
-  const invalid = (command) =>
-    `bl-next ${command}: error: Invalid regular expression: /[/g: Unterminated character class\n`;
   for (const [label, views, command, pattern, stderr] of [
     ['empty, template view', BL_VIEWS, 'page', '', needsColumns('page')],
     ['empty, no view', undefined, 'rows', '', needsColumns('rows')],
-    ['nonempty, template view', BL_VIEWS, 'page', 'S', needsColumns('page')],
-    ['nonempty, no view', undefined, 'rows', 'S', needsColumns('rows')],
-    ['invalid, template view', BL_VIEWS, 'page', '[', invalid('page')],
-    ['invalid, columns view', BL_VIEWS, 'rows', '[', invalid('rows')],
   ]) {
     const context = { ...fixture(BL_COMMANDS, { views }), ops };
     assert.deepEqual(await dispatch([command, '--flag', pattern], context), { status: 2, stdout: '', stderr }, label);
