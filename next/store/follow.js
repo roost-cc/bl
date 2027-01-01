@@ -39,7 +39,7 @@ import { checkValue } from '../config/check.js';
 import { checkedOutBranch, committedBytes, isAncestor, modesOf } from './commit.js';
 import { jsonFile, jsonText, throwFaults } from './item-json.js';
 import { checkInside } from './items.js';
-import { literal } from './paths.js';
+import { literal, spellingProblem } from './paths.js';
 import { digest } from './signatures.js';
 import JOURNAL_SCHEMA from './schemas/journal.schema.json' with { type: 'json' };
 
@@ -316,7 +316,9 @@ function warnHeld(root, path, commit) {
 /**
  * The two commands that settle the held path `path` of `root`: one that drops
  * what the checkout holds there and gives it what `HEAD` holds, and one that
- * commits it.
+ * commits it. Each git command names the path as a literal pathspec, so it
+ * acts on that path only. A name that `bl sync --commit --path` refuses by its
+ * spelling is committed with git.
  * @param {string} root
  * @param {string} path
  */
@@ -325,14 +327,17 @@ export function settleCommands(root, path) {
   const st = entryAt(abs) ?? undefined;
   const remove = st === undefined ? [] : [`rm ${st.isDirectory() ? '-r ' : ''}-- ${shellWord(abs)}`];
   const inRoot = `git -C ${shellWord(root)}`;
+  const spec = shellWord(literal([path])[0]);
   const drop =
     modeOf(root, 'HEAD', path) === null
-      ? [`${inRoot} reset -q -- ${shellWord(path)}`, ...remove]
-      : [...(st?.isDirectory() ? remove : []), `${inRoot} checkout HEAD -- ${shellWord(path)}`];
-  return (
-    `to drop it: ${drop.join(' && ')}; to keep it: ` +
-    `bl sync --commit -m <message> with the --item or --path that names the file`
-  );
+      ? [`${inRoot} reset -q -- ${spec}`, ...remove]
+      : [...(st?.isDirectory() ? remove : []), `${inRoot} checkout HEAD -- ${spec}`];
+  const keep =
+    spellingProblem(path) === null
+      ? `bl sync --commit -m <message> --item <id>, with the id of the file's item, or of any item and ` +
+        `--path ${shellWord(path)} for a file outside the item directories`
+      : `${inRoot} add -A -- ${spec} && ${inRoot} commit -m <message> -- ${spec}`;
+  return `to drop it: ${drop.join(' && ')}; to keep it: ${keep}`;
 }
 
 /**

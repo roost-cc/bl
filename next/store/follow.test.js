@@ -41,6 +41,7 @@ const OLD = {
   'pic.png': Buffer.from('89504e470d0a1a0afffe01', 'hex'),
   'was/x.md': 'x\n',
   'flat.md': 'f\n',
+  '*.md': 'star1\n',
 };
 const NEW = {
   'same.md': 's\n',
@@ -53,6 +54,8 @@ const NEW = {
   // A directory that becomes a file, and a file that becomes a directory.
   was: 'w\n',
   'flat.md/x.md': 'f\n',
+  // A name that git reads as a glob when it is not a literal pathspec.
+  '*.md': 'star2\n',
 };
 
 /** Each path of the new commit's change, with the hash of the old text or null, as a writer notes it. */
@@ -390,6 +393,22 @@ test('the warning of each kind of held path names why, and a drop command that s
     staged(root).filter((path) => path in files),
     [],
   );
+});
+
+test('the two commands of a held path act on that path only, also when its name is a glob', async () => {
+  const { root, commit } = backlog();
+  writeFileSync(join(root, '*.md'), 'hand\n');
+  writeFileSync(join(root, 'same.md'), 'other edit\n');
+  writeJournal(root, { entries: [{ commit, files: { '*.md': NOTED['*.md'] } }], held: {} });
+  const { chunks } = await stderrOfAsync(() => underBacklogLock(root, () => {}));
+  const [, drop, keep] = /; to drop it: (.*); to keep it: (.*)$/m.exec(chunks.join('')) ?? [];
+  execFileSync('sh', ['-c', keep.replace('<message>', 'kept')], { stdio: ['ignore', 'pipe', 'pipe'] });
+  assert.equal(git(root, 'show', 'HEAD:*.md'), 'hand');
+  assert.deepEqual(git(root, 'show', '--name-only', '--format=', 'HEAD'), '*.md');
+  writeFileSync(join(root, '*.md'), 'hand again\n');
+  execFileSync('sh', ['-c', drop], { stdio: ['ignore', 'pipe', 'pipe'] });
+  assert.equal(text(root, '*.md'), 'hand\n');
+  assert.equal(text(root, 'same.md'), 'other edit\n');
 });
 
 test('finishing the journal clears a held path whose bytes are what HEAD holds, and keeps one whose bytes are not, whatever the index says', async () => {

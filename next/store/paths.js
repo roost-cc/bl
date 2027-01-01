@@ -39,6 +39,19 @@ export const within = (/** @type {string} */ path, /** @type {string} */ dir) =>
 export const literal = (paths) => paths.map((p) => `:(literal)${p}`);
 
 /**
+ * Why `--path` refuses the name `p` by its spelling, or `null`: a name that
+ * starts with a colon reads as a git pathspec, and glob characters read as a
+ * pattern.
+ * @param {string} p
+ * @returns {string|null}
+ */
+export function spellingProblem(p) {
+  if (p.startsWith(':')) return 'is a git pathspec, not a path';
+  if (/[*?[\]\\]/.test(p)) return 'holds glob characters';
+  return null;
+}
+
+/**
  * Why the `--path` value `p` is refused, or `null` when it names one backlog
  * file or directory that is not item data.
  * @param {StoreContext} ctx
@@ -47,8 +60,8 @@ export const literal = (paths) => paths.map((p) => `:(literal)${p}`);
  */
 function pathProblem(ctx, p) {
   if (p === '') return 'is empty';
-  if (p.startsWith(':')) return 'is a git pathspec, not a path';
-  if (/[*?[\]\\]/.test(p)) return 'holds glob characters';
+  const spelling = spellingProblem(p);
+  if (spelling !== null) return spelling;
   if (p.startsWith('/')) return 'is absolute, not relative to the backlog';
   const segments = p.split('/');
   if (segments.some((s) => s === '' || s === '.' || s === '..')) return 'is not a normalized relative path';
