@@ -503,20 +503,34 @@ test("a pull that counts while another process's pull rebases gives current only
     const { alice, bob } = clones({ [STORY]: 'a\n' });
     commits(alice, { 'alice.md': 'alice\n' });
     pushes(bob, { 'bob.md': 'bob\n' });
-    // The rebase of Alice's bl-push checks out origin/main and stays there for 0.9 s.
+    // The rebase of Alice's bl-push checks out origin/main and stays there until the pull has counted.
     const detached = join(alice, '.git', 'detached');
+    const counted = join(alice, '.git', 'counted');
     const hook = join(alice, '.git', 'hooks', 'post-checkout');
-    writeFileSync(hook, `#!/bin/sh\ntouch "${detached}"\nsleep 0.9\n`, { mode: 0o755 });
+    writeFileSync(
+      hook,
+      `#!/bin/sh\ntouch "${detached}"\ni=0; while [ ! -e "${counted}" ] && [ $i -lt 500 ]; do sleep 0.02; i=$((i+1)); done\n`,
+      { mode: 0o755 },
+    );
     // A relative hooks path would not resolve in the pull's temporary worktree.
     git(alice, 'config', 'core.hooksPath', dirname(hook));
     // Just before the first count of the pull, after it read the branch `main`, that bl-push starts
-    // with the real git, and the count waits until its rebase has checked out origin/main.
-    const racing = gitBefore(
-      'rev-list',
-      `if [ "$2" = --count ] && [ ! -e "${detached}" ]; then
-        PATH="${process.env.PATH}" "${process.execPath}" "${BL_PUSH_PATH}" "${alice}" </dev/null >/dev/null 2>&1 &
-        i=0; while [ ! -e "${detached}" ] && [ $i -lt 250 ]; do sleep 0.02; i=$((i+1)); done
-      fi`,
+    // with the real git, and the count waits until its rebase has checked out origin/main. After the
+    // count, the rebase goes on.
+    const racing = mkTempDir('bl-git-racing-');
+    writeFileSync(
+      join(racing, 'git'),
+      `#!/bin/sh
+if [ "$1" = rev-list ] && [ "$2" = --count ] && [ ! -e "${detached}" ]; then
+  PATH="${process.env.PATH}" "${process.execPath}" "${BL_PUSH_PATH}" "${alice}" </dev/null >/dev/null 2>&1 &
+  i=0; while [ ! -e "${detached}" ] && [ $i -lt 500 ]; do sleep 0.02; i=$((i+1)); done
+  ${JSON.stringify(REAL_GIT)} "$@"; status=$?
+  touch "${counted}"
+  exit $status
+fi
+exec ${JSON.stringify(REAL_GIT)} "$@"
+`,
+      { mode: 0o755 },
     );
     const { value, chunks } = await withEnv({ PATH: `${racing}:${process.env.PATH}` }, () =>
       stderrOfAsync(() => (how === 'pullBacklog' ? pullBacklog(alice) : pushBacklog(alice))),
