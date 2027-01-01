@@ -388,8 +388,21 @@ function notAsChecked(root, tree, checked) {
  * @returns {string|null}
  */
 export function committedText(root, path, tree = 'HEAD') {
-  const checkout = git(root, ['cat-file', '--filters', `${tree}:${resolved(root, path)}`]);
-  return checkout.status === 0 ? checkout.stdout : null;
+  return committedBytes(root, resolved(root, path), tree)?.toString('utf8') ?? null;
+}
+
+/**
+ * The bytes of the entry `path` of `tree`, as git checks it out (`git
+ * cat-file --filters`), or null when `tree` has no such file. No link of the
+ * checkout is followed.
+ * @param {string} root
+ * @param {string} path  relative to `root`
+ * @param {string} [tree]  a tree or a commit; `HEAD` when not given
+ * @returns {Buffer|null}
+ */
+export function committedBytes(root, path, tree = 'HEAD') {
+  const checkout = git(root, ['cat-file', '--filters', `${tree}:${path}`], { encoding: 'buffer' });
+  return checkout.status === 0 ? /** @type {Buffer} */ (/** @type {unknown} */ (checkout.stdout)) : null;
 }
 
 /** The options of a git child that reads `input` on its stdin. */

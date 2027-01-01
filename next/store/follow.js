@@ -13,7 +13,9 @@
  * The follow of one file: a file that holds what the commit holds is done; a
  * file that holds the noted text (or is absent where the note is null) gets
  * the commit's text, or goes when the commit has no such file; any other file
- * holds an edit that is not bl's, and keeps it. Such a file is held: the
+ * holds an edit that is not bl's, and keeps it. A file is compared and written
+ * by its bytes. A directory or a link in the checkout, and an entry of the
+ * commit that is not a regular file, are never replaced either. Such a path is held: the
  * journal names it until the file holds what `HEAD` holds, and bl warns once
  * with the two commands that settle it. Each step is safe to run again, so a
  * follow that a kill cut short is finished by the same function.
@@ -23,7 +25,7 @@
  * another writer is alive.
  */
 
-import { existsSync, readdirSync, readFileSync, rmdirSync, unlinkSync, mkdirSync } from 'fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, unlinkSync, mkdirSync } from 'fs';
 import { dirname, join } from 'path';
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { describeExit, git, gitOut } from '../lib/child.js';
@@ -33,9 +35,9 @@ import { withMainSyncLock } from '../lib/main-sync.js';
 import { shellWord } from '../lib/shell-word.js';
 import { warn } from '../lib/stderr.js';
 import { checkValue } from '../config/check.js';
-import { committedText } from './commit.js';
+import { committedBytes } from './commit.js';
 import { jsonFile, jsonText, throwFaults } from './item-json.js';
-import { backlogText } from './items.js';
+import { checkInside } from './items.js';
 import { literal } from './paths.js';
 import { digest } from './signatures.js';
 import JOURNAL_SCHEMA from './schemas/journal.schema.json' with { type: 'json' };
@@ -110,6 +112,41 @@ function modeOf(root, commit, path) {
   return undefined;
 }
 
+/**
+ * What the checkout of `root` holds at `path`: the bytes of a regular file,
+ * null for nothing, or undefined for an entry of another kind (a directory or
+ * a link), which the follow never replaces.
+ * @param {string} root
+ * @param {string} path
+ * @returns {Buffer|null|undefined}
+ */
+function checkoutBytes(root, path) {
+  const abs = join(root, path);
+  const st = lstatSync(abs, { throwIfNoEntry: false });
+  if (st === undefined) return null;
+  if (!st.isFile()) return undefined;
+  checkInside({ backlogDir: root }, path);
+  return readFileSync(abs);
+}
+
+/** Whether two contents are the same: the same bytes, or both absent. */
+const same = (/** @type {Buffer|null} */ a, /** @type {Buffer|null} */ b) =>
+  a !== null && b !== null ? a.equals(b) : a === b;
+
+/**
+ * Whether the checkout of `root` holds at `path` what `HEAD` holds: nothing
+ * where `HEAD` has no entry, else an entry that `git diff HEAD` finds no
+ * change in (its bytes, its kind and its mode).
+ * @param {string} root
+ * @param {string} path
+ */
+function settled(root, path) {
+  if (modeOf(root, 'HEAD', path) === null) return lstatSync(join(root, path), { throwIfNoEntry: false }) === undefined;
+  const r = git(root, ['diff', '--quiet', 'HEAD', '--', ...literal([path])]);
+  if (r.status === 0 || r.status === 1) return r.status === 0;
+  throw new Error(describeExit(r, `git diff --quiet HEAD -- ${path}`));
+}
+
 /** Remove the directory `dir` and each parent below `root` that this leaves empty. */
 function removeEmptyDirs(root, dir) {
   for (let d = dir; d !== root && d.startsWith(root); d = dirname(d)) {
@@ -129,21 +166,25 @@ function removeEmptyDirs(root, dir) {
  * @returns {string[]}  the held paths
  */
 export function follow(root, commit, files) {
-  const ctx = { backlogDir: root };
   /** @type {string[]} */
   const done = [];
   /** @type {string[]} */
   const held = [];
   for (const [path, noted] of Object.entries(files)) {
     const mode = modeOf(root, commit, path);
-    const now = backlogText(ctx, path);
-    const target = mode === null ? null : committedText(root, path, commit);
-    if (mode !== undefined && now === target) {
+    const now = checkoutBytes(root, path);
+    // An entry of another kind, in the commit or in the checkout, is held.
+    if (mode === undefined || now === undefined) {
+      held.push(path);
+      continue;
+    }
+    const target = mode === null ? null : committedBytes(root, path, commit);
+    if (same(now, target)) {
       done.push(path);
       continue;
     }
     const expected = noted === null ? now === null : now !== null && digest(now) === noted;
-    if (mode === undefined || !expected) {
+    if (!expected) {
       held.push(path);
       continue;
     }
@@ -223,7 +264,7 @@ export async function finishJournal(root) {
       }
     }
     for (const path of Object.keys(held)) {
-      if (backlogText({ backlogDir: root }, path) === committedText(root, path)) delete held[path];
+      if (settled(root, path)) delete held[path];
     }
     writeJournal(root, { entries: [], held });
   };

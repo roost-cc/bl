@@ -9,13 +9,21 @@ import { finishJournal, follow, JOURNAL, readJournal, underBacklogLock, writeJou
 import { digest } from './signatures.js';
 
 /** The files of the old commit, and of the new one: `null` for none, `{ link }` for a link. */
-const OLD = { 'same.md': 's\n', 'a.md': 'a1\n', 'b.md': 'b1\n', 'gone/deep/x.md': 'x\n' };
+const OLD = {
+  'same.md': 's\n',
+  'a.md': 'a1\n',
+  'b.md': 'b1\n',
+  'gone/deep/x.md': 'x\n',
+  'pic.png': Buffer.from('89504e470d0a1a0afffe01', 'hex'),
+};
 const NEW = {
   'same.md': 's\n',
   'a.md': 'a2\n',
   'b.md': 'b2\n',
   'new/dir/c.sh': '#!/bin/sh\n',
   'link.md': { link: 'a.md' },
+  'pic.png': Buffer.from('89504e470d0a1a0ac32802', 'hex'),
+  'new.png': Buffer.from('89504e470d0a1a0ac32802', 'hex'),
 };
 
 /** Each path of the new commit's change, with the hash of the old text or null, as a writer notes it. */
@@ -38,7 +46,7 @@ const FIXTURE = (() => {
   const put = (files) => {
     for (const [path, text] of Object.entries(files)) {
       mkdirSync(join(root, path, '..'), { recursive: true });
-      if (typeof text === 'string') writeFileSync(join(root, path), text);
+      if (typeof text === 'string' || Buffer.isBuffer(text)) writeFileSync(join(root, path), text);
       else symlinkSync(text.link, join(root, path));
     }
   };
@@ -95,6 +103,20 @@ test('follow: a file that the commit does not have goes, with each directory tha
   assert.deepEqual(follow(root, commit, { 'gone/deep/x.md': NOTED['gone/deep/x.md'] }), []);
   assert.equal(existsSync(join(root, 'gone')), false);
   assert.ok(!staged(root).includes('gone/deep/x.md'));
+});
+
+test('follow: a file is compared and written by its bytes, also bytes that are not UTF-8', () => {
+  const { root, commit } = backlog();
+  assert.deepEqual(follow(root, commit, { 'pic.png': NOTED['pic.png'], 'new.png': null }), []);
+  for (const path of ['pic.png', 'new.png']) assert.ok(readFileSync(join(root, path)).equals(NEW[path]), path);
+  assert.equal(git(root, 'status', '--porcelain', '--', 'pic.png', 'new.png'), '');
+});
+
+test('follow: a directory in the checkout is held and stays', () => {
+  const { root, commit } = backlog();
+  mkdirSync(join(root, 'new.png'));
+  assert.deepEqual(follow(root, commit, { 'new.png': null }), ['new.png']);
+  assert.ok(statSync(join(root, 'new.png')).isDirectory());
 });
 
 test('follow: a file with another text is held and keeps it', () => {
