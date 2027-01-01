@@ -24,8 +24,9 @@ import childProcess from 'child_process';
 import fs from 'fs';
 import { syncBuiltinESMExports } from 'module';
 import { join } from 'path';
+import { JOURNAL } from '../../store/follow.js';
 import { graphs } from '../../store/graphs.js';
-import { storeWrite } from '../../store/write.js';
+import { now, storeWrite } from '../../store/write.js';
 import { storeContext } from './config-fixture.js';
 import { lateStory } from './engine-backlog.js';
 
@@ -37,7 +38,7 @@ const renameSync = fs.renameSync;
 if (outcome === 'kill') {
   const [point] = rest;
   const kill = () => process.kill(process.pid, 'SIGKILL');
-  const journal = join(backlogDir, '.bl', 'journal.json');
+  const journal = join(backlogDir, JOURNAL);
   let files = 0;
   fs.renameSync = (from, to) => {
     if (String(to) === journal) {
@@ -54,7 +55,7 @@ if (outcome === 'kill') {
     return spawnSync(command, args, options);
   };
   syncBuiltinESMExports();
-  const at = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+  const at = now();
   await storeWrite(ctx, { message: 'reset: refined' }, (w) => {
     for (const id of ['F-1', 'S-1']) {
       w.log(id, { at, event: 'reset', run: 'idle', status: 'refined', note: 'a kill test' });
