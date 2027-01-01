@@ -6,9 +6,8 @@
  * with `O_EXCL`, writes the new text, and renames it over `<file>`. While the
  * lock is there, every other git command that would write `<file>` fails and
  * says so. `lockGitFile(file)` makes the lock the same way, so a check and the
- * change that follows it act on one state of the file. The index reset after
- * a store commit (`store/commit.js`) and the removal of a deleted branch's
- * configuration (`steps/worktrees.js`) use it. That removal also holds the
+ * change that follows it act on one state of the file. The removal of a
+ * deleted branch's configuration (`steps/worktrees.js`) uses it. That removal also holds the
  * lock of the branch's ref (`refs/heads/<branch>.lock`, as git's files
  * backend takes it), so no other caller makes the branch while bl checks
  * that it is not there and removes its configuration.
@@ -24,7 +23,7 @@ import { tryWarn } from './stderr.js';
  * @typedef {object} GitFileLock
  * @property {(edit: (copy: string) => void) => void} replace  copy the file to
  *   `<file>.bl-new`, run `edit(copy)` (a git command on the copy, such as
- *   `GIT_INDEX_FILE=<copy> git reset` or `git config --file <copy>`), and
+ *   `git config --file <copy>`), and
  *   rename the copy over the file. It first removes a `<file>.bl-new` that
  *   is there, so a link that a killed `bl` left is never written through,
  *   and makes the copy as a new file. No copy is made of a file that is not
