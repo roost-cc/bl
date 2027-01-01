@@ -6,10 +6,8 @@
  * local main, a held lock, the pruning fetch `cleanupOneRepo` asks for, and
  * the reporting each state gets.
  *
- * Carried from `test/integration/main-sync.test.js`, with the
- * main-sync row of `test/unit/lock-wait.test.js` ("gives up near its
- * deadline"). `reportMainSync` writes through `stderr.js`, so `captureErr`
- * reads `process.stderr.write`.
+ * Carried from `test/integration/main-sync.test.js`. `reportMainSync` writes
+ * through `stderr.js`, so `captureErr` reads `process.stderr.write`.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
