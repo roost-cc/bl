@@ -1042,8 +1042,9 @@ async function invoke(
        * When `checkStagedView` refuses the commit because another writer changed a file that the
        * staged view staged, the box makes a new view and runs its condition checks again on it.
        * That refusal comes before the store write commits. Every other error of the store write
-       * crashes the box. If each check gives the result it gave before, the box commits from the new view; else it crashes. A staged
-       * function that throws on the new view crashes the box too. So the box never commits a
+       * crashes the box. If each check gives the result it gave before, the box commits from the
+       * new view; else it crashes. A staged function that throws on the new view crashes the box
+       * too. So the box never commits a
        * value that its conditions would judge differently. The staged texts that no condition
        * reads may differ from the ones the first view held: an agent's usage entry, for example,
        * gets a new `at` (`boxSession`, `next/steps/agent.js`).
