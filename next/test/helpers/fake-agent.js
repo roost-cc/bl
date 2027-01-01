@@ -11,7 +11,11 @@
 
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { delimiter, join } from 'path';
+import { fileURLToPath } from 'url';
 import { mkTempDir } from './tempdir.js';
+
+/** The module whose `waitForFileSync` the fake holds a `waitFor` with. */
+const WAIT_FOR_FILE = fileURLToPath(new URL('./wait-for-file.js', import.meta.url));
 
 /**
  * @typedef {object} FakeCall  one call of a fake agent
@@ -28,7 +32,7 @@ import { mkTempDir } from './tempdir.js';
  * @param {{ stdout?: string, exit?: number, writeResult?: { path: string, value: unknown },
  *   waitFor?: { path: string, stdout: string } }} [behaviour]  `writeResult` makes each call
  *   write the JSON of `value` to `path`; `waitFor` makes it wait for the file `path` after its
- *   first stdout, and then write `waitFor.stdout`
+ *   first stdout (`waitForFileSync`, with its time limit), and then write `waitFor.stdout`
  * @returns {{ dir: string, program: string, calls: () => FakeCall[] }}
  */
 export function fakeAgent(name, { stdout = '', exit = 0, writeResult, waitFor } = {}) {
@@ -47,7 +51,7 @@ export function fakeAgent(name, { stdout = '', exit = 0, writeResult, waitFor } 
       "fs.appendFileSync(c.record, JSON.stringify(call) + '\\n');",
       'fs.writeSync(1, c.stdout);',
       'if (c.waitFor) {',
-      '  while (!fs.existsSync(c.waitFor.path)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);',
+      `  require(${JSON.stringify(WAIT_FOR_FILE)}).waitForFileSync(c.waitFor.path, 20);`,
       '  fs.writeSync(1, c.waitFor.stdout);',
       '}',
       'if (c.writeResult) fs.writeFileSync(c.writeResult.path, JSON.stringify(c.writeResult.value));',

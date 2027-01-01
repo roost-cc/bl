@@ -125,7 +125,8 @@ console.log('added');`;
       exited = new Promise((resolve) => child.on('exit', resolve));
       // This call is synchronous: wait here until the other process added, or waits for the lock.
       const end = Date.now() + 10_000;
-      while (!/added|Waiting for lock/.test(readFileSync(out, 'utf8')) && Date.now() < end) {
+      while (!/added|Waiting for lock/.test(readFileSync(out, 'utf8'))) {
+        assert.ok(Date.now() < end, 'the other process added, or waits for the lock, within 10 s');
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
       }
     }

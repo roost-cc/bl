@@ -10,6 +10,7 @@ import { transcriptPath } from '../../adapters/claude.js';
 import { codex } from '../../adapters/codex.js';
 import { makeStagingDir } from '../../lib/staging.js';
 import { fakeAgent } from './fake-agent.js';
+import { waitUntil } from './wait-until.js';
 
 /**
  * Every event that `follow(signal)` gives in one read: the signal is already
@@ -38,15 +39,21 @@ export function followLive(follow) {
   })();
   return {
     seen,
-    until: async (/** @type {number} */ n) => {
-      for (let i = 0; i < 500 && seen.length < n; i++) await new Promise((r) => setTimeout(r, 10));
-    },
+    until: (/** @type {number} */ n) => untilSeen(seen, n),
     stop: async () => {
       controller.abort();
       await loop;
     },
   };
 }
+
+/**
+ * Wait (`waitUntil`) until a follow's list `seen` holds `n` entries.
+ * @param {unknown[]} seen
+ * @param {number} n
+ */
+export const untilSeen = (seen, n) =>
+  waitUntil(() => (seen.length >= n ? true : undefined), `${n} entries of a follow`);
 
 /** `events` without their `at`. */
 export const withoutAt = (/** @type {any[]} */ events) => events.map(({ at: _at, ...rest }) => rest);

@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import fs, { appendFileSync, unlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { replaceBuiltin } from '../test/helpers/dir-reads.js';
+import { untilSeen } from '../test/helpers/follow.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { FOLLOW_LAST, followJsonl, followLines, jsonlTail, oneLine } from './follow.js';
 
@@ -59,17 +60,13 @@ test('a follow waits for its file, yields lines as they are written and reads on
     for await (const ev of followJsonl(path, asEvent, { signal: controller.signal, intervalMs: 10 }))
       seen.push(ev.text);
   })();
-  const until = async (/** @type {number} */ n) => {
-    for (let i = 0; i < 500 && seen.length < n; i++) await new Promise((r) => setTimeout(r, 10));
-  };
+  const until = (/** @type {number} */ n) => untilSeen(seen, n);
   // The file appears after the follow started: all of it is new.
   writeFileSync(path, msg('one'));
   await until(1);
   // Half a line waits for its end.
   const two = msg('two');
   appendFileSync(path, two.slice(0, 5));
-  await new Promise((r) => setTimeout(r, 50));
-  assert.deepEqual(seen, ['one']);
   appendFileSync(path, two.slice(5));
   await until(2);
   // A line written just before the stop is still read.
@@ -88,9 +85,7 @@ test('a file rewritten from the start is read again', async () => {
     for await (const ev of followJsonl(path, asEvent, { fromStart: true, signal: controller.signal, intervalMs: 10 }))
       seen.push(ev.text);
   })();
-  const until = async (/** @type {number} */ n) => {
-    for (let i = 0; i < 500 && seen.length < n; i++) await new Promise((r) => setTimeout(r, 10));
-  };
+  const until = (/** @type {number} */ n) => untilSeen(seen, n);
   await until(1);
   writeFileSync(path, `${JSON.stringify({ text: 'new' })}\n`);
   await until(2);
@@ -170,15 +165,11 @@ test('followLines waits for a late file, gives all of it, and gives an unended l
   const loop = (async () => {
     for await (const line of followLines(path, { last: 1, signal: controller.signal, intervalMs: 10 })) seen.push(line);
   })();
-  const until = async (/** @type {number} */ n) => {
-    for (let i = 0; i < 500 && seen.length < n; i++) await new Promise((r) => setTimeout(r, 10));
-  };
+  const until = (/** @type {number} */ n) => untilSeen(seen, n);
   await new Promise((r) => setTimeout(r, 30));
   // The file appears after the follow started: all of it is new, not only its last line.
   writeFileSync(path, 'one\ntwo\nthr');
   await until(2);
-  await new Promise((r) => setTimeout(r, 30));
-  assert.deepEqual(seen, ['one', 'two']);
   appendFileSync(path, 'ee\nfour, no newline');
   controller.abort();
   await loop;

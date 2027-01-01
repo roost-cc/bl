@@ -15,6 +15,7 @@ import { listingView } from '../../store/graphs.js';
 import { listItems } from '../../store/items.js';
 import { storeContext } from './config-fixture.js';
 import { typeDirs } from './dir-reads.js';
+import { waitForFileSync } from './wait-for-file.js';
 
 const [dirs, pausedFile, resumeFile] = process.argv.slice(2);
 const ctx = storeContext(JSON.parse(dirs));
@@ -35,7 +36,7 @@ if (pausedFile !== undefined) {
       if (!paused && dirPaths.has(String(path))) {
         paused = true;
         fs.writeFileSync(pausedFile, '');
-        while (!fs.existsSync(resumeFile)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+        waitForFileSync(resumeFile);
       }
       return readdirSync(path, ...rest);
     }
