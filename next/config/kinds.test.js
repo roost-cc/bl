@@ -20,7 +20,7 @@ const SHOP = { 'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos
 
 const COMMANDS = `
 list: { op: list, help: List items, description: Lists the items., args: [--sort, rank] }
-run: { entry: run, help: Run a work unit }
+run: { entry: run, help: Run a work unit, title: '' }
 `;
 
 const VIEWS = `
@@ -66,7 +66,7 @@ test('valid files of every kind load, and file(kind, name) returns each', () => 
     'backlog/config/color-schemes/mocha.yaml': MOCHA,
   });
   assert.equal(config.scope(null).color_scheme, 'mocha');
-  assert.deepEqual(config.file('commands').run, { entry: 'run', help: 'Run a work unit' });
+  assert.deepEqual(config.file('commands').run, { entry: 'run', help: 'Run a work unit', title: '' });
   assert.deepEqual(config.file('commands').list.args, ['--sort', 'rank']);
   assert.deepEqual(Object.keys(config.file('views')), ['list', 'item', 'flow-chart']);
   assert.deepEqual(config.file('color-schemes', 'mocha.yaml'), { match: ['bold', '#f9e2af'], closed: ['dim'] });
@@ -117,6 +117,10 @@ const REFUSED = [
     { 'backlog/config/commands.yaml': 'list: { op: list }\n' },
     "config/commands.yaml: /list/help: required: must have required property 'help'",
   ],
+  ...['5', 'null'].map((title) => [
+    { 'backlog/config/commands.yaml': `list: { op: list, help: x, title: ${title} }\n` },
+    'config/commands.yaml: /list/title: type: must be string',
+  ]),
   [
     { 'backlog/config/views.yaml': "list: { columns: [], template: 'x' }\n" },
     'config/views.yaml: /list: oneOf: must match exactly one schema in oneOf',

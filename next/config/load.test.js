@@ -201,6 +201,19 @@ test('two faults in two files are both reported, sorted by file and path, each o
   ]);
 });
 
+test("a repos that is false, 0 or '' is a type fault at /repos of backlog.yaml", () => {
+  for (const value of ['false', '0', "''"]) {
+    const lines = faultLines(
+      fixture({ 'backlog/backlog.yaml': `color_scheme: mocha\nlanguage: en\nrepos: ${value}\n` }),
+    );
+    assert.deepEqual(
+      lines.map((line) => line.split(': must')[0]),
+      ['backlog.yaml: /repos: type'],
+      value,
+    );
+  }
+});
+
 test('a YAML error is a fault with its line, and no shape fault follows from the missing layer', () => {
   const dirs = fixture({
     'backlog/backlog.yaml': 'repos: {}\n',
