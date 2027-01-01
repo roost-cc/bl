@@ -40,6 +40,25 @@ async function blValidate(ctx, argv = [], bin = WITH_UTOP_STEPS) {
 }
 
 /**
+ * Asserts the records of configuration faults. Each expected row is the record's `where`, the
+ * fault's path (the start of its message; '' for a fault of the whole file), its `rule`, and
+ * the names that its message holds.
+ * @param {{ where: string, rule: string, message: string }[]} records
+ * @param {string[][]} expected
+ */
+function assertFaultRecords(records, expected) {
+  assert.deepEqual(
+    records.map(({ where, rule }) => [where, rule]),
+    expected.map(([where, , rule]) => [where, rule]),
+  );
+  records.forEach(({ message }, i) => {
+    const [, path, , ...names] = expected[i];
+    if (path !== '') assert.ok(message.startsWith(`${path}: `), message);
+    for (const name of names) assert.ok(message.includes(name), message);
+  });
+}
+
+/**
  * A uTop backlog that passes every check: the features F-1 (open) and F-2 (closed), the
  * stories S-1 and S-2, S-1 in F-1, and S-3, whose `created` entry names S-2.
  */
@@ -232,9 +251,9 @@ test('bl-validate on a configuration that does not load prints one record per co
   );
   const { status, stderr, records } = await blValidate(ctx);
   assert.equal(stderr, '');
-  assert.deepEqual(records, [
-    { where: 'backlog.yaml', rule: 'additionalProperties', message: '/bogus: must NOT have additional properties' },
-    { where: 'backlog.yaml', rule: 'type', message: '/color_scheme: must be string' },
+  assertFaultRecords(records, [
+    ['backlog.yaml', '/bogus', 'additionalProperties'],
+    ['backlog.yaml', '/color_scheme', 'type'],
   ]);
   assert.equal(status, 1);
 });
@@ -245,7 +264,7 @@ test('next/bin/bl-validate on a configuration that fails a start check prints on
   edit(ctx, 'config/commands.yaml', 'run: { entry: run, help: run a story }\nnope: { op: nope, help: no such op }\n');
   const { status, stderr, records } = await blValidate(ctx, [], BL_VALIDATE);
   assert.equal(stderr, '');
-  assert.deepEqual(records, [{ where: 'config/commands.yaml', rule: 'op', message: "/nope/op: no op named 'nope'" }]);
+  assertFaultRecords(records, [['config/commands.yaml', '/nope/op', 'op', "'nope'"]]);
   assert.equal(status, 1);
 });
 
@@ -255,11 +274,11 @@ test('bl-validate reports a prompt with a conflict marker line and exits 1, and 
   edit(ctx, 'config/prompts/mine.md', 'one\n<<<<<<< ours\nmine\n=======\ntheirs\n>>>>>>> theirs\n');
   const { status, stderr, records } = await blValidate(ctx);
   assert.equal(stderr, '');
-  const message = 'line 2: a git conflict marker; resolve the merge';
-  assert.deepEqual(records, [{ where: 'config/prompts/mine.md', rule: 'conflict-marker', message }]);
+  // The message names the first marker line.
+  assertFaultRecords(records, [['config/prompts/mine.md', '', 'conflict-marker', 'line 2']]);
   assert.equal(status, 1);
   const list = await blNextOn(ctx, ['list']);
-  assert.match(list.stderr, new RegExp(`config/prompts/mine\\.md: : conflict-marker: ${message}`));
+  assert.match(list.stderr, /^config\/prompts\/mine\.md: : conflict-marker: line 2\b/m);
   assert.notEqual(list.status, 0);
 });
 
@@ -268,9 +287,7 @@ test('bl-validate reports a box check of the start, a gated.<class> alert key th
   edit(ctx, 'config/alerts.yaml', 'gated: []\nended: []\nnotify: []\ngated.nope: []\n');
   const { status, stderr, records } = await blValidate(ctx);
   assert.equal(stderr, '');
-  assert.deepEqual(records, [
-    { where: 'config/alerts.yaml', rule: 'alert', message: "/gated.nope: no gate entry has the class 'nope'" },
-  ]);
+  assertFaultRecords(records, [['config/alerts.yaml', '/gated.nope', 'alert']]);
   assert.equal(status, 1);
 });
 

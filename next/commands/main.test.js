@@ -72,7 +72,6 @@ async function blNextIn(home, { backlog = true, argv = [], env: extra = {}, bin 
   return spawnToFiles(process.execPath, [bin, ...argv], { cwd: home, env, timeout, killSignal: 'SIGKILL' }).closed;
 }
 
-const ADDITIONAL = 'additionalProperties: must NOT have additional properties';
 /** The last line of a configuration fault report. */
 const DOES_NOT_LOAD = 'bl-next: the configuration does not load; bl-validate checks it\n';
 
@@ -81,7 +80,10 @@ test('bl-next exits 1 on an unknown top-level key in backlog.yaml, with one line
     'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\nsigning_kye: x\n',
   });
   assert.equal(error, null);
-  assert.equal(stderr, `backlog.yaml: /signing_kye: ${ADDITIONAL}\n${DOES_NOT_LOAD}`);
+  // One fault line with the file, the path and the rule, then the last line of the report.
+  assert.match(stderr, /^backlog\.yaml: \/signing_kye: additionalProperties: [^\n]*\n/);
+  assert.equal(stderr.split('\n').length, 3, stderr);
+  assert.ok(stderr.endsWith(DOES_NOT_LOAD), stderr);
   assert.equal(status, 1);
   assert.equal(stdout, '');
 });

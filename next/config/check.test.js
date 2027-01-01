@@ -188,7 +188,7 @@ function celFaultsOf(value, file = '/b/config/x.yaml') {
 }
 
 /**
- * Asserts that the CEL faults of `value` are one fault at `fact`, whose message holds each of `named`.
+ * Asserts that the CEL faults of `value` are one fault at `fact`, whose message matches `named`.
  * @param {object} value
  * @param {string} fact
  * @param {RegExp} [named]

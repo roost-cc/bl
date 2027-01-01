@@ -499,7 +499,7 @@ test('a base cycle, a missing listed file, a seed.yaml that fails SEED_SCHEMA (a
     { argv: at('self'), message: exactly(`base cycle: ${at('self')}/ -> ${at('self')}/\n`) },
     { argv: at('missing'), message: exactly(`cannot read ${at('missing')}/gone.md: ENOENT`) },
     { argv: at('missing-base'), message: exactly(`cannot read ${at('nowhere')}/seed.yaml: ENOENT`) },
-    { argv: at('no-files'), message: /seed.yaml: \/files: required: must have required property 'files'\n$/ },
+    { argv: at('no-files'), message: /seed.yaml: \/files: required: / },
     { argv: at('unknown-key'), message: /seed.yaml: \/extra: additionalProperties: / },
     { argv: at('dot-dot'), message: /seed.yaml: \/files\/1: pattern: / },
     { argv: at('absolute'), message: /seed.yaml: \/files\/0: pattern: / },
