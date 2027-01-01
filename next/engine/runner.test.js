@@ -1984,6 +1984,22 @@ async function storyWithTask(/** @type {any} */ ctx) {
   return { id, task };
 }
 
+/**
+ * A wake that waits with waitForWake and calls `onCheck` after each of the wait's own checks of
+ * the gate (open). What the test does in or after `onCheck` comes after that check, so the
+ * recheck source cannot win.
+ * @param {() => unknown} onCheck
+ */
+const wakeAfterOwnCheck = (onCheck) => (/** @type {any} */ c, /** @type {any} */ suspend) =>
+  waitForWake(c, {
+    ...suspend,
+    open: async () => {
+      const opened = await suspend.open();
+      onCheck();
+      return opened;
+    },
+  });
+
 const DONE_GATE = 'children("task").all(c, c.closed)';
 /** The text of DONE_GATE while the task T-1 is open. */
 const DONE_GATE_T1 = `${DONE_GATE} (T-1)`;
@@ -1995,15 +2011,7 @@ test('with waitForWake, a failing status gate commits gated: <to> and a flow_end
   // The test closes the task after the wait's own check of the gate (open), so the recheck source
   // cannot win.
   let checks = 0;
-  const wake = (/** @type {any} */ c, /** @type {any} */ suspend) =>
-    waitForWake(c, {
-      ...suspend,
-      open: async () => {
-        const opened = await suspend.open();
-        checks += 1;
-        return opened;
-      },
-    });
+  const wake = wakeAfterOwnCheck(() => (checks += 1));
   const run = suspending(t, ctx, { id, resume: true, by: 'F-1', catalogue, wake });
   await until('the suspend', () => run.lines().includes(`${id}: suspended at gated: done: ${DONE_GATE_T1}`));
   assert.deepEqual(stateOf(ctx, id), {
@@ -2141,14 +2149,12 @@ test('SIGUSR2 wakes a suspended process, and so does gate_recheck_minutes, with 
     let closed = false;
     // The task closes just after the wake's own check (open) found it open, so the recheck
     // source cannot win: only the poke wakes the process.
+    const afterCheck = wakeAfterOwnCheck(() => {
+      if (!closed) closeTaskUncommitted(ctx, task);
+      closed = true;
+    });
     const wake = async (/** @type {any} */ c, /** @type {any} */ suspend) => {
-      const open = async () => {
-        const opened = await suspend.open();
-        if (!closed) closeTaskUncommitted(ctx, task);
-        closed = true;
-        return opened;
-      };
-      const source = await waitForWake(c, { ...suspend, open });
+      const source = await afterCheck(c, suspend);
       wakes.push(source);
       return source;
     };
