@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { spawn } from 'child_process';
+import { execFileSync, spawn } from 'child_process';
 import { once } from 'events';
 import { setTimeout as delay } from 'timers/promises';
 import { join } from 'path';
@@ -504,6 +504,20 @@ test('when main does not move, the write throws, changes no file and leaves no j
     assert.deepEqual(status(ctx), [` M ${S2}`], name);
     assert.equal(existsSync(join(ctx.backlogDir, JOURNAL)), false, name);
   }
+});
+
+test('a store write of a file whose merge conflict the index holds commits nothing and keeps the conflict', async () => {
+  const ctx = backlog();
+  const blob = git(ctx.backlogDir, 'hash-object', '-w', S1);
+  const stages = [1, 2, 3].map((stage) => `100644 ${blob} ${stage}\t${S1}\n`).join('');
+  execFileSync(REAL_GIT, ['update-index', '--index-info'], { cwd: ctx.backlogDir, input: stages });
+  const before = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Changed.')),
+    (e) => e.message.includes(S1) && e.message.includes('merge conflict'),
+  );
+  assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD'), before);
+  assert.equal(git(ctx.backlogDir, 'ls-files', '-u').split('\n').length, 3);
 });
 
 test(

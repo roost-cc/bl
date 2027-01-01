@@ -114,7 +114,8 @@ export async function commitPaths(root, paths, message, trailers, checked = new 
  * goes up as it is. When the tree is the tree of `HEAD`, it makes no commit,
  * calls `beforeMove(HEAD)` and gives null. It throws as `commitPaths` does
  * when the backlog is not a git repo of its own or its `HEAD` is on no
- * branch, when the main sync lock times out, when a git command that builds
+ * branch, when a path of `texts` has a merge conflict that is not resolved
+ * in the index, when the main sync lock times out, when a git command that builds
  * the commit fails, or when `main` moved while bl committed; and with the code
  * `EUNCERTAIN` when `bl` cannot know whether `main` moved.
  *
@@ -128,6 +129,8 @@ export async function commitPaths(root, paths, message, trailers, checked = new 
 export async function commitTexts(root, texts, message, trailers, beforeMove) {
   return withCommitLock(root, (ref) => {
     const parent = headOf(root);
+    const refused = unmergedRefusals(root, [...texts.keys()]);
+    if (refused.length > 0) throw new Error(`backlog commit failed: ${refused.join('; ')}`);
     return commitBuilt(root, parent, (index) => treeOfTexts(root, parent, texts, index), {
       ref,
       message,
@@ -433,7 +436,6 @@ function refusals(root, paths, parent) {
     ignored.length === 0 || parent === ''
       ? []
       : gitList(root, ['ls-tree', '-r', '-z', '--name-only', parent, '--', ...literal(ignored)]).split('\0');
-  const unmerged = new Set(entriesOf(gitList(root, ['ls-files', '-u', '-z', '--', ...literal(paths)])));
   return [
     ...ignored.flatMap((file) => {
       if (inHead.includes(file)) {
@@ -441,8 +443,21 @@ function refusals(root, paths, parent) {
       }
       return paths.includes(file) ? [`git ignores ${file} and does not track it, so bl cannot commit it`] : [];
     }),
-    ...[...unmerged].map((file) => `${file} has a merge conflict that is not resolved`),
+    ...unmergedRefusals(root, paths),
   ];
+}
+
+/**
+ * One refusal for each file under `paths` whose index entry is unmerged
+ * (stages 1 to 3): a commit of it would drop the conflict that git status
+ * shows, and the follow's `git reset` would clear its stages.
+ * @param {string} root
+ * @param {readonly string[]} paths
+ * @returns {string[]}
+ */
+function unmergedRefusals(root, paths) {
+  const unmerged = new Set(entriesOf(gitList(root, ['ls-files', '-u', '-z', '--', ...literal(paths)])));
+  return [...unmerged].map((file) => `${file} has a merge conflict that is not resolved`);
 }
 
 /**
