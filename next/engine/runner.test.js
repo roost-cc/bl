@@ -1297,7 +1297,9 @@ test("a gated alert's long condition is cut, and ends with …", async () => {
   await runFlow(ctx, { id, by: 'operator', resume: true, catalogue });
   const line = delivered(ctx, 'terminal');
   assert.ok(line.startsWith(`${id} `) && line.endsWith('…\n'), line);
-  const shown = line.slice(line.indexOf('status =='), -'…\n'.length);
+  const start = line.indexOf('status ==');
+  assert.ok(start >= 0, line);
+  const shown = line.slice(start, -'…\n'.length);
   assert.ok(condition.startsWith(shown) && shown.length < condition.length, line);
 });
 
