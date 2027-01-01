@@ -54,6 +54,16 @@ export const JOURNAL = join('.bl', 'journal.json');
 /** A journal with no entry and no held path: the one that no file stands for. */
 const EMPTY = () => /** @type {Journal} */ ({ entries: [], held: {} });
 
+/**
+ * A new record keyed by backlog paths, with the entries of `from`: it has no
+ * prototype, so a path such as `__proto__` or `constructor` is a key of its
+ * own like any other. Read it with `Object.hasOwn`.
+ * @template T
+ * @param {Record<string, T>} [from]
+ * @returns {Record<string, T>}
+ */
+export const pathRecord = (from = {}) => Object.assign(Object.create(null), from);
+
 /** Whether `journal` has no entry and no held path. */
 const isEmpty = (/** @type {Journal} */ journal) =>
   journal.entries.length === 0 && Object.keys(journal.held).length === 0;
@@ -316,7 +326,7 @@ export function settleCommands(root, path) {
  */
 function hold(root, held, paths, commit) {
   for (const path of paths) {
-    if (held[path] === undefined) warnHeld(root, path, commit);
+    if (!Object.hasOwn(held, path)) warnHeld(root, path, commit);
     held[path] = commit;
   }
 }
@@ -343,7 +353,7 @@ export function journalAdd(root, entry) {
  */
 export function journalSettle(root, commit, held) {
   const journal = readJournal(root);
-  const paths = { ...journal.held };
+  const paths = pathRecord(journal.held);
   hold(root, paths, held, commit);
   writeJournal(root, { entries: journal.entries.filter((entry) => entry.commit !== commit), held: paths });
 }
@@ -400,7 +410,7 @@ export async function finishJournal(root, { lockTimeoutMs } = {}) {
   if (isEmpty(journal)) return;
   if (checkedOutBranch(root) === '') return;
   const finish = () => {
-    const held = { ...journal.held };
+    const held = pathRecord(journal.held);
     // Every answer comes before the first follow, so a git that fails to answer leaves no file touched.
     const reached = journal.entries.filter(({ commit }) => isAncestor(root, commit, 'HEAD'));
     for (const { commit, files } of reached) hold(root, held, follow(root, commit, files), commit);

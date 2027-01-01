@@ -208,6 +208,13 @@ test('journalAdd adds an entry at the end; journalSettle drops the entry of its 
   assert.deepEqual(readJournal(root), { entries: [], held: { 'a.md': commit } });
 });
 
+test('journalSettle holds a path whose name is a key of a plain object, and warns for it', async () => {
+  const { root, commit } = backlog();
+  const { chunks } = await stderrOfAsync(async () => journalSettle(root, commit, ['constructor', '__proto__']));
+  assert.deepEqual(Object.keys(readJournal(root).held).sort(), ['__proto__', 'constructor']);
+  assert.equal(chunks.join('').split('\n').filter(Boolean).length, 2);
+});
+
 test('readJournal reads back what writeJournal wrote, and an empty journal removes the file', () => {
   const { root, commit } = backlog();
   assert.deepEqual(readJournal(root), { entries: [], held: {} });

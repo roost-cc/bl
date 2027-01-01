@@ -861,7 +861,7 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
 
   const root = ctx.backlogDir;
   const { held } = readJournal(root);
-  const refused = changed.filter(({ path }) => held[path] !== undefined);
+  const refused = changed.filter(({ path }) => Object.hasOwn(held, path));
   if (refused.length > 0) {
     throw new Error(
       refused

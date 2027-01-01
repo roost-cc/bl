@@ -64,6 +64,7 @@ import {
   followEntry,
   journalAdd,
   journalSettle,
+  pathRecord,
   same,
   underBacklogLock,
 } from './follow.js';
@@ -365,7 +366,7 @@ function pullReady(root) {
   const listed = parsePorcelainZ(gitList(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']));
   const modes = modesOf(root, before, changed);
   /** @type {Record<string, string|null>} */
-  const files = {};
+  const files = pathRecord();
   const edited = changed.filter((path) => {
     // The bytes that the journal notes are the bytes compared with `main`: an edit that git status does
     // not list counts, and one saved after this read makes the follow hold the file.

@@ -179,8 +179,8 @@ test('pullBacklog gives current when origin/main brings nothing, and touches not
 
 test('pullBacklog rebases local commits onto origin/main, the checkout follows, and an edit of a file that the pull does not change stays', async () => {
   const { alice, bob } = clones({ [STORY]: 'a\n', 'other.md': 'o\n', 'gone.md': 'g\n' });
-  // A name that starts with a space is the first path of git's listing.
-  writeFiles(bob, { [STORY]: 'bob\n', 'docs/bob.md': 'bob\n', ' lead.md': 'lead\n' });
+  // A name that starts with a space is the first path of git's listing; __proto__ is a key like any other.
+  writeFiles(bob, { [STORY]: 'bob\n', 'docs/bob.md': 'bob\n', ' lead.md': 'lead\n', ['__proto__']: 'proto\n' });
   git(bob, 'rm', '-q', 'gone.md');
   pushes(bob, {});
   commits(alice, { 'alice.md': 'alice\n' });
@@ -196,6 +196,7 @@ test('pullBacklog rebases local commits onto origin/main, the checkout follows, 
   assert.equal(readFileSync(join(alice, STORY), 'utf8'), 'bob\n');
   assert.equal(readFileSync(join(alice, 'docs/bob.md'), 'utf8'), 'bob\n');
   assert.equal(readFileSync(join(alice, ' lead.md'), 'utf8'), 'lead\n');
+  assert.equal(readFileSync(join(alice, '__proto__'), 'utf8'), 'proto\n');
   assert.equal(existsSync(join(alice, 'gone.md')), false);
   // Only the edit that the pull did not touch shows, and the temporary worktree is gone.
   assert.deepEqual(checkoutState(alice), {
@@ -300,6 +301,17 @@ test('a git child of a pull that fails before main moves gives failed, and chang
       assert.deepEqual(checkoutState(alice), start);
     });
   }
+});
+
+test('a pull that would bring a file whose name is not UTF-8 gives failed, and changes nothing', async () => {
+  const { alice, bob } = clones({ [STORY]: 'a\n' });
+  writeFileSync(Buffer.concat([Buffer.from(`${bob}/`), Buffer.from([0xff])]), 'ff\n');
+  pushes(bob, { [STORY]: 'bob\n' });
+  const start = checkoutState(alice);
+  const { res } = await pull(alice);
+  assert.equal(res.state, 'failed');
+  assert.match(res.message, /not UTF-8/);
+  assert.deepEqual(checkoutState(alice), start);
 });
 
 test('a pull whose update-ref fails drops its journal entry only when main did not move', async (t) => {

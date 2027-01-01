@@ -160,15 +160,30 @@ export function pathsListed(root, paths, args) {
 
 /**
  * The paths of the `-z` listing of `git …args` in the backlog at `root`, each
- * as git wrote it (`gitList`).
+ * as git wrote it (`gitList`). A name whose bytes are not UTF-8 has no string
+ * that names the same file, so it is an error: bl acts on no path it cannot
+ * name.
  * @param {string} root
  * @param {readonly string[]} args
- * @throws {Error} when git fails
+ * @returns {string[]}
+ * @throws {Error} when git fails, or lists a name that is not UTF-8
  */
-export const gitPaths = (root, args) =>
-  gitList(root, args)
-    .split('\0')
-    .filter((p) => p.length > 0);
+export function gitPaths(root, args) {
+  const out = /** @type {Buffer} */ (/** @type {unknown} */ (gitList(root, args, { encoding: 'buffer' })));
+  /** @type {string[]} */
+  const paths = [];
+  for (let start = 0; start < out.length;) {
+    const nul = out.indexOf(0, start);
+    const bytes = out.subarray(start, nul === -1 ? out.length : nul);
+    start += bytes.length + 1;
+    const path = bytes.toString('utf8');
+    if (!Buffer.from(path, 'utf8').equals(bytes)) {
+      throw new Error(`git ${args[0]} in ${root} lists a file name that is not UTF-8: ${JSON.stringify(path)}`);
+    }
+    if (path.length > 0) paths.push(path);
+  }
+  return paths;
+}
 
 /**
  * The output of `git …args`, a listing of files or a text, in the backlog at
