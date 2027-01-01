@@ -19,7 +19,7 @@ import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { assertSubject, commitFile, git, subjectAt } from '../test/helpers/git.js';
 import { BELL_ROUTES, channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
-import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
+import { committedStateOf, prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { replayEnv, scriptOf } from '../test/helpers/replay.js';
 import { FORGE_CHANGE, fakeForge } from '../test/helpers/seed-backlog.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
@@ -120,7 +120,7 @@ test('assert_calls_a_shop_predicate, and a call with the wrong number of argumen
 /** Run the task once, and give the item's state.json in HEAD. */
 async function committed(/** @type {any} */ ctx, /** @type {string} */ id) {
   await run(ctx, id);
-  return JSON.parse(git(ctx.backlogDir, 'show', `HEAD:${itemDir(ctx, id).path}/state.json`));
+  return committedStateOf(ctx, id);
 }
 
 test('increment_commits_counter_with_box_run_state', async () => {
@@ -297,7 +297,7 @@ test('rank at: last commits the unit last in the chain, in the box commit, with 
   assert.match(message, new RegExp(`^${F}: first success\\n\\n${F} placed last\\n`));
   assert.match(message, new RegExp(`^Bl-Item: ${F}$`, 'm'));
   // The run state of the box's end is in the same commit.
-  assert.equal(JSON.parse(git(ctx.backlogDir, 'show', `HEAD:${itemDir(ctx, F).path}/state.json`)).status, 'done');
+  assert.equal(committedStateOf(ctx, F).status, 'done');
   // at: first puts it before the others.
   const first = await rankBacklog(RANK_LAST.replace('last', 'first'), ['X']);
   await run(first.ctx, first.F);
@@ -533,7 +533,7 @@ test('bl-next run on a loose story reaches the box after prepare with one repo c
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
   const repo_path = origins.web.path;
   assert.deepEqual(seen, [[{ repo: 'web', repo_path, worktree_path: worktree('web'), branch, base: 'main' }]]);
-  const state = JSON.parse(git(ctx.backlogDir, 'show', `HEAD:${itemDir(ctx, id).path}/state.json`));
+  const state = committedStateOf(ctx, id);
   assert.deepEqual(state.bases, { web: 'main' });
 });
 
@@ -572,7 +572,7 @@ test('bl-next run on a loose story goes from prepare through an agent session an
   );
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
   assertSubject(subjectAt(ctx.backlogDir), id, 'open', 'success');
-  const state = JSON.parse(git(ctx.backlogDir, 'show', `HEAD:${itemDir(ctx, id).path}/state.json`));
+  const state = committedStateOf(ctx, id);
   assert.deepEqual(state.bases, { web: 'main' });
   assert.deepEqual(state.changes, { web: FORGE_CHANGE });
   const pushed = git(origins.web.path, 'ls-remote', 'origin', `refs/heads/${branch}`).split('\t')[0];

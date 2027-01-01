@@ -22,6 +22,7 @@ import { editDocument } from '../test/helpers/signing.js';
 import { noReplayPath, REPLAY_BIN, replayEnv, replaySessions, scriptOf } from '../test/helpers/replay.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { flowChildUnderPty } from '../test/helpers/flow-child-run.js';
+import { committedStateOf as stateAt } from '../test/helpers/prepare-backlog.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { utopText } from '../test/helpers/utop-pattern.js';
 import { runFlow } from './runner.js';
@@ -1505,11 +1506,6 @@ test('agent_step_keeps_result_when_cleanup_fails: when the session directory can
 
 // ---- sessions and resume ----
 
-/** The task's state.json at the commit `rev`. */
-const stateAt = (/** @type {any} */ ctx, /** @type {string} */ id, rev = 'HEAD') =>
-  JSON.parse(git(ctx.backlogDir, 'show', `${rev}:${itemDir(ctx, id).path}/state.json`));
-
-/** The subject of the commit `rev`. */
 /** `run` of a resumed invocation: no entry; the interrupted box `first` is where it goes on. */
 const RESUME = { resume: true, entry: undefined };
 

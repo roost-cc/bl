@@ -14,6 +14,7 @@ import { contextCopies, createItems, engineBacklog } from '../test/helpers/engin
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { assertSubject, git, subjectAt } from '../test/helpers/git.js';
 import { holdLockInChild } from '../test/helpers/hold-lock.js';
+import { committedStateOf as stateAt } from '../test/helpers/prepare-backlog.js';
 import { underPty } from '../test/helpers/pty.js';
 import { replayEnv, replaySessions, scriptOf } from '../test/helpers/replay.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -132,8 +133,6 @@ function fileAt(/** @type {any} */ ctx, /** @type {string} */ id, /** @type {str
   if (!git(ctx.backlogDir, 'ls-tree', '--name-only', rev, path)) return null;
   return git(ctx.backlogDir, 'show', `${rev}:${path}`);
 }
-const stateAt = (/** @type {any} */ ctx, /** @type {string} */ id, rev = 'HEAD') =>
-  JSON.parse(/** @type {string} */ (fileAt(ctx, id, 'state.json', rev)));
 /** The task's JSON Lines file `file` at `rev`, each entry without its `at`. */
 const linesAt = (/** @type {any} */ ctx, /** @type {string} */ id, /** @type {string} */ file, rev = 'HEAD') =>
   (fileAt(ctx, id, file, rev) ?? '')
