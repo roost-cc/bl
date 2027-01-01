@@ -51,7 +51,7 @@ import { assertWoke } from '../test/helpers/woke.js';
 import { readRunState } from './run-state.js';
 import { recordOutcome } from './outcome.js';
 import { FlowCrash, flowWrite, runFlow } from './runner.js';
-import { BURST_MS, waitForWake } from './wake.js';
+import { waitForWake } from './wake.js';
 
 /** uTop's `story.yaml` after `edit` changes the story flow. */
 function storyFlow(edit) {
@@ -2067,14 +2067,13 @@ test('a failing step gate suspends at gated before: <box>; a burst of commits gi
   await until('the second wait', () => waits.length === 2);
   for (let i = 0; i < 3; i++) git(ctx.backlogDir, 'commit', '-q', '--allow-empty', '-m', `burst ${i}`);
   await until('the third wait', () => waits.length === 3);
-  await new Promise((done) => setTimeout(done, BURST_MS * 2));
-  assert.equal(waits.length, 3, 'the burst gave one gate check');
 
   await closeTask(ctx, 'T-2');
   const result = await run.pending;
   t.mock.restoreAll();
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
   assert.deepEqual(ran, ['close']);
+  // Three waits in all: the burst gave one gate check.
   assert.deepEqual(waits, [
     ['item("T-1").closed', 'item("T-2").closed'],
     ['item("T-2").closed'],
