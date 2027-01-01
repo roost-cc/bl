@@ -186,8 +186,9 @@ In these cases, fix the slot in one step:
 
 1. Edit the containment graph file that the fault names, for example `graphs/containment.json`. Its
    name comes from the containment graph in `backlog.yaml`, so a backlog can name it otherwise.
-2. Commit it with `bl sync --commit -m <message> --item <id> --path <that file>`. That commit
-   checks no graph entry.
+2. Commit it with `bl sync --commit -m <message> --item <id> --path <that file>`. That commit runs
+   the graph checks of `bl attach` on the file, but it is refused only for a fault that the edit
+   adds. So an edit that leaves the slot with no fault goes through in one step.
 
 `bl item` writes only the sections that the definition gives. So after a section is renamed, you
 rename its heading by a direct edit. `bl` ships no program that brings open items in line after a
