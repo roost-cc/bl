@@ -99,12 +99,12 @@ const beforeFirstCommit = (/** @type {() => unknown} */ action) => {
   let first = true;
   return wrapped((step) => ({
     ...step,
-    commit: async (/** @type {string} */ message, /** @type {any} */ fn) => {
+    commit: async (/** @type {string} */ message, /** @type {any} */ fn, /** @type {any} */ view) => {
       if (first) {
         first = false;
         await action();
       }
-      await step.commit(message, fn);
+      await step.commit(message, fn, view);
     },
   }));
 };
@@ -351,15 +351,36 @@ for (const [what, options, write, expected] of /** @type {const} */ ([
   });
 }
 
+test('set_status commits at once when another bl command commits a file that its decision did not read', async () => {
+  // T-1 is a task, a type that the box does not name, so the decision reads none of its files.
+  const ctx = await backlog([CREATED, { type: 'task' }], { args: { types: { story: WITH.types.story } } });
+  let commits = 0;
+  const racing = wrapped((step) => ({
+    ...step,
+    commit: async (/** @type {string} */ message, /** @type {any} */ fn, /** @type {any} */ view) => {
+      commits += 1;
+      if (commits === 1) {
+        await storeWrite(ctx, { message: 'other' }, (w) =>
+          w.log('T-1', { at: now(), event: 'force', path: '/x', to: 1, status: 'draft', by: 'operator', note: '' }),
+        );
+      }
+      await step.commit(message, fn, view);
+    },
+  }));
+  assert.equal((await refine(ctx, racing)).status, 'refined');
+  assert.equal(commits, 1, 'one decision and one commit');
+  assert.equal(status(ctx, 'S-1'), 'refined');
+});
+
 test('set_status changes no item when another bl command commits before each of its commits', async () => {
   const ctx = await backlog([CREATED, {}]);
   let n = 0;
   const racing = wrapped((step) => ({
     ...step,
-    commit: async (/** @type {string} */ message, /** @type {any} */ fn) => {
+    commit: async (/** @type {string} */ message, /** @type {any} */ fn, /** @type {any} */ view) => {
       n += 1;
       await storeWrite(ctx, { message: 'other' }, moveTo('S-2', n % 2 === 0 ? 'draft' : 'superseded'));
-      await step.commit(message, fn);
+      await step.commit(message, fn, view);
     },
   }));
   await assert.rejects(refine(ctx, racing), /the backlog changed before each of 5 commits of the step/);

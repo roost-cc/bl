@@ -878,7 +878,7 @@ async function invoke(
         );
       },
       // Its own commit too, so the box's post-conditions read what it wrote.
-      commit: async (message, fn) => flowCommit(`${id}: ${box} ${message}`, box, fn),
+      commit: async (message, fn, view) => flowCommit(`${id}: ${box} ${message}`, box, fn, view),
       recordCommit: ({ repo, sha }) => commits.push({ repo, sha }),
       // The call that the gates make (gates.js), so assert and the gates evaluate in one place.
       // `has_terminal()` opens the invocation's terminal, as the check of an interactive step does.

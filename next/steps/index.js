@@ -78,11 +78,13 @@ import { wait } from './wait.js';
  *   `state.json`, so a resumed invocation at the box continues it; an
  *   `id` of `null` commits `state.json` with no session; `chosen` when an
  *   `--agent` override chose the profile
- * @property {(message: string, fn: (w: import('../store/write.js').Writer) => void | Promise<void>) => Promise<void>} commit
+ * @property {(message: string, fn: (w: import('../store/write.js').Writer) => void | Promise<void>,
+ *   view?: import('../store/items.js').StoreContext) => Promise<void>} commit
  *   commits at once one store write of `fn`, with the subject `<id>: <box> <message>`
  *   and the box's trailers, so the box's post-conditions read what it wrote; the
- *   box's own commit comes after it. `fn` runs under the backlog lock, so
- *   no other store write changes what it reads before the commit (`set_status`).
+ *   box's own commit comes after it. With `view`, a read view (`readView`) that
+ *   the step decided on, the store write compares its notes and fails with
+ *   `ECHANGED` and writes nothing when a file that it read changed (`set_status`).
  *   It is not named `write`: the awaited-calls guard matches async functions by name, and
  *   every stream's `write` would match that one.
  * @property {(commit: { repo: string, sha: string }) => void} recordCommit  adds
