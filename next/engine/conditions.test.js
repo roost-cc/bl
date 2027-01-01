@@ -539,15 +539,10 @@ for (const { name, change, signed } of DURING_VERIFY) {
   });
 }
 
-test('signed() of a current signature throws when the backlog has no config/allowed_signers', async () => {
-  const { ctx, id, check } = await signedStory();
-  await blSign(ctx, id, PLAN);
-  git(ctx.backlogDir, 'rm', '-q', ALLOWED_SIGNERS);
-  git(ctx.backlogDir, 'commit', '-q', '-m', 'drop allowed_signers');
-  await assert.rejects(check(SIGNED), { message: `${SIGNED}: signed(): no config/allowed_signers in the backlog` });
-});
-
-for (const { name, make, file } of ALLOWED_SIGNERS_PATHS) {
+// One path kind for each result of the two call sites; the ssh-signature tests cover each kind.
+for (const { name, make, file } of ALLOWED_SIGNERS_PATHS.filter(({ name }) =>
+  ['a file', 'a missing path'].includes(name),
+)) {
   test(`allowed_signers_requires_file_for_sign_and_signed: with config/allowed_signers as ${name}, ${file ? 'bl-next sign commits and signed() is true' : 'bl-next sign refuses and signed() throws'}`, async () => {
     const { ctx, id, check } = await signedStory();
     await blSign(ctx, id, PLAN);

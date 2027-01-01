@@ -238,26 +238,6 @@ test('the sweep removes the entries and the clean worktree of a closed item with
   assert.deepEqual(sweep(b.ctx, { dryRun: false }), [], 'nothing is left');
 });
 
-test('the sweep keeps the worktree of a closed item with an uncommitted change', async () => {
-  const b = await sweepBacklog();
-  const { closed } = b;
-  writeFileSync(join(closed.worktree, 'u'), 'work\n');
-  const bytes = sizeOf(closed.worktree);
-  const records = sweep(b.ctx, { dryRun: false });
-  assert.deepEqual(records.at(-1), {
-    item_id: closed.id,
-    path: closed.worktree,
-    action: 'kept',
-    reason: 'uncommitted changes',
-    bytes,
-  });
-  assert.deepEqual(
-    records.slice(0, -1).map(({ action }) => action),
-    ['removed', 'removed'],
-  );
-  assert.deepEqual(left(closed), [false, false, true, true]);
-});
-
 // Each kind of uncommitted change, under each `status.showUntrackedFiles`: the sweep keeps the worktree.
 for (const show of ['no', 'normal', 'all']) {
   for (const [kind, change] of /** @type {const} */ ([
@@ -279,6 +259,7 @@ for (const show of ['no', 'normal', 'all']) {
       const { closed } = b;
       git(b.main, 'config', 'status.showUntrackedFiles', show);
       change(closed.worktree);
+      const bytes = sizeOf(closed.worktree);
       const records = sweep(b.ctx, { dryRun: false });
       assert.deepEqual(
         records.map(({ path, action, reason }) => [path, action, reason]),
@@ -288,6 +269,7 @@ for (const show of ['no', 'normal', 'all']) {
           [closed.worktree, 'kept', 'uncommitted changes'],
         ],
       );
+      assert.deepEqual([records.at(-1).item_id, records.at(-1).bytes], [closed.id, bytes]);
       assert.deepEqual(left(closed), [false, false, true, true]);
     });
   }

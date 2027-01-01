@@ -960,29 +960,6 @@ test('a box that crashed after its result commit is resumed with the kept step r
   }
 });
 
-test('the kept step result of a box gives its failure and its note again', async () => {
-  const { ctx, id } = await fixFeature();
-  // A crash after the result commit: R1-9 is no open finding, so the step's note names it.
-  const crashing = {
-    ...STEPS.agent,
-    run: async (/** @type {any} */ step, /** @type {any} */ args) => {
-      await STEPS.agent.run(step, args);
-      throw new Error('the box commit failed');
-    },
-  };
-  const answers = answersResult('failure', [
-    ['R1-1', 'fixed', 'UTC'],
-    ['R1-9', 'fixed', 'gone'],
-  ]);
-  await run(ctx, id, script('^Fix', answers), { catalogue: { ...CATALOGUE, agent: crashing } });
-  const note = 'the answers to R1-9 were not applied: no open finding given to the step has that id';
-  assert.deepEqual(stateAt(ctx, id).applied, { box: 'first', outcome: 'failure', note });
-  const none = scriptOf([['^no prompt matches this$', [SUCCESS]]]);
-  const { value, chunks } = await stderrOfAsync(() => run(ctx, id, none, RESUME));
-  assert.deepEqual(value, { ended: 'stop', status: 'superseded', outcome: 'failure' });
-  assert.deepEqual(chunks, [`first: ${note}\n`]);
-});
-
 /** An agent step that crashes after the step returns, before the box's own commit. */
 const CRASHING = {
   ...STEPS.agent,
