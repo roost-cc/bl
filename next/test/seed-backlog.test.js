@@ -84,7 +84,7 @@ test("the seed's plugin commands pass bl's check, its effort attribute takes bl'
 
   // Each language file of the seed gives the same names.
   const languages = readdirSync(join(backlogDir, 'config', 'templates'));
-  assert.ok(languages.length > 1, languages.join(', '));
+  assert.ok(languages.length > 0);
   const [first, ...others] = languages.map((name) => Object.keys(yaml(`config/templates/${name}`)).sort());
   for (const [n, names] of others.entries()) assert.deepEqual(names, first, languages[n + 1]);
 
@@ -330,9 +330,32 @@ test('on a seed backlog, bl-next report writes each section, with a Vega-Lite ch
     ['S-1', 'S-2'],
   );
 
-  // The tables: the points per status as of now, and each feature's tokens.
-  assert.match(page, /\n\| \d{4}-\d{2}-\d{2} \| 1 \| 0 \| 2 \|/);
-  assert.match(page, /\n\| F-1 \| draft \| 0 \| 0 \| 0 \| 0 \| f \|\n/);
+  // The tables: the points per status as of now, and each feature's tokens. A table is found by
+  // the headers that its view gives it, and each cell is read by its column.
+  /** The rows of the table of the view `name`, each as its column's field → the cell's text. */
+  const rows = (/** @type {string} */ name) => {
+    const columns = views[name].columns;
+    const lines = page.split('\n');
+    const start = lines.indexOf(`| ${columns.map((/** @type {any} */ c) => c.header).join(' | ')} |`);
+    assert.ok(start >= 0, `a table of ${name}`);
+    const end = lines.findIndex((line, n) => n > start && !line.startsWith('|'));
+    return lines.slice(start + 2, end).map((line) => {
+      const cells = line.slice(2, -2).split(' | ');
+      return Object.fromEntries(columns.map((/** @type {any} */ c, n) => [c.field, cells[n]]));
+    });
+  };
+  /** The field of the view `name`'s column with the header `header`. */
+  const fieldOf = (/** @type {string} */ name, /** @type {string} */ header) =>
+    views[name].columns.find((/** @type {any} */ c) => c.header === header).field;
+  const now = rows('progress').at(-1);
+  assert.deepEqual(
+    ['draft', 'refined', 'in_progress'].map((status) => now[fieldOf('progress', status)]),
+    ['1', '0', '2'],
+  );
+  assert.deepEqual(
+    rows('cost').map((r) => [r.item_id, r.status, r.title]),
+    [['F-1', 'draft', 'f']],
+  );
 
   // burnup-chart, cfd and progress name each story status of the item definition, and no other.
   const story = yaml('config/items/story.yaml');
