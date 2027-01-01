@@ -13,7 +13,7 @@ import { attachEdge } from '../../store/graphs.js';
 import { itemDir, listItems } from '../../store/items.js';
 import { pushBacklog } from '../../store/sync.js';
 import { storeWrite } from '../../store/write.js';
-import { copyBacklog, createItems } from '../../test/helpers/engine-backlog.js';
+import { copyBacklog, createItems, withItemDefinition } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { commitFile, git, gitBefore, holdPushes, pushedToOrigin, withOrigin } from '../../test/helpers/git.js';
 import { stderrOfAsync } from '../../test/helpers/streams.js';
@@ -691,6 +691,19 @@ test('sync --commit of a graph entry that names an item only the disk holds, not
   const before = head(ctx.backlogDir);
   const commit = run(ctx, 'sync', '--commit', '-m', 'move', '--item', 'S-1', '--path', 'graphs/containment.json');
   assert.deepEqual(await rulesOf(commit), [['S-1', 'no-item']]);
+  assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
+});
+
+test('sync --commit of a graph file removed by hand checks the empty graph, and refuses a fault that the removal adds', async () => {
+  // S-1 must have a parent: a removal of the graph leaves it with none.
+  const ctx = withItemDefinition(await withUnit(), 'story', (story) => ({
+    ...story,
+    parents: story.parents.map((/** @type {any} */ slot) => ({ ...slot, min: 1 })),
+  }));
+  rmSync(join(ctx.backlogDir, 'graphs/containment.json'));
+  const before = head(ctx.backlogDir);
+  const commit = run(ctx, 'sync', '--commit', '-m', 'rm', '--item', 'S-1', '--path', 'graphs/containment.json');
+  assert.deepEqual(await rulesOf(commit), [['S-1', 'slot-count']]);
   assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
 });
 
