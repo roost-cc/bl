@@ -330,6 +330,48 @@ test('finishing the journal keeps it, and touches no file, when git fails to rea
   }
 });
 
+test('a journal that bl cannot read, such as a directory at its path, fails the take of the backlog lock before the callback, and stays', async () => {
+  const { root } = backlog();
+  mkdirSync(join(root, JOURNAL), { recursive: true });
+  let ran = false;
+  await assert.rejects(
+    underBacklogLock(root, () => {
+      ran = true;
+    }),
+    { code: 'EISDIR' },
+  );
+  assert.equal(ran, false);
+  assert.equal(text(root, JOURNAL), '<dir>');
+});
+
+test('finishing the journal keeps it, and the held paths, when git fails to say whether a held path holds what HEAD holds', async (t) => {
+  /** The git command that fails, the shell test of its arguments, and the held path that it checks. */
+  const FAILS = [
+    ['ls-tree', 'true', 'a.md'],
+    ['cat-file', '[ "$2" = --filters ]', 'a.md'],
+    ['diff', 'true', 'link.md'],
+  ];
+  for (const [command, when, path] of FAILS) {
+    await t.test(`${command}, for ${path}`, async () => {
+      const { root, commit } = backlog();
+      // The checkout of the held path holds what HEAD holds, so a check that works clears it.
+      git(root, 'checkout', 'HEAD', '--', path);
+      const journal = { entries: [], held: { [path]: commit } };
+      writeJournal(root, journal);
+      const failing = gitBefore(command, `if ${when}; then echo "fatal: injected" >&2; exit 128; fi`);
+      await withEnv({ PATH: `${failing}:${process.env.PATH}` }, () =>
+        assert.rejects(
+          underBacklogLock(root, () => {}),
+          /injected/,
+        ),
+      );
+      assert.deepEqual(readJournal(root), journal);
+      await underBacklogLock(root, () => {});
+      assert.equal(existsSync(join(root, JOURNAL)), false);
+    });
+  }
+});
+
 test('finishing the journal does nothing while HEAD is detached', async () => {
   const { root, commit } = backlog();
   git(root, 'update-ref', '--no-deref', 'HEAD', commit);
