@@ -2,7 +2,7 @@
  * The `with` schema of the `agent` step, `checkAgentBoxes` and the
  * `AgentRun` of `agentRunOf`. The step's runs are in
  * `engine/agent-step.test.js`, because only `engine/` may import the runner;
- * the start check through `bl-next` is in `commands/main.test.js`.
+ * the start check's stop on its faults is in `commands/start.test.js`.
  */
 
 import { test } from 'node:test';
