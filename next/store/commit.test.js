@@ -962,11 +962,11 @@ test('commitTexts reports an unknown update-ref outcome as EUNCERTAIN, with no c
   assert.equal(git(root, 'ls-files', '-s'), index);
 });
 
-test('commitTexts of the texts of HEAD makes no commit, gives HEAD and still calls beforeMove', async () => {
+test('commitTexts of the texts of HEAD makes no commit, gives null and still calls beforeMove with HEAD', async () => {
   const root = backlog();
   const head = git(root, 'rev-parse', 'HEAD');
   const seen = [];
-  assert.equal(await commitTexts(root, new Map([['a.md', 'a\n']]), 'm', [], (made) => seen.push(made)), head);
+  assert.equal(await commitTexts(root, new Map([['a.md', 'a\n']]), 'm', [], (made) => seen.push(made)), null);
   assert.equal(git(root, 'rev-parse', 'HEAD'), head);
   assert.deepEqual(seen, [head]);
 });

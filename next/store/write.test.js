@@ -6,7 +6,6 @@ import { setTimeout as delay } from 'timers/promises';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
-import { _hooks } from '../lib/atomic-write.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { assertPushHoldsNoBacklogLock } from '../test/helpers/fake-ssh.js';
@@ -30,6 +29,7 @@ import { parseDocument } from './document.js';
 import { taskList } from './task-list.js';
 import { attachEdge, listingView } from './graphs.js';
 import { backlogText, nextNumber } from './items.js';
+import { JOURNAL, readJournal, underBacklogLock } from './follow.js';
 import { pushIfAhead } from './sync.js';
 import { StoreCheckError, checkItem, checkStagedView, stagedView, storeWrite } from './write.js';
 
@@ -209,43 +209,40 @@ test('checkStagedView fails a store write when another writer changed a file tha
   }
 });
 
-test('a store write whose file another writer changes as git add starts makes no commit', async () => {
+test('a file that another writer changes before the follow keeps its text and is held: the write warns and gives its result, and a later write of the file fails until it holds what HEAD holds', async () => {
   const ctx = backlog();
-  const before = head(ctx);
-  const bin = gitBefore('add', `printf 'broken\\n' > ${JSON.stringify(join(ctx.backlogDir, S1))}`);
-  await assert.rejects(
+  const byHand = doc('One').replace('First.', 'By hand.');
+  const saved = join(mkdtempSync(join(tmpdir(), 'bl-saved-')), 'index.md');
+  writeFileSync(saved, byHand);
+  // The other writer saves the file after bl read it, as main moves.
+  const bin = gitBefore('update-ref', `cp ${JSON.stringify(saved)} ${JSON.stringify(join(ctx.backlogDir, S1))}`);
+  const { value, chunks } = await stderrOfAsync(() =>
     withEnv({ PATH: `${bin}:${process.env.PATH}` }, () =>
-      storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.')),
+      storeWrite(ctx, { message: 'm' }, (w) => {
+        w.set('S-1', 'Summary', 'Second.');
+        w.set('S-2', 'Summary', 'Second.');
+        return 'done';
+      }),
     ),
-    { message: new RegExp(`${S1} changed after bl checked it;`), code: 'ECHANGED' },
   );
-  assert.equal(head(ctx), before);
-  assert.equal(read(ctx, S1), 'broken\n', "the other writer's text stays");
-});
-
-test('store_write_reverted_before_add_fails_echanged', async () => {
-  /** [name, the text another writer puts in the file as git add starts] */
-  const CASES = [
-    ['another text: the new tree does not hold the checked text', () => 'broken\n'],
-    ['the text of HEAD: nothing is left to commit', (ctx) => read(ctx, S1)],
-  ];
-  for (const [name, other] of CASES) {
-    const ctx = backlog();
-    const before = head(ctx);
-    const text = other(ctx);
-    const saved = join(mkdtempSync(join(tmpdir(), 'bl-saved-')), 'index.md');
-    writeFileSync(saved, text);
-    const bin = gitBefore('add', `cp ${JSON.stringify(saved)} ${JSON.stringify(join(ctx.backlogDir, S1))}`);
-    await assert.rejects(
-      withEnv({ PATH: `${bin}:${process.env.PATH}` }, () =>
-        storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.')),
-      ),
-      { message: new RegExp(`${S1} changed after bl checked it`), code: 'ECHANGED' },
-      name,
-    );
-    assert.equal(head(ctx), before, name);
-    assert.equal(read(ctx, S1), text, `${name}: the other writer's text stays`);
-  }
+  assert.equal(value, 'done');
+  const commit = head(ctx);
+  assert.equal(read(ctx, S1), byHand, "the other writer's text stays");
+  assert.match(git(ctx.backlogDir, 'show', `HEAD:${S1}`), /Second\./);
+  assert.match(read(ctx, S2), /Second\./);
+  const warning = chunks.join('');
+  assert.ok(warning.includes(S1) && warning.includes(commit), warning);
+  const later = (/** @type {any} */ w) => w.set('S-1', 'Notes', 'Later.');
+  await assert.rejects(storeWrite(ctx, { message: 'later' }, later), (error) => {
+    for (const part of [S1, `checkout HEAD -- ${S1}`, 'bl sync --commit'])
+      assert.ok(error.message.includes(part), part);
+    return true;
+  });
+  assert.equal(head(ctx), commit);
+  git(ctx.backlogDir, 'checkout', 'HEAD', '--', S1);
+  await storeWrite(ctx, { message: 'later' }, later);
+  assert.match(read(ctx, S1), /Second\.[^]*Later\./);
+  assert.equal(existsSync(join(ctx.backlogDir, JOURNAL)), false);
 });
 
 test('the Bl-Item trailers name each changed item once, in id order', async () => {
@@ -272,7 +269,7 @@ test('inside the recorder, the git lines of the commit name the items the write 
   const forms = lines.map(({ argv, items }) => ({ command: argv.slice(1, 2), items }));
   assert.deepEqual(forms, [
     { command: ['read-tree'], items: ['S-1', 'S-2'] },
-    { command: ['add'], items: ['S-1', 'S-2'] },
+    { command: ['update-index'], items: ['S-1', 'S-2'] },
     { command: ['update-ref'], items: ['S-1', 'S-2'] },
     { command: ['reset'], items: ['S-1', 'S-2'] },
   ]);
@@ -288,7 +285,7 @@ test("inside a box, the commit of a store write is bl's bookkeeping, and bl-push
   const starts = records.filter(({ kind }) => kind === 'command_start');
   assert.deepEqual(
     starts.map(({ argv }) => /** @type {string[]} */ (argv)[1]),
-    ['read-tree', 'add', 'update-ref', 'reset'],
+    ['read-tree', 'update-index', 'update-ref', 'reset'],
   );
   assert.deepEqual(
     starts.filter((r) => 'box' in r || 'run' in r),
@@ -456,46 +453,74 @@ test('an edit that adds a fault of the document check throws a StoreCheckError t
   assert.deepEqual(status(ctx), []);
 });
 
-test('when the commit fails, every written file is back as it was and the error is thrown', async () => {
-  const ctx = backlog();
-  const edited = doc('Two').replace('First.', 'Uncommitted.');
-  writeFileSync(join(ctx.backlogDir, S2), edited);
-  failCommits(ctx);
-  const before = head(ctx);
-  await assert.rejects(
-    storeWrite(ctx, { message: 'm' }, (w) => {
-      w.set('S-1', 'Summary', 'Changed.');
-      w.set('S-2', 'Notes', 'Changed.');
-    }),
-    { message: /^backlog commit failed: .*main\.lock/s },
-  );
-  assert.equal(read(ctx, S1), doc('One'));
-  assert.equal(read(ctx, S2), edited);
-  assert.equal(head(ctx), before);
-  assert.deepEqual(status(ctx), [` M ${S2}`]);
+test('when main does not move, the write throws, changes no file and leaves no journal entry', async () => {
+  /** [name, what makes the move of main fail, the error] */
+  const CASES = [
+    ['another git process holds the lock of main', (ctx) => failCommits(ctx), /^backlog commit failed: .*main\.lock/s],
+    [
+      'another process moved main',
+      (ctx) =>
+        gitBefore(
+          'update-ref',
+          `${JSON.stringify(REAL_GIT)} -C ${JSON.stringify(ctx.backlogDir)} commit -q --allow-empty -m other`,
+        ),
+      /main moved while bl committed/,
+    ],
+  ];
+  for (const [name, fail, message] of CASES) {
+    const ctx = backlog();
+    const edited = doc('Two').replace('First.', 'Uncommitted.');
+    writeFileSync(join(ctx.backlogDir, S2), edited);
+    const bin = fail(ctx);
+    const path = typeof bin === 'string' ? `${bin}:${process.env.PATH}` : process.env.PATH;
+    await assert.rejects(
+      withEnv({ PATH: path }, () =>
+        storeWrite(ctx, { message: 'm' }, (w) => {
+          w.set('S-1', 'Summary', 'Changed.');
+          w.set('S-2', 'Notes', 'Changed.');
+        }),
+      ),
+      { message },
+      name,
+    );
+    assert.equal(read(ctx, S1), doc('One'), name);
+    assert.equal(read(ctx, S2), edited, name);
+    assert.deepEqual(status(ctx), [` M ${S2}`], name);
+    assert.equal(existsSync(join(ctx.backlogDir, JOURNAL)), false, name);
+  }
 });
 
 test(
-  'when a file write fails, the files already written are put back',
+  'a follow that cannot write a file throws that main holds the commit and keeps the journal entry; the next take of the backlog lock finishes the checkout',
   { skip: process.getuid?.() === 0 },
   async () => {
     const ctx = backlog();
     const dir = join(ctx.backlogDir, 'stories', 'S2-two');
     chmodSync(dir, 0o555);
+    let error;
     try {
-      await assert.rejects(
-        storeWrite(ctx, { message: 'm' }, (w) => {
-          w.set('S-1', 'Summary', 'Changed.');
-          w.set('S-2', 'Summary', 'Changed.');
-        }),
-        { code: 'EACCES' },
+      error = await storeWrite(ctx, { message: 'm' }, (w) => {
+        w.set('S-1', 'Summary', 'Changed.');
+        w.set('S-2', 'Summary', 'Changed.');
+      }).then(
+        () => assert.fail('the store write did not fail'),
+        (e) => e,
       );
     } finally {
       chmodSync(dir, 0o755);
     }
-    assert.equal(read(ctx, S1), doc('One'));
-    assert.equal(read(ctx, S2), doc('Two'));
+    const commit = head(ctx);
+    assert.match(error.message, /the next bl command finishes the checkout/);
+    assert.ok(error.message.includes(`main holds commit ${commit}`), error.message);
+    assert.deepEqual(
+      readJournal(ctx.backlogDir).entries.map((entry) => entry.commit),
+      [commit],
+    );
+    await underBacklogLock(ctx.backlogDir, () => {});
+    assert.match(read(ctx, S1), /Changed\./);
+    assert.match(read(ctx, S2), /Changed\./);
     assert.deepEqual(status(ctx), []);
+    assert.equal(existsSync(join(ctx.backlogDir, JOURNAL)), false);
   },
 );
 
@@ -1279,40 +1304,35 @@ test('a store write to an item file that links inside the backlog throws and cha
   assert.deepEqual(status(ctx), []);
 });
 
-test('storeWrite_preserves_file_mode_on_commit_and_rollback', async () => {
+test('a file keeps its mode through a store write, also one whose commit fails, and a new file gets the mode of a new file', async () => {
   const modeOf = (ctx, path) => statSync(join(ctx.backlogDir, path)).mode & 0o777;
-  const S2_DIR = 'stories/S2-two';
-  /** How the write ends: committed, a failed commit, or a failed write of S-2 after S-1 is written. */
+  /** How the write ends: committed, or a failed commit. */
   const ENDS = [
-    ['commit', () => {}, () => {}],
-    ['failed commit', failCommits, () => {}],
-    [
-      'failed write',
-      (ctx) => chmodSync(join(ctx.backlogDir, S2_DIR), 0o555),
-      (ctx) => chmodSync(join(ctx.backlogDir, S2_DIR), 0o755),
-    ],
+    ['commit', () => {}],
+    ['failed commit', failCommits],
   ];
   for (const mode of [0o644, 0o600, 0o755]) {
-    for (const [end, before, after] of ENDS) {
-      if (end === 'failed write' && process.getuid?.() === 0) continue;
+    for (const [end, before] of ENDS) {
       const ctx = backlog();
       chmodSync(join(ctx.backlogDir, S1), mode);
       chmodSync(join(ctx.backlogDir, 'stories/S1-one/state.json'), mode);
       before(ctx);
-      try {
-        await storeWrite(ctx, { message: 'm' }, (w) => {
-          w.set('S-1', 'Summary', 'Changed.');
-          w.state('S-1', { status: 'draft', run: 'idle', counters: {} });
-          w.set('S-2', 'Summary', 'Changed.');
-        }).catch((error) => assert.notEqual(end, 'commit', error.message));
-      } finally {
-        after(ctx);
-      }
+      await storeWrite(ctx, { message: 'm' }, (w) => {
+        w.set('S-1', 'Summary', 'Changed.');
+        w.state('S-1', { status: 'draft', run: 'idle', counters: {} });
+        w.set('S-2', 'Summary', 'Changed.');
+      }).catch((error) => assert.notEqual(end, 'commit', error.message));
       assert.equal(read(ctx, S1).includes('Changed.'), end === 'commit', end);
       assert.equal(modeOf(ctx, S1), mode, `${end} ${mode.toString(8)} index.md`);
       assert.equal(modeOf(ctx, 'stories/S1-one/state.json'), mode, `${end} ${mode.toString(8)} state.json`);
     }
   }
+  const ctx = backlog();
+  writeFileSync(join(ctx.backlogDir, 'new-file'), '');
+  await storeWrite(ctx, { message: 'm' }, (w) =>
+    w.create('story', 'Three', { state: DRAFT, attributes: { category: 'bug' }, by: 'operator' }),
+  );
+  assert.equal(modeOf(ctx, 'stories/S3-three/index.md'), modeOf(ctx, 'new-file'));
 });
 
 test('a w.create whose next number is above the safe range throws and changes no file', async () => {
@@ -1330,7 +1350,7 @@ test('a w.create whose next number is above the safe range throws and changes no
   assert.deepEqual(status(ctx), []);
 });
 
-test('storeWrite_serializes_same_process_callers_and_rejects_changed_source', async (t) => {
+test('storeWrite_serializes_same_process_callers', async (t) => {
   await t.test('a second write of the process waits for the first, and reads what it left', async () => {
     const ctx = backlog();
     let entered;
@@ -1381,121 +1401,11 @@ test('storeWrite_serializes_same_process_callers_and_rejects_changed_source', as
     assert.equal(head(ctx), before);
     assert.deepEqual(status(ctx), []);
   });
-
-  /**
-   * Each moment another writer can edit a staged file before the commit:
-   * during fn after it staged (rename 0), and just before the rename of
-   * index.md (1) or of state.json (2), which for index.md is after its own
-   * rename.
-   */
-  const MOMENTS = [
-    ['after staging', 0, [S1, 'stories/S1-one/state.json']],
-    ['at the first rename', 1, [S1, 'stories/S1-one/state.json']],
-    ['at the second rename', 2, [S1, 'stories/S1-one/state.json']],
-  ];
-  for (const [moment, rename, victims] of MOMENTS) {
-    for (const victim of victims) {
-      await t.test(`an edit of ${victim} ${moment} fails the write and stays`, async () => {
-        const ctx = backlog();
-        const edit = () => writeFileSync(join(ctx.backlogDir, victim), 'edited by another writer\n');
-        let renames = 0;
-        _hooks.beforeRename = () => {
-          renames += 1;
-          if (renames === rename) edit();
-        };
-        const before = head(ctx);
-        try {
-          await assert.rejects(
-            storeWrite(ctx, { message: 'm' }, (w) => {
-              w.set('S-1', 'Summary', 'Alice.');
-              w.state('S-1', { status: 'draft', run: 'idle', counters: {} });
-              if (rename === 0) edit();
-            }),
-            (error) => {
-              assert.match(error.message, /changed while bl wrote it/);
-              assert.equal(error.code, 'ECHANGED');
-              return true;
-            },
-          );
-        } finally {
-          _hooks.beforeRename = null;
-        }
-        assert.equal(read(ctx, victim), 'edited by another writer\n');
-        const other = victim === S1 ? 'stories/S1-one/state.json' : S1;
-        assert.equal(read(ctx, other), victim === S1 ? '{ "status": "draft", "run": "idle" }\n' : doc('One'));
-        assert.equal(head(ctx), before);
-      });
-    }
-  }
 });
 
-test('putBack_preserves_later_edits_and_unowned_files', async (t) => {
-  const exists = (ctx, path) => existsSync(join(ctx.backlogDir, path));
-  const createBoth = (w) => {
-    w.create('story', 'Three', { state: DRAFT, attributes: { category: 'bug' }, by: 'operator' });
-    w.create('task', 'Task', { state: DRAFT, by: 'operator' });
-  };
-  /** [name, what another writer runs as the update-ref starts, which then fails, the write, then what each path must hold] */
-  const CASES = [
-    [
-      'an existing file edited after its write keeps the edit; the others go back',
-      `printf 'later\\n' > ${S1}`,
-      (w) => {
-        w.set('S-1', 'Summary', 'Alice.');
-        w.set('S-2', 'Summary', 'Alice.');
-      },
-      { [S1]: 'later\n', [S2]: doc('Two') },
-    ],
-    [
-      'a file made in a new item directory stays, with the directory; the files of the write go',
-      'printf "hook\\n" > stories/S3-three/hook.txt',
-      createBoth,
-      {
-        'stories/S3-three/hook.txt': 'hook\n',
-        'stories/S3-three/index.md': null,
-        'stories/S3-three/state.json': null,
-        'tasks/T1-task': null,
-        tasks: null,
-      },
-    ],
-    [
-      'a new file edited after its write keeps the edit; the other new files go',
-      "printf 'later\\n' > stories/S3-three/state.json",
-      createBoth,
-      {
-        'stories/S3-three/state.json': 'later\n',
-        'stories/S3-three/index.md': null,
-        'stories/S3-three/log.jsonl': null,
-        'tasks/T1-task': null,
-      },
-    ],
-    [
-      'a file made in a new parent directory keeps that directory; the item directory goes',
-      "printf 'hook\\n' > tasks/hook.txt",
-      createBoth,
-      { 'tasks/hook.txt': 'hook\n', 'tasks/T1-task': null, 'stories/S3-three': null },
-    ],
-  ];
-  for (const [name, script, write, expected] of CASES) {
-    await t.test(name, async () => {
-      const ctx = backlog();
-      const bin = gitBefore('update-ref', `${script}; exit 1`);
-      const before = head(ctx);
-      await assert.rejects(
-        withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => storeWrite(ctx, { message: 'm' }, write)),
-        { message: /backlog commit failed/ },
-      );
-      for (const [path, text] of Object.entries(expected)) {
-        if (text === null) assert.equal(exists(ctx, path), false, `${path} is gone`);
-        else assert.equal(read(ctx, path), text, path);
-      }
-      assert.equal(head(ctx), before);
-    });
-  }
-});
-
-// A commit whose outcome bl cannot know fails the write, and puts no file back.
-test('store_write_with_unknown_commit_outcome_keeps_its_files', async (t) => {
+// A commit whose outcome bl cannot know fails the write and keeps its journal entry: the next take
+// of the backlog lock follows the commit when main holds it, and drops the entry when it does not.
+test('store_write_with_unknown_commit_outcome_keeps_its_journal_entry', async (t) => {
   for (const moves of [true, false]) {
     await t.test(moves ? 'update-ref moved main' : 'update-ref did not move main', async () => {
       const ctx = backlog();
@@ -1506,8 +1416,13 @@ test('store_write_with_unknown_commit_outcome_keeps_its_files', async (t) => {
         ),
         { code: 'EUNCERTAIN', message: /^git update-ref may have moved main to [0-9a-f]{40}/ },
       );
-      assert.match(read(ctx, S1), /Changed\./);
+      assert.equal(readJournal(ctx.backlogDir).entries.length, 1);
+      assert.equal(read(ctx, S1), doc('One'));
+      await underBacklogLock(ctx.backlogDir, () => {});
       assert.equal(git(ctx.backlogDir, 'rev-parse', moves ? 'HEAD~1' : 'HEAD'), before);
+      assert.equal(read(ctx, S1).includes('Changed.'), moves);
+      assert.deepEqual(status(ctx), []);
+      assert.equal(existsSync(join(ctx.backlogDir, JOURNAL)), false);
     });
   }
 });
@@ -1872,7 +1787,7 @@ test('a graph value that fails the schema throws a StoreCheckError with rule sch
   assert.deepEqual(status(ctx), []);
 });
 
-test('when the commit fails, the new graph file and the graphs directory are removed', async () => {
+test('when the commit fails, the write makes no graph file and no graphs directory', async () => {
   const ctx = backlog(GRAPH_FILES);
   failCommits(ctx);
   await assert.rejects(
@@ -1900,41 +1815,6 @@ test('a graph write adds each missing graph line to .gitattributes in its commit
 
   await storeWrite(ctx, { message: 'm' }, (w) => w.graph('rank', () => ['F-1']));
   assert.deepEqual(changedIn(ctx, 'HEAD'), ['graphs/rank.json']);
-});
-
-test('store_write_of_ignored_file_fails', async () => {
-  const create = (/** @type {any} */ w) =>
-    w.create('story', 'Gone', { state: DRAFT, attributes: { category: 'bug' }, by: 'operator' });
-  const rank = (/** @type {any} */ w) => w.graph('rank', () => ['S-1']);
-  /** [name, the line of .git/info/exclude, the write, the file git ignores] */
-  const CASES = [
-    ['every file of a w.create', '*-gone/', create, 'stories/S3-gone/index.md'],
-    ['one file of a w.create', 'log.jsonl', create, 'stories/S3-gone/log.jsonl'],
-    ['a usage.jsonl written alone', 'usage.jsonl', (w) => w.usage('T-1', USAGE), 'tasks/T1-one/usage.jsonl'],
-    ['a graph file', 'graphs/', rank, 'graphs/rank.json'],
-    ['.gitattributes', '.gitattributes', rank, '.gitattributes'],
-  ];
-  for (const [name, pattern, write, file] of CASES) {
-    const ctx = backlog(GRAPH_FILES);
-    writeFileSync(join(ctx.backlogDir, '.git', 'info', 'exclude'), `${pattern}\n`);
-    const state = () => ({
-      head: head(ctx),
-      index: git(ctx.backlogDir, 'ls-files', '-s'),
-      files: git(ctx.backlogDir, 'status', '--porcelain', '--ignored', '--untracked-files=all', '--', ':!.bl'),
-    });
-    const before = state();
-    await assert.rejects(
-      storeWrite(ctx, { message: 'm' }, write),
-      {
-        message: new RegExp(
-          `backlog commit failed: .*git ignores ${file.replaceAll('.', '\\.')} and does not track it`,
-        ),
-      },
-      name,
-    );
-    assert.deepEqual(state(), before, name);
-    assert.equal(existsSync(join(ctx.backlogDir, file)), false, name);
-  }
 });
 
 test('graph_name_stays_in_graphs_and_has_merge_attribute', async () => {

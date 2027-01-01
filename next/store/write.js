@@ -15,12 +15,34 @@
  * which it refuses only for a fault that it adds, when it leaves the item as
  * open as it was; a write that closes or reopens the item is refused for
  * every fault (`checkItem`). If a
- * check fails, it throws a `StoreCheckError` and writes no file. Else it
- * writes each staged file atomically and commits exactly the written paths in
- * one backlog commit (`commit.js`). If a write or the commit fails, it puts
- * every written file back, removes each directory it made, and throws. So a
- * store write either commits all of its changes or changes nothing. After it
- * releases the backlog lock, it starts the detached push of its commit
+ * check fails, it throws a `StoreCheckError` and writes no file.
+ *
+ * Else it commits first, and the checkout follows. It builds one backlog
+ * commit from the staged texts, and reads and writes no checkout file for it
+ * (`commit.js` `commitTexts`). Before it moves `main` to that commit, it adds
+ * an entry to the journal (`follow.js`): the commit and, for each changed
+ * file, the hash of the text that the write read, or null for a new file.
+ * Then it moves `main`, writes each file (`follow`), and drops the entry. So
+ * the rule "all its changes, or nothing" holds:
+ *
+ * - For an error before `main` moves (a check, a link, a held path, a git
+ *   command that fails, a `main` that another process moved): the entry
+ *   goes, and no file of the checkout changed.
+ * - For an error after `main` moved (the follow cannot write a file): the
+ *   entry stays, the commit stands, and the next take of the backlog lock
+ *   (`underBacklogLock`) writes the files that are left.
+ * - For a kill at any point: the process leaves no entry, an entry of a
+ *   commit that `main` does not hold, or an entry of a commit that `main`
+ *   holds, with some of its files written. The next take of the backlog lock
+ *   drops the first two and follows the third. So `main` and the checkout
+ *   hold the whole write or none of it.
+ *
+ * A checkout file that another writer changed after the store write read it
+ * keeps that change: the follow leaves it, the journal names it as held, and
+ * a warning names it with the commands that settle it. A later store write
+ * that changes a held file fails until the file holds what `HEAD` holds.
+ *
+ * After it releases the backlog lock, it starts the detached push of its commit
  * (`sync.js` `startPush`) and returns without waiting for it. Its commands run
  * outside any box (`outsideBox`): the command history
  * records them as `bl`'s own bookkeeping, also when a step causes them.
@@ -59,16 +81,15 @@
  * of each item: no item has a lock of its own.
  */
 
-import { lstatSync, mkdirSync, rmdirSync, unlinkSync } from 'fs';
-import { dirname, join } from 'path';
-import { atomicWriteFile } from '../lib/atomic-write.js';
+import { lstatSync, statSync } from 'fs';
+import { join } from 'path';
 import { outsideBox, recordingFor } from '../lib/command-history.js';
 import { isMapping } from '../config/files.js';
 import { notStatus } from '../config/item-statuses.js';
 import { repoNames } from '../config/load.js';
 import { canonical } from '../lib/lock.js';
-import { underBacklogLock } from './follow.js';
-import { commitPaths, TRAILER } from './commit.js';
+import { follow, journalAdd, journalSettle, readJournal, settleCommands, underBacklogLock } from './follow.js';
+import { commitTexts, TRAILER } from './commit.js';
 import { DOCUMENT, checkDocument, parseDocument } from './document.js';
 import {
   GITATTRIBUTES,
@@ -121,6 +142,7 @@ import {
 import { CHANGE } from './record.js';
 import * as sections from './sections.js';
 import { startPush } from './sync.js';
+import { digest } from './signatures.js';
 import { taskList } from './task-list.js';
 import { queues, running } from './write-queue.js';
 
@@ -571,49 +593,6 @@ export function checkItem(ctx, item, read, base, exists) {
 }
 
 /**
- * Put each written file back to the text it had before the write, with its
- * mode, the last written first; a file that did not exist is deleted. Then
- * remove each directory that the write made, the deepest first. Each step
- * changes only what the store write still owns: a file that no longer holds
- * the text the write gave it, and a directory that holds anything (another
- * writer changed them after the write began), stay as they are. Returns the
- * paths it could not put back or remove, each with the reason.
- *
- * @param {StoreContext} ctx
- * @param {Array<{ path: string, before: string|null, text: string }>} written
- *   each file's text before the write, and the text the write gave it
- * @param {string[]} made  the absolute directories the write made
- * @returns {string[]}
- */
-function putBack(ctx, written, made) {
-  const failed = [];
-  const changed =
-    'another writer changed it after the store write wrote it, so it stays as it is now, ' +
-    "which can hold the store write's text with that change";
-  for (const { path, before, text } of [...written].reverse()) {
-    const abs = join(ctx.backlogDir, path);
-    try {
-      if (before !== null) atomicWriteFile(ctx.backlogDir, abs, before, { preserve: true, unchanged: text });
-      else if (backlogText(ctx, path) === text) unlinkSync(abs);
-      else failed.push(`${path} (${changed})`);
-    } catch (e) {
-      const why = /** @type {NodeJS.ErrnoException} */ (e).code === 'ECHANGED' ? changed : e.message;
-      failed.push(`${path} (${why})`);
-    }
-  }
-  for (const dir of [...made].sort((a, b) => b.length - a.length)) {
-    try {
-      rmdirSync(dir);
-    } catch (e) {
-      const code = /** @type {NodeJS.ErrnoException} */ (e).code;
-      if (code === 'ENOTEMPTY') failed.push(`${dir} (it holds files the store write did not make, so it stays)`);
-      else if (code !== 'ENOENT') failed.push(`${dir} (${/** @type {Error} */ (e).message})`);
-    }
-  }
-  return failed;
-}
-
-/**
  * Change backlog files in one store write, under the backlog lock:
  *
  * 1. call `fn(w, locked)`, whose operations stage changes; `locked` is `ctx` with the
@@ -622,44 +601,44 @@ function putBack(ctx, written, made) {
  * 2. check every item whose files changed, and the graph rules of every graph
  *    file that changed and of every graph entry that the write touched
  *    (`checkGraphs`), and throw a `StoreCheckError` when a check fails;
- * 3. make the directory of each new file (a new item's, the first graph
- *    file's), and write each changed file atomically, keeping an existing
- *    file's mode;
+ * 3. refuse a changed path that is a link, and one that the journal holds:
+ *    the checkout holds an edit there that did not follow an earlier commit;
  * 4. when a graph file changed, add the missing graph lines to
  *    `.gitattributes` with the other changed files, and name the merge
  *    driver in the clone's git config before the commit;
- * 5. commit exactly those paths in one commit: `message` (or, for a function,
+ * 5. build one commit of the staged texts: `message` (or, for a function,
  *    what it gives for `fn`'s result: a write that makes an item names the new
  *    id), then `trailers`,
  *    then one `Bl-Item: <id>` trailer for each item whose files changed and
  *    each graph key that changed, once each, in id order. The
- *    command history lines of its git children (`git add`, `git update-ref`
- *    and the others) name those ids in `items` (`recordingFor`);
- * 6. after the backlog lock is released and the write's entry in the
+ *    command history lines of its git children (`git hash-object`, `git
+ *    update-ref`, the follow's `git reset` and the others) name those ids in
+ *    `items` (`recordingFor`);
+ * 6. add the journal entry of the commit, and move `main` to it;
+ * 7. write each changed file (`follow`): a file keeps its mode, and a new
+ *    file, with its new directories, gets the mode of a new file; then drop
+ *    the entry, and warn for each held file;
+ * 8. after the backlog lock is released and the write's entry in the
  *    in-process queue is done, start the detached push of the commit
  *    (`startPush`), and return without waiting for the push.
  *    A push that fails warns nobody: the commit stands,
  *    and the next push carries it. A write that made no commit starts no
  *    push.
  *
- * If a write or the commit fails, each written file is put back as it was,
- * each directory that the write made is removed, and the error is thrown;
- * a file or a directory that another writer changed after the write began
- * stays as that writer left it (`putBack`). A commit whose outcome bl cannot
- * know (`commitPaths` throws with the code `EUNCERTAIN`: `main` may hold it)
- * fails the write too, and the written files stay as they are.
- * A file that no longer holds what the write first read from it (another
- * writer changed it), or that another writer changed after the store write
- * wrote it and before the commit, fails the write with code `ECHANGED`, and
- * keeps the other writer's change. The error keeps its `code`, `ECHANGED`
- * included, when paths could not be put back. A staged file whose text equals what the write
- * first read is not written. When nothing changed, nothing is written or
- * committed. When the
- * written files hold what `HEAD` holds (the write undid uncommitted edits),
- * the files are written and nothing is committed. An error
- * that `fn` throws ends the write before anything is written. A changed path
- * that is a link is an error before anything is written: the write would
- * change the link's target, and the commit would take the link.
+ * An error before step 6 moves `main` fails the write, and no checkout file
+ * changed: an error that `fn` throws, a failed check, a refused path, a git
+ * command that fails, and a `main` that another process moved while bl
+ * committed. A commit whose outcome bl cannot know (`commitTexts` throws with
+ * the code `EUNCERTAIN`: `main` may hold it) fails the write and keeps the
+ * journal entry: the next take of the backlog lock follows the commit when
+ * `main` holds it, and else drops it. A follow that fails for another reason,
+ * such as a full disk, throws an error that says that `main` holds the
+ * commit and that the next bl command finishes the checkout; the entry stays.
+ * A file that another writer changed after the write read it keeps that
+ * change, and is held (step 7). A staged file whose text equals what the
+ * write first read is not written. When nothing changed, nothing is written
+ * or committed. When the staged files hold what `HEAD` holds (the write undid
+ * uncommitted edits), the files are written and nothing is committed.
  *
  * The backlog lock serialises store writes of different processes. Store
  * writes of one process to one backlog run one at a time, in call order,
@@ -831,46 +810,72 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
     throw new Error(`a store write does not write through a link: ${links.map(({ path }) => path).join(', ')}`);
   }
 
-  /** @type {Array<{ path: string, before: string|null, text: string }>} */
-  const written = [];
-  /** @type {string[]} */
-  const made = [];
+  const root = ctx.backlogDir;
+  const { held } = readJournal(root);
+  const refused = changed.filter(({ path }) => held[path] !== undefined);
+  if (refused.length > 0) {
+    throw new Error(
+      refused
+        .map(
+          ({ path }) =>
+            `${path} did not follow commit ${held[path]}, so a store write does not change it until it holds ` +
+            `what HEAD holds; ${settleCommands(root, path)}`,
+        )
+        .join('\n'),
+    );
+  }
+
+  const committed = [...touched].sort(byId);
+  const itemTrailers = committed.map((id) => `${TRAILER.item}: ${id}`);
+  if (graphChanged) configureMergeDrivers(root);
+  /** @type {Record<string, string|null>} */
+  const files = Object.fromEntries(changed.map(({ path, base }) => [path, base === null ? null : digest(base)]));
+  // A file keeps its mode; a new one gets the mode of a new file.
+  const given = new Map(
+    changed.map(({ path, base, text }) => {
+      const st = base === null ? undefined : statSync(join(root, path), { throwIfNoEntry: false });
+      return [path, { text, mode: st === undefined ? undefined : st.mode & 0o7777 }];
+    }),
+  );
   /** @type {string|null} */
-  let commitMade = null;
-  try {
-    const newDirs = changed.filter(({ base }) => base === null).map(({ path }) => dirname(join(ctx.backlogDir, path)));
-    for (const dir of new Set(newDirs)) {
-      const first = mkdirSync(dir, { recursive: true });
-      if (first !== undefined) for (let d = dir; d.length >= first.length; d = dirname(d)) made.push(d);
-    }
-    for (const { path, base, text } of changed) {
-      atomicWriteFile(ctx.backlogDir, join(ctx.backlogDir, path), text, { preserve: true, unchanged: base });
-      written.push({ path, before: base, text });
-    }
-    const edited = written.filter(({ path, text }) => backlogText(ctx, path) !== text).map(({ path }) => path);
-    if (edited.length > 0) {
-      throw Object.assign(new Error(`${edited.join(', ')} changed while bl wrote it`), { code: 'ECHANGED' });
-    }
-    const committed = [...touched].sort(byId);
-    const itemTrailers = committed.map((id) => `${TRAILER.item}: ${id}`);
-    if (graphChanged) configureMergeDrivers(ctx.backlogDir);
-    // The history lines of the commit's git children name the items they commit.
-    commitMade = await recordingFor(committed, async () =>
-      commitPaths(
-        ctx.backlogDir,
-        changed.map(({ path }) => path),
+  let journaled = null;
+  // The history lines of the commit's git children, and of the follow's, name the items they commit.
+  return await recordingFor(committed, async () => {
+    /** @type {string|null} */
+    let made;
+    try {
+      made = await commitTexts(
+        root,
+        new Map(changed.map(({ path, text }) => [path, text])),
         typeof message === 'function' ? message(result) : message,
         [...trailers, ...itemTrailers],
-        new Map(changed.map(({ path, text }) => [path, text])),
-      ),
-    );
-  } catch (e) {
-    // `main` may hold the commit of the written files: they stay, so no commit is put back from under it.
-    if (/** @type {NodeJS.ErrnoException} */ (e).code === 'EUNCERTAIN') throw e;
-    const failed = putBack(ctx, written, made);
-    if (failed.length === 0) throw e;
-    const why = `${/** @type {Error} */ (e).message}; these paths were not put back: ${failed.join(', ')}`;
-    throw Object.assign(new Error(why, { cause: e }), { code: /** @type {NodeJS.ErrnoException} */ (e).code });
-  }
-  return { result, made: commitMade };
+        (commit) => {
+          journalAdd(root, { commit, files });
+          journaled = commit;
+        },
+      );
+    } catch (e) {
+      if (/** @type {NodeJS.ErrnoException} */ (e).code === 'EUNCERTAIN') {
+        const error = /** @type {Error} */ (e);
+        error.message += '; the next bl command that takes the backlog lock makes the checkout follow main';
+        throw error;
+      }
+      // `main` did not move: the entry goes, and no file of the checkout was touched.
+      if (journaled !== null) journalSettle(root, journaled, []);
+      throw e;
+    }
+    const commit = /** @type {string} */ (journaled);
+    let kept;
+    try {
+      kept = follow(root, commit, files, given);
+    } catch (e) {
+      throw new Error(
+        `main holds commit ${commit} of this store write, but bl could not write its files to the checkout: ` +
+          `${/** @type {Error} */ (e).message}; the next bl command finishes the checkout`,
+        { cause: e },
+      );
+    }
+    journalSettle(root, commit, kept);
+    return { result, made };
+  });
 }

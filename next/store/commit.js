@@ -26,8 +26,8 @@
  * `startPush`).
  *
  * A backlog that is not a git repo of its own is an error; today's no-repo
- * mode is not carried. The store write (`write.js`) and `sync --commit`
- * (`commands/ops/sync.js`) call `commitPaths`.
+ * mode is not carried. The store write (`write.js`) calls `commitTexts`, and
+ * `sync --commit` (`commands/ops/sync.js`) calls `commitPaths`.
  */
 
 import { existsSync, lstatSync, mkdtempSync, realpathSync, rmSync } from 'fs';
@@ -102,7 +102,7 @@ export async function commitPaths(root, paths, message, trailers, checked = new 
  * It calls `beforeMove(commit)` after the commit object exists and before
  * `main` moves; when the callback throws, `main` does not move and its error
  * goes up as it is. When the tree is the tree of `HEAD`, it makes no commit,
- * calls `beforeMove(HEAD)` and gives `HEAD`. It throws as `commitPaths` does
+ * calls `beforeMove(HEAD)` and gives null. It throws as `commitPaths` does
  * when the backlog is not a git repo of its own, when the main sync lock
  * times out, when a git command that builds the commit fails, or when `main`
  * moved while bl committed; and with the code `EUNCERTAIN` when `bl` cannot
@@ -113,17 +113,16 @@ export async function commitPaths(root, paths, message, trailers, checked = new 
  * @param {string} message
  * @param {readonly string[]} trailers  each `Key: value`
  * @param {(commit: string) => void} beforeMove
- * @returns {Promise<string>}
+ * @returns {Promise<string|null>}
  */
 export async function commitTexts(root, texts, message, trailers, beforeMove) {
   return withCommitLock(root, () => {
     const parent = headOf(root);
-    const made = commitBuilt(root, parent, (index) => treeOfTexts(root, parent, texts, index), {
+    return commitBuilt(root, parent, (index) => treeOfTexts(root, parent, texts, index), {
       message,
       trailers,
       beforeMove,
     });
-    return made ?? parent;
   });
 }
 

@@ -155,29 +155,40 @@ function removeEmptyDirs(root, dir) {
 }
 
 /**
+ * The text and the mode that the follow gives one file, which its caller
+ * already has: `mode` undefined gives the file the mode of a new file.
+ * @typedef {{ text: string, mode: number|undefined }} Given
+ */
+
+/**
  * Bring each file of `files` in the checkout of `root` to what `commit` holds,
  * by the rule of this module's header, then set the index entries of the done
  * paths to those of `HEAD` with one `git reset`. Gives the held paths. A run
- * that a kill cut short, run again, gives the same end state.
+ * that a kill cut short, run again, gives the same end state. A path of
+ * `given` gets the text and the mode that `given` holds for it, and bl asks
+ * git nothing for it: the caller has the texts that `commit` holds.
  * @param {string} root
  * @param {string} commit
  * @param {Record<string, string|null>} files  each path with the hash of the text bl expects, or null
+ * @param {ReadonlyMap<string, Given>} [given]
  * @returns {string[]}  the held paths
  */
-export function follow(root, commit, files) {
+export function follow(root, commit, files, given = new Map()) {
   /** @type {string[]} */
   const done = [];
   /** @type {string[]} */
   const held = [];
   for (const [path, noted] of Object.entries(files)) {
-    const mode = modeOf(root, commit, path);
+    const known = given.get(path);
+    const mode = known === undefined ? modeOf(root, commit, path) : known.mode;
     const now = checkoutBytes(root, path);
     // An entry of another kind, in the commit or in the checkout, is held.
-    if (mode === undefined || now === undefined) {
+    if ((known === undefined && mode === undefined) || now === undefined) {
       held.push(path);
       continue;
     }
-    const target = mode === null ? null : committedBytes(root, path, commit);
+    const target =
+      known !== undefined ? Buffer.from(known.text, 'utf8') : mode === null ? null : committedBytes(root, path, commit);
     if (same(now, target)) {
       done.push(path);
       continue;
@@ -194,7 +205,7 @@ export function follow(root, commit, files) {
     } else {
       mkdirSync(dirname(abs), { recursive: true });
       try {
-        atomicWriteFile(root, abs, target, { unchanged: now, mode: /** @type {number} */ (mode) });
+        atomicWriteFile(root, abs, target, { unchanged: now, mode: mode ?? undefined });
       } catch (e) {
         // A hand save between the compare and the rename: the file keeps it.
         if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'ECHANGED') throw e;
@@ -217,8 +228,7 @@ export function follow(root, commit, files) {
  * @param {string} commit
  */
 function warnHeld(root, path, commit) {
-  const abs = join(root, path);
-  const st = lstatSync(abs, { throwIfNoEntry: false });
+  const st = lstatSync(join(root, path), { throwIfNoEntry: false });
   const why =
     modeOf(root, commit, path) === undefined
       ? `is not a regular file in commit ${commit}`
@@ -227,17 +237,74 @@ function warnHeld(root, path, commit) {
         : st?.isSymbolicLink()
           ? 'is a link in the checkout'
           : 'holds an edit that bl did not make';
+  warn(
+    `${path} ${why}, so it did not follow commit ${commit}, and bl writes no change to it until ` +
+      `it holds what HEAD holds; ${settleCommands(root, path)}`,
+  );
+}
+
+/**
+ * The two commands that settle the held path `path` of `root`: one that drops
+ * what the checkout holds there and gives it what `HEAD` holds, and one that
+ * commits it.
+ * @param {string} root
+ * @param {string} path
+ */
+export function settleCommands(root, path) {
+  const abs = join(root, path);
+  const st = lstatSync(abs, { throwIfNoEntry: false });
   const remove = st === undefined ? [] : [`rm ${st.isDirectory() ? '-r ' : ''}-- ${shellWord(abs)}`];
   const inRoot = `git -C ${shellWord(root)}`;
   const drop =
     modeOf(root, 'HEAD', path) === null
       ? [`${inRoot} reset -q -- ${shellWord(path)}`, ...remove]
       : [...(st?.isDirectory() ? remove : []), `${inRoot} checkout HEAD -- ${shellWord(path)}`];
-  warn(
-    `${path} ${why}, so it did not follow commit ${commit}, and bl writes no change to it until ` +
-      `it holds what HEAD holds; to drop it: ${drop.join(' && ')}; to keep it: ` +
-      `bl sync --commit -m <message> with the --item or --path that names the file`,
+  return (
+    `to drop it: ${drop.join(' && ')}; to keep it: ` +
+    `bl sync --commit -m <message> with the --item or --path that names the file`
   );
+}
+
+/**
+ * Note each path of `paths` in `held` as held by `commit`, and warn once for
+ * each that `held` did not name yet.
+ * @param {string} root
+ * @param {Record<string, string>} held
+ * @param {readonly string[]} paths
+ * @param {string} commit
+ */
+function hold(root, held, paths, commit) {
+  for (const path of paths) {
+    if (held[path] === undefined) warnHeld(root, path, commit);
+    held[path] = commit;
+  }
+}
+
+/**
+ * Add `entry` to the end of the journal of `root`. The caller holds the
+ * backlog lock, and moves `main` to the entry's commit next.
+ * @param {string} root
+ * @param {JournalEntry} entry
+ */
+export function journalAdd(root, entry) {
+  const journal = readJournal(root);
+  writeJournal(root, { ...journal, entries: [...journal.entries, entry] });
+}
+
+/**
+ * Drop the journal entry of `commit` from the journal of `root`, and note
+ * each path of `held` as held by `commit`, with one warning for each path
+ * that was not held yet. The caller holds the backlog lock, and `main` either
+ * holds `commit` and its follow gave `held`, or never got it.
+ * @param {string} root
+ * @param {string} commit
+ * @param {readonly string[]} held
+ */
+export function journalSettle(root, commit, held) {
+  const journal = readJournal(root);
+  const paths = { ...journal.held };
+  hold(root, paths, held, commit);
+  writeJournal(root, { entries: journal.entries.filter((entry) => entry.commit !== commit), held: paths });
 }
 
 /**
@@ -261,11 +328,7 @@ export async function finishJournal(root, { lockTimeoutMs } = {}) {
   const finish = () => {
     const held = { ...journal.held };
     for (const { commit, files } of journal.entries) {
-      if (!isAncestor(root, commit, 'HEAD')) continue;
-      for (const path of follow(root, commit, files)) {
-        if (held[path] === undefined) warnHeld(root, path, commit);
-        held[path] = commit;
-      }
+      if (isAncestor(root, commit, 'HEAD')) hold(root, held, follow(root, commit, files), commit);
     }
     for (const path of Object.keys(held)) {
       if (settled(root, path)) delete held[path];
