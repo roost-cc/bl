@@ -35,7 +35,7 @@ import { withMainSyncLock } from '../lib/main-sync.js';
 import { shellWord } from '../lib/shell-word.js';
 import { warn } from '../lib/stderr.js';
 import { checkValue } from '../config/check.js';
-import { committedBytes, isAncestor, modesOf, onBranch } from './commit.js';
+import { checkedOutBranch, committedBytes, isAncestor, modesOf } from './commit.js';
 import { jsonFile, jsonText, throwFaults } from './item-json.js';
 import { checkInside } from './items.js';
 import { literal } from './paths.js';
@@ -324,7 +324,7 @@ export async function finishJournal(root, { lockTimeoutMs } = {}) {
   assertHeld(join(root, LOCK_FILE), 'the backlog lock', 'finishing the journal');
   const journal = readJournal(root);
   if (isEmpty(journal)) return;
-  if (!onBranch(root)) return;
+  if (checkedOutBranch(root) === '') return;
   const finish = () => {
     const held = { ...journal.held };
     for (const { commit, files } of journal.entries) {

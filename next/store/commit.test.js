@@ -993,6 +993,15 @@ test('commitTexts on a detached HEAD, as in a rebase that nobody ended, commits 
   assert.equal(readFileSync(join(root, 'a.md'), 'utf8'), 'a\n');
 });
 
+test('a HEAD that a person detaches while bl commits does not take the commit off the branch', async () => {
+  const root = backlog();
+  const made = await commitTexts(root, new Map([['a.md', 'a2\n']]), 'm', [], () =>
+    git(root, 'checkout', '-q', '--detach'),
+  );
+  assert.equal(git(root, 'rev-parse', 'main'), made);
+  assert.equal(git(root, 'show', 'main:a.md'), 'a2');
+});
+
 test('a backlog that is not a git repo of its own is an error', async () => {
   const root = mkTempDir('bl-commit-');
   writeFileSync(join(root, 'a.md'), 'a\n');

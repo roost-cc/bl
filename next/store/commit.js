@@ -15,23 +15,26 @@
  *
  * Both then share one end (`commitBuilt`): the trailers, `git commit-tree`, the
  * caller's callback, and the move of `main` in one compare-and-swap (`git
- * update-ref HEAD <new> <parent>`), under the main sync lock (`lib/main-sync.js`
- * `withMainSyncLock`), a kernel lock that a killed process does not leave. bl
- * holds no git lock file across a commit: each git command takes and drops its
- * own, so a `bl` that is killed during a commit leaves none that blocks the
- * next one. A commit that fails its check never reaches `main`, so nothing is
- * ever undone, and a kill at any point leaves no rejected commit on `main`. No
- * git commit hook runs. A tree that is the tree of `HEAD` makes no commit. The
- * callers start the detached push after they release their locks (`sync.js`
- * `startPush`).
+ * update-ref <branch> <new> <parent>`), under the main sync lock
+ * (`lib/main-sync.js` `withMainSyncLock`), a kernel lock that a killed process
+ * does not leave. bl holds no git lock file across a commit: each git command
+ * takes and drops its own, so a `bl` that is killed during a commit leaves
+ * none that blocks the next one. A commit that fails its check never reaches
+ * `main`, so nothing is ever undone, and a kill at any point leaves no rejected
+ * commit on `main`. No git commit hook runs. A tree that is the tree of `HEAD`
+ * makes no commit. The callers start the detached push after they release
+ * their locks (`sync.js` `startPush`).
  *
  * A backlog that is not a git repo of its own is an error; today's no-repo
  * mode is not carried. Both builds refuse, before they build anything, when
  * `HEAD` of the backlog is on no branch, as in a rebase or a `git checkout
  * --detach` that a person did not end: a commit there is on no branch, and the
  * end or the abort of the rebase drops it. A checkout of another branch is
- * not refused; the commit stays on that branch. The store write (`write.js`) calls `commitTexts`, and
- * `sync --commit` (`commands/ops/sync.js`) calls `commitPaths`.
+ * not refused; the commit stays on that branch. The move names the branch
+ * that `HEAD` named at the check, not `HEAD`, so the commit is on that branch
+ * also when a person detaches `HEAD` after the check. The store write
+ * (`write.js`) calls `commitTexts`, and `sync --commit`
+ * (`commands/ops/sync.js`) calls `commitPaths`.
  */
 
 import { existsSync, lstatSync, mkdtempSync, realpathSync, rmSync } from 'fs';
@@ -78,11 +81,12 @@ export const TRAILER = Object.freeze({ item: 'Bl-Item', flow: 'Bl-Flow', step: '
  * @returns {Promise<string|null>}
  */
 export async function commitPaths(root, paths, message, trailers, checked = new Map()) {
-  return withCommitLock(root, () => {
+  return withCommitLock(root, (ref) => {
     const parent = headOf(root);
     const refused = refusals(root, paths, parent);
     if (refused.length > 0) throw new Error(`backlog commit failed: ${refused.join('; ')}`);
     const made = commitBuilt(root, parent, (index) => treeOfFiles(root, paths, checked, index), {
+      ref,
       message,
       trailers,
       beforeMove: () => {},
@@ -121,9 +125,10 @@ export async function commitPaths(root, paths, message, trailers, checked = new 
  * @returns {Promise<string|null>}
  */
 export async function commitTexts(root, texts, message, trailers, beforeMove) {
-  return withCommitLock(root, () => {
+  return withCommitLock(root, (ref) => {
     const parent = headOf(root);
     return commitBuilt(root, parent, (index) => treeOfTexts(root, parent, texts, index), {
+      ref,
       message,
       trailers,
       beforeMove,
@@ -133,24 +138,27 @@ export async function commitTexts(root, texts, message, trailers, beforeMove) {
 
 /**
  * `fn` under the main sync lock, once the backlog is known to be a git repo of
- * its own whose `HEAD` is on a branch. Throws when the lock times out, and
- * when `HEAD` is detached; the error names the backlog and `git status`.
+ * its own whose `HEAD` is on a branch. `fn` gets the ref of that branch and
+ * moves that ref, not `HEAD`: a `HEAD` that a person detaches after this check
+ * then does not take the commit off the branch. Throws when the lock times
+ * out, and when `HEAD` is detached; the error names the backlog and `git status`.
  * @template T
  * @param {string} root
- * @param {() => T} fn
+ * @param {(ref: string) => T} fn
  * @returns {Promise<T>}
  */
 async function withCommitLock(root, fn) {
   if (!existsSync(join(root, '.git'))) throw new Error(`the backlog ${root} is not a git repo of its own`);
   const res = await withMainSyncLock(root, () => {
-    if (!onBranch(root)) {
+    const ref = branchRef(root);
+    if (ref === '') {
       throw new Error(
         `backlog commit refused: HEAD of the backlog ${root} is on no branch, so the commit would be on no ` +
           `branch and the end of a rebase would drop it; end the rebase or the checkout that ` +
           `git -C ${shellWord(root)} status shows, then run the command again`,
       );
     }
-    return fn();
+    return fn(ref);
   });
   if (/** @type {any} */ (res)?.state === 'lock-timeout') {
     const { lockPath, holder } = /** @type {{ lockPath: string, holder: number|string }} */ (res);
@@ -162,7 +170,7 @@ async function withCommitLock(root, fn) {
 /**
  * The end that both commits share. It reads `parent` into a temporary index,
  * lets `build` change that index and give its tree, makes the commit with the
- * trailers, calls `beforeMove` and moves `main` with one `git update-ref HEAD
+ * trailers, calls `beforeMove` and moves `main` with one `git update-ref <ref>
  * <new> <parent>`. Gives the new commit, or null when the tree is the tree of
  * `parent` (it then calls `beforeMove(parent)` and moves nothing). The
  * temporary index is a file in a new directory, which the `finally` removes.
@@ -177,12 +185,12 @@ async function withCommitLock(root, fn) {
  * @param {string} root
  * @param {string} parent  the commit `HEAD` named before, or `''` before the first commit
  * @param {(index: { env: NodeJS.ProcessEnv }) => string} build
- * @param {{ message: string, trailers: readonly string[], beforeMove: (commit: string) => void,
- *   settle?: (commit: string) => string }} how  `settle` gives the end of the `EUNCERTAIN` message:
- *   what the operator does when `main` holds the commit
+ * @param {{ ref: string, message: string, trailers: readonly string[], beforeMove: (commit: string) => void,
+ *   settle?: (commit: string) => string }} how  `ref` is the branch that `HEAD` named; `settle` gives the
+ *   end of the `EUNCERTAIN` message: what the operator does when `main` holds the commit
  * @returns {string|null}
  */
-function commitBuilt(root, parent, build, { message, trailers, beforeMove, settle }) {
+function commitBuilt(root, parent, build, { ref, message, trailers, beforeMove, settle }) {
   const dir = mkdtempSync(join(tmpdir(), 'bl-index-'));
   /** @type {unknown} */
   let callbackError;
@@ -206,7 +214,7 @@ function commitBuilt(root, parent, build, { message, trailers, beforeMove, settl
         callBeforeMove(parent);
         return null;
       }
-      return commitAndMove(root, parent, tree, message, trailers, callBeforeMove, settle);
+      return commitAndMove(root, ref, parent, tree, message, trailers, callBeforeMove, settle);
     } catch (e) {
       // The caller's own error, and an outcome that bl cannot know, go up as they are.
       if (e === callbackError || /** @type {NodeJS.ErrnoException} */ (e).code === 'EUNCERTAIN') throw e;
@@ -285,11 +293,13 @@ function treeOfFiles(root, paths, checked, index) {
 
 /**
  * Make the commit of `tree` on `parent` with `message` and `trailers`, call
- * `beforeMove` with it, and move `main` to it. Gives the new commit. Throws
- * why `main` did not move, or with the code `EUNCERTAIN` when it cannot know
- * whether `update-ref` moved `main`; `settle` then gives the end of the message.
+ * `beforeMove` with it, and move the branch `ref` (`main`) to it. Gives the new
+ * commit. Throws why `main` did not move, or with the code `EUNCERTAIN` when it
+ * cannot know whether `update-ref` moved `main`; `settle` then gives the end of
+ * the message.
  *
  * @param {string} root
+ * @param {string} ref  the branch that `HEAD` named, such as `refs/heads/main`
  * @param {string} parent  the commit `HEAD` named before, or `''` before the first commit
  * @param {string} tree
  * @param {string} message
@@ -298,7 +308,7 @@ function treeOfFiles(root, paths, checked, index) {
  * @param {((commit: string) => string)|undefined} settle
  * @returns {string}
  */
-function commitAndMove(root, parent, tree, message, trailers, beforeMove, settle) {
+function commitAndMove(root, ref, parent, tree, message, trailers, beforeMove, settle) {
   // As `git commit -m <message> --trailer …` makes its message: the trailers, then git's whitespace cleanup.
   const withTrailers = gitList(
     root,
@@ -309,12 +319,12 @@ function commitAndMove(root, parent, tree, message, trailers, beforeMove, settle
   const made = gitOut(root, ['commit-tree', tree, ...(parent === '' ? [] : ['-p', parent]), '-F', '-'], stdin(text));
   const subject = text.split('\n')[0];
   beforeMove(made);
-  const moved = gitResult(root, ['update-ref', '-m', `commit: ${subject}`, 'HEAD', made, parent]);
+  const moved = gitResult(root, ['update-ref', '-m', `commit: ${subject}`, ref, made, parent]);
   if (moved.error || moved.status !== 0) {
     // An update-ref whose output could not be read back moved `main` all the same.
     let head;
     try {
-      head = headOf(root);
+      head = objectOf(root, ref);
     } catch (error) {
       // The update-ref may or may not have moved `main`: neither a commit nor a failure that puts the files back.
       throw Object.assign(
@@ -435,12 +445,11 @@ const objectOf = (/** @type {string} */ root, /** @type {string} */ rev) =>
 /** The commit `HEAD` names in `root`, or `''` before the first commit. */
 export const headOf = (/** @type {string} */ root) => objectOf(root, 'HEAD');
 
-/** Whether `HEAD` of `root` names a branch (`git symbolic-ref -q HEAD`); false on a detached `HEAD`. */
-export const onBranch = (/** @type {string} */ root) => gitAnswer(root, ['symbolic-ref', '-q', 'HEAD']).status === 0;
+/** The ref of the branch that `root` has checked out (`refs/heads/main`), or `''` on a detached `HEAD`. */
+const branchRef = (/** @type {string} */ root) => String(git(root, ['symbolic-ref', '-q', 'HEAD']).stdout ?? '').trim();
 
 /** The branch that `root` has checked out, or `''` on a detached `HEAD`. */
-export const checkedOutBranch = (/** @type {string} */ root) =>
-  String(git(root, ['symbolic-ref', '--short', '-q', 'HEAD']).stdout ?? '').trim();
+export const checkedOutBranch = (/** @type {string} */ root) => branchRef(root).replace(/^refs\/heads\//, '');
 
 /**
  * Whether the commit `ancestor` is in the history of the commit `head` in
