@@ -15,7 +15,6 @@ import {
   ALERTS,
   ALERTS_PATH,
   BACKLOG_PATH,
-  itemStatusLines,
   TEMPLATES,
   TEMPLATES_PATH,
   withRequiredKeys,
@@ -58,7 +57,7 @@ async function runBlNext(files, { backlog = true } = {}) {
     mkdirSync(dirname(join(home, path)), { recursive: true });
     writeFileSync(join(home, path), path === BACKLOG_PATH ? withRequiredKeys(text) : text);
   }
-  return blNextIn(home, { backlog, bin: BL_NEXT });
+  return blNextIn(home, { backlog });
 }
 
 /**
@@ -236,58 +235,9 @@ test('bl-next history <id> --commits with the uTop history view prints the item 
 // the report op: a {{#bl}} line that runs report again
 // ---------------------------------------------------------------------------
 
-/** The uTop sample's `burnup` view and story definition, from its `config/` in the backlog repo. */
-const BURNUP_FILES = {
-  'config/views.yaml': `burnup:
-  columns:
-    - { field: date, header: Date, justify: left, truncate: false }
-    - field: 'by_status.map(s, s + ": " + string(by_status[s])).join(", ")'
-      header: Points
-      justify: left
-      truncate: true
-`,
-  'config/items/story.yaml': [
-    'dir: stories',
-    itemStatusLines('story').trimEnd(),
-    'parents:',
-    '  - { name: unit, types: [feature], min: 0, max: 1 }',
-    'attributes:',
-    '  - { name: points, schema: { type: integer, minimum: 0 } }',
-    '',
-  ].join('\n'),
-};
-
-const POINTS = "'attributes.?points.orValue(0)'";
-/** The page's commands: a burn-up chart, the progress of one parent and the cost per story. */
-const REPORT_LINES = `report:
-  op: report
-  help: Write the report page
-burnup-chart:
-  op: burnup
-  args: [--type, story, --measure, ${POINTS}]
-  help: Chart the points per status
-progress:
-  op: burnup
-  args: [--type, story, --measure, ${POINTS}, --last]
-  help: Show the points per status as of now
-cost:
-  op: list
-  args: [--type, story]
-  help: Show the output tokens per story
-`;
-const REPORT_VIEWS = `report:
-  template: "{{path}}\\n"
-burnup-chart:
-  records_template: "\`\`\`vega-lite\\n{{{records_json}}}\\n\`\`\`\\n"
-progress:
-  columns:
-    - { field: 'by_status.?draft.orValue(0)', header: Draft, justify: right, truncate: false }
-    - { field: 'by_status.?in_review.orValue(0)', header: Reviewing, justify: right, truncate: false }
-cost:
-  columns:
-    - { field: item_id, header: ID, justify: left, truncate: false }
-    - { field: 'usage == null ? 0 : usage.output', header: Output, justify: right, truncate: false }
-`;
+/** The `report` line and its view, which prints the path of the page. */
+const REPORT_LINES = 'report:\n  op: report\n  help: Write the report page\n';
+const REPORT_VIEWS = 'report:\n  template: "{{path}}\\n"\n';
 
 test('report refuses a {{#bl}} line that runs report again, directly and through a view', async () => {
   // The third case starts below report (x's view runs report), so only the chain of an op's own `bl` sees the cycle.
@@ -301,7 +251,6 @@ test('report refuses a {{#bl}} line that runs report again, directly and through
     const ctx = utopBacklog({
       commands: `${REPORT_LINES}wrap:\n  op: list\n  help: Run the report in a view\nx:\n  op: list\n  help: Run the report in a view\n`,
       files: {
-        ...BURNUP_FILES,
         'config/views.yaml': `${REPORT_VIEWS}wrap:\n${view}x:\n${view}`,
         'config/partials/report.mustache': `{{#bl}}${line}{{/bl}}\n`,
       },

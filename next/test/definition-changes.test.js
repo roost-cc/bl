@@ -162,7 +162,7 @@ const ATTRIBUTE_CHANGES = [
     },
   },
   {
-    what: 'a removed attribute',
+    // a removed attribute
     change: (/** @type {Record<string, any>} */ d) => {
       d.attributes = d.attributes.filter((/** @type {{ name: string }} */ a) => a.name !== 'category');
     },
@@ -197,11 +197,11 @@ const DEFINITION_CHANGES = [
     },
   },
   {
-    what: 'a renamed section',
+    // a renamed section
     change: (/** @type {Record<string, any>} */ d) => (section(d, 'Notes').name = 'Remarks'),
   },
   {
-    what: 'a removed section',
+    // a removed section
     change: (/** @type {Record<string, any>} */ d) => {
       d.sections = d.sections.filter((/** @type {{ name: string }} */ s) => s.name !== 'Justification');
     },
@@ -519,19 +519,19 @@ const slot = (/** @type {Record<string, any>} */ definition, /** @type {string} 
 /** The changes to the story's parent slots and statuses, each of which gives a graph entry a fault. */
 const GRAPH_CHANGES = [
   {
-    what: 'a renamed slot',
+    // a renamed slot
     change: (/** @type {Record<string, any>} */ d) => (slot(d, 'component').name = 'part'),
   },
   {
-    what: 'a raised slot min',
+    // a raised slot min
     change: (/** @type {Record<string, any>} */ d) => (slot(d, 'parent').min = 1),
   },
   {
-    what: 'a narrowed slot types',
+    // a narrowed slot types
     change: (/** @type {Record<string, any>} */ d) => (slot(d, 'parent').types = ['batch']),
   },
   {
-    what: 'a removed status that a dependency entry has as its key',
+    // a removed status that a dependency entry has as its key
     change: (/** @type {Record<string, any>} */ d) => {
       d.statuses.open = d.statuses.open.filter((/** @type {string} */ s) => s !== GATED);
     },
