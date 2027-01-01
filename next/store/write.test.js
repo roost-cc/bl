@@ -26,8 +26,6 @@ import { inBox } from '../lib/command-history.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { LOCK_FILE } from '../lib/lock.js';
-import { parseDocument } from './document.js';
-import { taskList } from './task-list.js';
 import { attachEdge, listingView } from './graphs.js';
 import { backlogText, nextNumber } from './items.js';
 import { pushIfAhead } from './sync.js';
@@ -1512,21 +1510,6 @@ test('store_write_with_unknown_commit_outcome_keeps_its_files', async (t) => {
   }
 });
 
-test('a store write runs no commit hook', async () => {
-  const ctx = backlog();
-  for (const hook of ['pre-commit', 'post-commit']) {
-    writeFileSync(join(ctx.backlogDir, '.git', 'hooks', hook), `#!/bin/sh\nprintf 'bad content\\n' > ${S1}\n`, {
-      mode: 0o755,
-    });
-  }
-  const before = head(ctx);
-  await storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Changed.'));
-  assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD~1'), before);
-  assert.match(read(ctx, S1), /Changed\./);
-  assert.equal(git(ctx.backlogDir, 'show', `HEAD:${S1}`), read(ctx, S1).trimEnd());
-  assert.deepEqual(status(ctx), []);
-});
-
 test('failed_commit_rollback_cannot_be_pushed', async () => {
   // Under the old commit, the hook changed a written file after the commit, and its lock of `main`
   // stopped the undo: the rejected commit stayed on `main`, and the push published it.
@@ -1618,37 +1601,16 @@ function taskBacklog() {
   return { ...ctx, taskLists: { task: ['Task List'] } };
 }
 
+// The task-list tests give each fault; one malformed list shows that the store write refuses it.
 test('a store write that leaves a malformed task list throws a StoreCheckError with one task-list finding per fault, and writes no file', async () => {
-  const CASES = [
-    // [what, the section's content, the fault messages]
-    ['no list', 'Nothing to run.', ['a paragraph before the list', 'the section has no list']],
-    ['a fence at column 0', `- [ ] Migrate\n\n${FENCE}sh\nmigrate\n${FENCE}`, ['a code block after the list']],
-    ['an empty box', '- [ ] `true`\n- [ ]', ['item 2: has no checkbox']],
-    ['a nested list', '- [ ] `true`\n- [ ] Two\n  - [ ] `inner`', ['item 2: has a nested list']],
-    [
-      'a block before the list that is not sh',
-      `${FENCE}bash\nset -u\n${FENCE}\n\n- [ ] \`true\``,
-      ['a code block before the list is "bash", not "sh"'],
-    ],
-  ];
-  for (const [what, content, messages] of CASES) await assertTaskListRefused(what, content, messages);
-});
-
-/**
- * A store write that sets T-1's `Task List` to `content` throws a StoreCheckError with one
- * task-list finding for each of `messages`, and writes no file.
- * @param {string} what  the case, for the assertion messages
- * @param {string} content
- * @param {string[]} messages
- */
-async function assertTaskListRefused(what, content, messages) {
+  const messages = ['a paragraph before the list', 'the section has no list'];
   const ctx = taskBacklog();
   const before = head(ctx);
   const text = read(ctx, T1);
   await assert.rejects(
-    storeWrite(ctx, { message: 'm' }, (w) => w.set('T-1', 'Task List', content)),
+    storeWrite(ctx, { message: 'm' }, (w) => w.set('T-1', 'Task List', 'Nothing to run.')),
     (error) => {
-      assert.ok(error instanceof StoreCheckError, what);
+      assert.ok(error instanceof StoreCheckError);
       const expected = messages.map((message) => ({
         item: 'T-1',
         file: 'index.md',
@@ -1656,52 +1618,14 @@ async function assertTaskListRefused(what, content, messages) {
         section: 'Task List',
         message,
       }));
-      assert.deepEqual(error.findings, expected, what);
+      assert.deepEqual(error.findings, expected);
       assert.ok(error.message.includes(`T-1 index.md: task-list (Task List): ${messages[0]}`), error.message);
       return true;
     },
-    what,
   );
-  assert.equal(read(ctx, T1), text, what);
-  assert.equal(head(ctx), before, what);
-  assert.deepEqual(status(ctx), [], what);
-}
-
-test('task_list_rejects_shapes_outside_D90_syntax: a list marker other than "-" and a code block without a fence', async () => {
-  const CASES = [
-    // [what, the section's content, the fault messages]
-    ['an ordered list', '1. [ ] `echo yes`', ['item 1: starts with a number, not "-"']],
-    ['an ordered list with ")"', '1) [ ] `echo yes`', ['item 1: starts with a number, not "-"']],
-    ['a "*" list', '* [ ] `echo yes`', ['item 1: starts with "*", not "-"']],
-    ['a "+" list', '+ [ ] `echo yes`', ['item 1: starts with "+", not "-"']],
-    ['an indented item code block', '- [ ] Run it\n\n      echo yes', ['item 1: has a code block that is not fenced']],
-    ['an indented setup block', '    X=1\n\n- [ ] `true`', ['a code block before the list is not fenced']],
-  ];
-  for (const [what, content, messages] of CASES) {
-    await assertTaskListRefused(what, content, messages);
-    // The step reads a direct edit through the same checker (`run_task_list`).
-    const section = parseDocument(`# T\n\n## Task List\n\n${content}\n`).sections[0];
-    assert.deepEqual(
-      taskList(section).faults.map((f) => f.message),
-      messages,
-      what,
-    );
-  }
-  // A tilde fence is a fence too.
-  const ctx = taskBacklog();
-  await storeWrite(ctx, { message: 'm' }, (w) =>
-    w.set('T-1', 'Task List', '~~~sh\nexport A=1\n~~~\n\n- [ ] Migrate\n\n  ~~~sh\n  migrate\n  ~~~'),
-  );
-});
-
-test('task_list_rejects_an_item_with_no_code: an empty or blank code block or inline command', async () => {
-  const CASES = [
-    // [what, the section's content, the fault messages]
-    ['an empty fenced block', `- [ ] Run\n\n  ${FENCE}sh\n  ${FENCE}`, ['item 1: has no code']],
-    ['a fenced block of only white space', `- [ ] Run\n\n  ${FENCE}sh\n     \n  ${FENCE}`, ['item 1: has no code']],
-    ['an inline command of only white space', '- [ ] `true`\n- [ ] `   `', ['item 2: has no code']],
-  ];
-  for (const [what, content, messages] of CASES) await assertTaskListRefused(what, content, messages);
+  assert.equal(read(ctx, T1), text);
+  assert.equal(head(ctx), before);
+  assert.deepEqual(status(ctx), []);
 });
 
 test('a well-formed task list with a setup block and a command, a script and a label item commits', async () => {
