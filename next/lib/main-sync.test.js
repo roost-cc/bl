@@ -15,7 +15,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { pathToFileURL } from 'url';
 import { execFileSync } from 'child_process';
 import { setTimeout as delay } from 'timers/promises';
 import { syncMain, mainSyncLockPath, reportMainSync, MAIN_SYNC_LOCK } from './main-sync.js';
