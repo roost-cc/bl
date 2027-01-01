@@ -765,6 +765,35 @@ export function graphValues(ctx, staged = () => undefined) {
 export const workUnit = (ctx, graphs, id) => containment.workUnit(graphs('containment'), id, ctx);
 
 /**
+ * The work units of the item `id` by the containment graph of `graphs`
+ * (`containment.workUnits`): the item itself when it is a work unit, then
+ * every work unit above it on any containment path. A dependency entry lifts
+ * to these work units of its two items (`unitDependencies`, `waitingUnits`).
+ * @param {StoreContext} ctx
+ * @param {GraphValues} graphs
+ * @param {string} id  an id in its printed form
+ * @returns {string[]}
+ */
+export const workUnitsOf = (ctx, graphs, id) => containment.workUnits(graphs('containment'), id, ctx);
+
+/**
+ * The work units that a dependency entry of `gated` on `item` joins: it gives
+ * one edge from each work unit of `gated` (`from`) to each work unit of `item`
+ * (`to`). It gives null when the two share a work unit, so an entry inside a
+ * work unit and a self-entry join none: they are an ordering, not a block.
+ * @param {StoreContext} ctx
+ * @param {GraphValues} graphs
+ * @param {string} gated  the item that holds the entry
+ * @param {string} item  the item that the entry names
+ * @returns {{ from: string[], to: string[] } | null}
+ */
+export function entryUnits(ctx, graphs, gated, item) {
+  const from = workUnitsOf(ctx, graphs, gated);
+  const to = workUnitsOf(ctx, graphs, item);
+  return to.some((unit) => from.includes(unit)) ? null : { from, to };
+}
+
+/**
  * The work parent of the item `id` by the containment graph of `graphs`
  * (`containment.workParent`): its first parent of a work type, or `null`. The
  * record's `work_parent` reads it.
