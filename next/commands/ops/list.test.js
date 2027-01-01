@@ -654,6 +654,33 @@ test('bl-next list --tree <id> of a closed work unit builds no record of an open
   assert.deepEqual(await rows(ctx, ['F-4']), ['blocked_by F-4@0 leaf', 'blocks F-4@0 leaf']);
 });
 
+test('bl-next list --tree <id> --all gives no row for an entry whose named or gated item has no work unit', async () => {
+  const ctx = await unitBacklog();
+  // Tasks have no work type here. T-1 is under F-1 and T-2 under nothing. The loose S-8 waits for
+  // T-1, and T-2 waits for the loose S-6.
+  await createItems(ctx, [
+    { type: 'task', state: OPEN },
+    { type: 'task', state: OPEN },
+  ]);
+  await setGraph(ctx, 'containment', {
+    ...Object.fromEntries(['S-1', 'S-2'].map((s) => [s, { unit: 'F-1' }])),
+    'S-3': { unit: 'F-2' },
+    ...Object.fromEntries(['S-4', 'S-10'].map((s) => [s, { unit: 'F-3' }])),
+    'T-1': { parent: 'F-1' },
+  });
+  await setGraph(ctx, 'dependency', {
+    ...UNIT_DEPENDENCIES,
+    'S-8': { done: [{ 'T-1': 'false' }] },
+    'T-2': { done: [{ 'S-6': 'false' }] },
+  });
+  // The entry of S-8 names an item with no work unit: S-8 waits for no work unit.
+  assert.deepEqual(await rows(ctx, ['S-8', '--blocked-by', '--all']), ['blocked_by S-8@0 leaf']);
+  // S-8 waits for T-1 below F-1, but its entries lift to no edge to F-1.
+  assert.deepEqual(await rows(ctx, ['F-1', '--blocks', '--all']), ['blocks F-1@0 leaf']);
+  // T-2 is in no work unit: no work unit waits for S-6.
+  assert.deepEqual(await rows(ctx, ['S-6', '--blocks', '--all']), ['blocks S-6@0 leaf']);
+});
+
 // ---------------------------------------------------------------------------
 // bl-next as a process: the --id command lines and their views, and an invalid --grep
 // ---------------------------------------------------------------------------
