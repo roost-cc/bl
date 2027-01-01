@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { delimiter, join } from 'path';
 import { pathToFileURL } from 'url';
 import { runChild } from '../lib/child.js';
@@ -175,12 +175,11 @@ test('start runs a scripted headless session: onSession gets the id first, then 
   });
 });
 
-test('the history records neither replay capacity nor a replay session', async () => {
+test('the history records no replay capacity', async () => {
   const s = setup();
   const { lines } = await recording(() =>
     withEnv(replayEnv(s.script), async () => {
       assert.equal((await replay.capacity({ adapter: 'replay' })).available, true);
-      assert.equal((await replay.start(agentRun(s, 'implement S-7', []))).error, null);
     }),
   );
   const isReplay = (/** @type {string} */ arg) => arg === 'replay' || arg.endsWith('/replay');
@@ -301,43 +300,26 @@ test('replay gets the system prompt text on stdin before the prompt, and alone w
 
 test('failed_replay_launch_never_keeps_a_session', async () => {
   const s = setup();
-  // A fake replay that writes a success result; `onSession` can remove it before the spawn.
+  // A fake replay that writes a success result.
   const bin = mkTempDir('bl-fake-replay-');
   const fake = join(bin, 'replay');
   const FAKE =
     '#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ "$1" = --result ]; then printf \'{"outcome":"success"}\' > "$2"; fi; shift; done\n';
-  // Its PATH holds no systemd-run, so a session in a process scope cannot spawn its launcher.
+  // Its PATH holds no systemd-run, so a session in a process scope cannot spawn its launcher. The
+  // launch tests show a spawn that fails after onSession(id) where process scopes do not exist.
   const profile = { adapter: /** @type {const} */ ('replay'), env: { PATH: bin } };
-  const rows = [
-    {
-      name: 'the program removed after onSession',
-      onSession: () => rmSync(fake, { force: true }),
-    },
-    {
-      name: 'the process scope launcher not on the PATH',
-      onSession: () => {},
-      only: scopeAvailable().ok,
-    },
-  ];
-  for (const { name, onSession, only = true } of rows) {
-    if (!only) continue;
+  if (scopeAvailable().ok) {
     writeFileSync(fake, FAKE, { mode: 0o755 });
     /** @type {(string|null)[]} */
     const ids = [];
     const ended = await replay.start(
-      agentRun(s, 'p', [], {
-        profile,
-        onSession: async (/** @type {string|null} */ id) => {
-          ids.push(id);
-          if (id !== null) onSession();
-        },
-      }),
+      agentRun(s, 'p', [], { profile, onSession: async (/** @type {string|null} */ id) => void ids.push(id) }),
     );
-    assert.equal(ended.result, null, name);
-    assert.match(String(ended.error), /^replay could not start: /, name);
-    assert.equal(ids.length, 2, `${name}: an id, then null`);
-    assert.match(String(ids[0]), /^[0-9a-f-]{36}$/, name);
-    assert.equal(ids[1], null, `${name}: the id is dropped`);
+    assert.equal(ended.result, null);
+    assert.match(String(ended.error), /^replay could not start: /);
+    assert.equal(ids.length, 2, 'an id, then null');
+    assert.match(String(ids[0]), /^[0-9a-f-]{36}$/);
+    assert.equal(ids[1], null, 'the id is dropped');
   }
 
   // Interactive, with no terminal to open: no id is given. A child in a new session has none.

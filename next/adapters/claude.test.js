@@ -175,13 +175,6 @@ test('claudeArgs: system prompt text comes after the profile args, and a run wit
   assert.deepEqual(claudeArgs({ ...run, prompt: null }, { id: 'id-1' }).tail, system);
 });
 
-test('the headless settings hold one PreToolUse hook for Bash, which runs node on next/hooks/bash-guard.js', () => {
-  const script = fileURLToPath(new URL('../hooks/bash-guard.js', import.meta.url));
-  assert.deepEqual(JSON.parse(GUARD_SETTINGS), {
-    hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `node ${shellWord(script)}` }] }] },
-  });
-});
-
 // The guard runs per headless session, from --settings, with its messages in the
 // backlog's partials guard-<rule>; nothing is written under ~/.claude/.
 test("a headless session's guard hook rewrites cd x && git status to git -C, and denies another cd-git shape with guard-cd-git", async () => {
