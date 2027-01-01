@@ -120,13 +120,23 @@ async function settled(/** @type {Promise<string>} */ wake) {
 const usr2 = () => process.listenerCount('SIGUSR2');
 
 // The one test of the default burst: BURST_MS has no parameter, so the test awaits the wake.
-test('a burst of commits gives one wake, BURST_MS after the last commit', async () => {
+test('a burst of commits gives one wake, BURST_MS after the last commit', async (t) => {
   const ctx = backlog();
   const before = usr2();
-  const wake = waitForWake(ctx, { failing: PLAIN });
-  // Each commit is synchronous, so the three are one burst; the watcher sees them after the last.
-  for (let i = 0; i < 3; i++) commit(ctx);
-  const last = Date.now();
+  const timers = recordTimers(t);
+  const bursts = () => timers.filter(({ ms }) => ms === BURST_MS).length;
+  /** @type {string | undefined} */
+  let source;
+  const wake = waitForWake(ctx, { failing: PLAIN }).then((s) => (source = s));
+  // Each commit comes after the watcher has set the burst timer for the commit before it, far less
+  // than BURST_MS later: a wait that counted from the first change would wake before the last commit.
+  let last = 0;
+  for (let i = 0; i < 3; i++) {
+    const seen = bursts();
+    commit(ctx);
+    last = Date.now();
+    await waitUntil(() => (bursts() > seen || source !== undefined ? true : undefined), 'the burst timer');
+  }
   assert.equal(await wake, 'reflog');
   assert.ok(Date.now() - last >= BURST_MS - 100, 'it waits for the burst to end');
   assert.equal(usr2(), before, 'the SIGUSR2 listener is removed');
