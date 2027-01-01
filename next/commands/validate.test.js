@@ -41,8 +41,8 @@ async function blValidate(ctx, argv = [], bin = WITH_UTOP_STEPS) {
 
 /**
  * Asserts the records of configuration faults. Each expected row is the record's `where`, the
- * fault's path (the start of its message; '' for a fault of the whole file), its `rule`, and
- * the names that its message holds.
+ * fault's path (the start of its message; '' for a fault of the whole file, whose message starts
+ * with the first name), its `rule`, and the names that its message holds.
  * @param {{ where: string, rule: string, message: string }[]} records
  * @param {string[][]} expected
  */
@@ -53,7 +53,7 @@ function assertFaultRecords(records, expected) {
   );
   records.forEach(({ message }, i) => {
     const [, path, , ...names] = expected[i];
-    if (path !== '') assert.ok(message.startsWith(`${path}: `), message);
+    assert.ok(message.startsWith(path === '' ? names[0] : `${path}: `), message);
     for (const name of names) assert.ok(message.includes(name), message);
   });
 }
