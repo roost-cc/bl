@@ -16,49 +16,69 @@ import { waitingForLock } from '../../lib/lock-wait.js';
 const ANNOUNCEMENT = waitingForLock('\0', 0).split('\0')[0];
 
 /**
+ * @typedef {{
+ *   stderr: () => string,
+ *   start: <T>(run: () => Promise<T>) => { pending: Promise<T>, announced: Promise<true> },
+ * }} LockWaits
+ */
+
+/** @type {WeakMap<import('node:test').TestContext, LockWaits>} */
+const CAUGHT = new WeakMap();
+
+/**
  * Catch what this process writes to stderr, through `process.stderr.write` and `console.error`,
- * until the test `t` ends. Nothing of it reaches the terminal.
+ * until the test `t` ends. Nothing of it reaches the terminal. A second call in the same test
+ * gives the same catch.
  * @param {import('node:test').TestContext} t
- * @returns {{ stderr: () => string, announced: (pending?: Promise<unknown>, count?: number) => Promise<true> }}
- *   `stderr`: the text so far. `announced`: resolves once stderr holds `count` announcements of a
- *   lock wait; rejects after the time limit of `waitUntil`, or when `pending` settles first.
+ * @returns {LockWaits}  `stderr`: the text so far. `start(run)`: call `run`, and give its promise
+ *   and `announced`, which resolves once stderr holds one more announcement of a lock wait than
+ *   before the call. `announced` rejects after the time limit of `waitUntil`, or when `pending`
+ *   settles first.
  */
 export function lockWaits(t) {
+  const caught = CAUGHT.get(t);
+  if (caught !== undefined) return caught;
   /** @type {string[]} */
   const chunks = [];
   t.mock.method(process.stderr, 'write', (/** @type {unknown} */ chunk) => chunks.push(String(chunk)) > 0);
   t.mock.method(console, 'error', (/** @type {unknown[]} */ ...args) => chunks.push(`${args.join(' ')}\n`));
   const stderr = () => chunks.join('');
-  const announced = (/** @type {Promise<unknown> | undefined} */ pending, count = 1) => {
+  const count = () => stderr().split(ANNOUNCEMENT).length - 1;
+  /** @type {LockWaits['start']} */
+  const start = (run) => {
+    const before = count();
+    const pending = run();
     let settled = false;
     const end = () => (settled = true);
-    pending?.then(end, end);
-    return waitUntil(() => {
-      if (stderr().split(ANNOUNCEMENT).length > count) return true;
+    pending.then(end, end);
+    const announced = waitUntil(() => {
+      if (count() > before) return /** @type {const} */ (true);
       if (settled) throw new Error(`it ended before it announced a lock wait; stderr: ${stderr()}`);
       return undefined;
-    }, `${count} announcement(s) of a lock wait on stderr`);
+    }, 'the announcement of a lock wait on stderr');
+    return { pending, announced };
   };
-  return { stderr, announced };
+  const made = { stderr, start };
+  CAUGHT.set(t, made);
+  return made;
 }
 
 /**
- * Hold the lock `lockPath` from this test, as another process would, and call `start`. Once the
- * code that `start` runs announces its wait for the lock, call `change`, then release the lock.
+ * Hold the lock `lockPath` from this test, as another process would, and call `run`. Once the
+ * code that `run` runs announces its wait for the lock, call `change`, then release the lock.
  * @template T
  * @param {import('node:test').TestContext} t
  * @param {string} lockPath
- * @param {() => Promise<T>} start
+ * @param {() => Promise<T>} run
  * @param {() => unknown} change  what another holder of the lock changes before it lets go
- * @returns {Promise<T>}  what the promise of `start` gives, once the lock is free
+ * @returns {Promise<T>}  what the promise of `run` gives, once the lock is free
  */
-export async function changeWhileWaiting(t, lockPath, start, change) {
+export async function changeWhileWaiting(t, lockPath, run, change) {
   const lock = holdLock(lockPath);
   t.after(lock.release);
-  const { announced } = lockWaits(t);
-  const pending = start();
+  const { pending, announced } = lockWaits(t).start(run);
   try {
-    await announced(pending);
+    await announced;
     await change();
   } finally {
     lock.release();

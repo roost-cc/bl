@@ -106,12 +106,12 @@ test("fast_forward checks the parent's branch under its prepare lock", async (t)
   commitFile(b.itemOf(b.id).worktree('web'), 'b', 'b\n', 'story work');
   await runJoin(b, b.id);
   const repo_path = b.origins.web.path;
-  const { announced } = lockWaits(t);
   /** @type {Promise<unknown> | undefined} */
   let ran;
   await prepareWorktreeOnce(repo_path, b.parent.branch, async () => {
-    ran = runFastForward(b, b.id);
-    await announced(ran);
+    const { pending, announced } = lockWaits(t).start(() => runFastForward(b, b.id));
+    ran = pending;
+    await announced;
     // Another holder of the lock moves the parent's branch before it lets go.
     commitFile(b.parent.worktree('web'), 'other', 'other\n', 'another child landed');
   });

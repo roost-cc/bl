@@ -9,9 +9,10 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BL_PUSH_PATH } from '../../lib/child.js';
+import { goFile } from './go-file.js';
 import { mkTempDir } from './tempdir.js';
 import { waitUntil } from './wait-until.js';
 
@@ -193,21 +194,9 @@ export async function blPushEnded(dir) {
  * @returns {{ release: () => void, timedOut: () => boolean, started: () => boolean }}
  */
 export function holdPushes(origin) {
-  const tmp = mkTempDir('bl-hold-');
-  const go = JSON.stringify(join(tmp, 'go'));
-  const late = join(tmp, 'timed-out');
-  const start = join(tmp, 'started');
-  writeFileSync(
-    join(origin, 'hooks', 'pre-receive'),
-    `#!/bin/sh\n: > ${JSON.stringify(start)}\ni=0\nwhile [ ! -e ${go} ]; do\n  i=$((i + 1))\n` +
-      `  if [ $i -gt 200 ]; then : > ${JSON.stringify(late)}; exit 1; fi\n  sleep 0.05\ndone\n`,
-    { mode: 0o755 },
-  );
-  return {
-    release: () => writeFileSync(join(tmp, 'go'), ''),
-    timedOut: () => existsSync(late),
-    started: () => existsSync(start),
-  };
+  const { wait, go, timedOut, started } = goFile();
+  writeFileSync(join(origin, 'hooks', 'pre-receive'), `#!/bin/sh\n${wait}`, { mode: 0o755 });
+  return { release: go, timedOut, started };
 }
 
 /** The path of the real `git`, for a fake `git` first on `PATH` to run. */
