@@ -256,7 +256,7 @@ function treeOfTexts(root, parent, texts, index) {
       ['hash-object', '-w', `--path=${path}`, '--stdin'],
       stdin(/** @type {string} */ (texts.get(path))),
     );
-    return ['--cacheinfo', `${modes.get(path) === 0o755 ? '100755' : '100644'},${blob},${path}`];
+    return ['--cacheinfo', `${gitModeOf(modes.get(path))},${blob},${path}`];
   });
   gitOut(root, ['update-index', '--add', ...entries], index);
   return gitOut(root, ['write-tree'], index);
@@ -536,6 +536,13 @@ const FILE_MODES = new Map([
   ['100644', 0o644],
   ['100755', 0o755],
 ]);
+
+/**
+ * The git mode of a regular file whose permission bits are `bits` (`FILE_MODES`): 100755 for an
+ * executable file, and 100644 for every other one, also when `bits` is undefined.
+ * @param {number|undefined} bits
+ */
+const gitModeOf = (bits) => [...FILE_MODES].find(([, fileBits]) => fileBits === bits)?.[0] ?? '100644';
 
 /**
  * The mode of each entry that `commit` has at one of `paths` (`git ls-tree`):
