@@ -307,8 +307,8 @@ function keptGraphTexts(ctx) {
  * - It reads each graph file once, when it is made, and answers every graph
  *   read from that text (`graphFileText`).
  * - It makes these reads under the backlog lock (`underBacklogLock`), which a store
- *   write holds from its first file to its commit, or to the last file that
- *   it puts back. So the graph files and the directories of one view are of
+ *   write holds from its read, through its commit, to the end of its follow
+ *   (`follow.js`). So the graph files and the directories of one view are of
  *   one state of the backlog: the state before a store write of another
  *   session, or the state after it. The view frees the lock before any file
  *   of an item is read. A caller that holds the lock already keeps it.
@@ -316,7 +316,9 @@ function keptGraphTexts(ctx) {
  *   the view out of a store write of its own process. The view therefore
  *   waits for the end of each store write of its process that is queued or
  *   runs for the backlog (`pendingWrite`), and makes its reads when there is
- *   none: after the commit, or after the write put its files back. A view
+ *   none: after the commit and its follow, or after a write that failed. A
+ *   failed write changed no file, or left `main` with its commit and a
+ *   journal entry that the view's own take of the lock finishes. A view
  *   that is made inside the `fn` of a store write does not wait: that write
  *   has written no file yet.
  * - A view holds the lock for a few milliseconds, so a read command that
