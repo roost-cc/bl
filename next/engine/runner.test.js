@@ -658,9 +658,10 @@ test('box_commits_when_another_writer_closes_one_failing_child: when another wri
 
 test("box_rechecks_when_a_read_file_changed: a box that stages nothing does not commit when another item's state.json changed after its post-condition read it; it checks again on a new view", async () => {
   // The second post-condition runs a command, which reads outside the view: it closes T-1 after the
-  // first one read T-1 open, and gives the same text when it runs again.
+  // first one read T-1 open, and gives the same text when it runs again. It adds a line to `runs` at
+  // each run, so the test sees that the box checked its conditions again.
   const predicates =
-    "repos: {}\nplugin_registry:\n  predicates:\n    close_task: 'cp ../done.json */T1-*/state.json'\n";
+    "repos: {}\nplugin_registry:\n  predicates:\n    close_task: 'echo run >> ../runs && cp ../done.json */T1-*/state.json'\n";
   const ctx = engineBacklog(
     {
       'defined-steps.yaml': definedSteps(
@@ -679,6 +680,8 @@ test("box_rechecks_when_a_read_file_changed: a box that stages nothing does not 
   assert.equal(crash.cause?.code, 'ECHANGED');
   assert.match(crash.cause.message, /T1-[^/]*\/state\.json/);
   assert.equal(stateOf(ctx, id).status, 'implemented');
+  // The predicate ran on the first view and again on the new view.
+  assert.equal(readFileSync(join(ctx.backlogDir, '..', 'runs'), 'utf8'), 'run\nrun\n');
 });
 
 test('changes, bases and counters survive every later box commit, and a staged state replaces only the fields it gives', async () => {
