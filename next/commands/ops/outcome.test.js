@@ -144,27 +144,30 @@ test("bl-next outcome on a closed item that waits at a box refuses with closedRe
   assert.equal(head(ctx), base);
 });
 
-test('bl-next outcome reads the run state again in its store write: a store write queued before it that changes the run state makes it refuse', async () => {
-  for (const [run, message] of [
-    ['idle', 'the run state is idle; an outcome is for a box that is active, interrupted or waiting'],
-    ['waiting: close', 'the run state changed to waiting: close; no outcome is recorded'],
-  ]) {
-    const ctx = backlog();
-    const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
-    // Queued first, and slow, so the outcome reads waiting before this write lands.
-    const before = storeWrite(ctx, { message: `${id}: force /run` }, async (w) => {
-      await new Promise((done) => setTimeout(done, 200));
-      w.state(id, { status: 'in_progress', run });
-    });
-    const recorded = OPS.outcome.run({ id, outcome: 'success' }, /** @type {any} */ ({ ...ctx, ops: OPS }));
-    await before;
-    await assert.rejects(recorded, { message: `${id}: ${message}` }, run);
-    assert.deepEqual(
-      logOf(ctx, id).filter((entry) => entry.event === 'outcome'),
-      [],
-      run,
-    );
-  }
+test("bl-next outcome refuses, and records nothing, when a store write changes the item's state.json after the op read it", async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
+  /** @type {() => void} */
+  let release = () => {};
+  const read = new Promise((done) => (release = /** @type {() => void} */ (done)));
+  // Queued first, and held until the op has read, so it lands between the op's read and its commit.
+  const before = storeWrite(ctx, { message: `${id}: force /run` }, async (w) => {
+    await read;
+    w.state(id, { status: 'in_progress', run: 'waiting: close' });
+  });
+  const recorded = OPS.outcome.run({ id, outcome: 'success' }, /** @type {any} */ ({ ...ctx, ops: OPS }));
+  release();
+  await before;
+  const error = await recorded.then(
+    () => assert.fail('the op recorded an outcome'),
+    (/** @type {any} */ e) => e,
+  );
+  assert.equal(error.code, 'ECHANGED');
+  assert.ok(error.message.includes(`${itemDir(ctx, id).path}/state.json`), error.message);
+  assert.deepEqual(
+    logOf(ctx, id).filter((entry) => entry.event === 'outcome'),
+    [],
+  );
 });
 
 test("an outcome that bl-next outcome commits after the step returned, before the box's commit, wins: the box decides again and follows its arrow", async () => {

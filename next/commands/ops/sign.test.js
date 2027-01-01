@@ -20,6 +20,7 @@ import { blSign as sign, editDocument, keyPair, signingBacklog } from '../../tes
 import { recorder } from '../../test/helpers/streams.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
 import { writeOutput } from '../output.js';
+import { OPS } from './index.js';
 
 const keys = mkTempDir('bl-sign-keys-');
 const signer = keyPair(keys, 'signer');
@@ -254,32 +255,35 @@ for (const { name, options, argv, edit, reason } of REFUSALS) {
   });
 }
 
-test('sign_rechecks_section_under_lock_before_log_append: a section edit that commits while bl-next sign signs makes it refuse, with no signature entry', async () => {
-  const { ctx, id } = await backlog();
-  /** @type {() => void} */
-  let entered = () => {};
-  const started = new Promise((resolve) => (entered = () => resolve(undefined)));
-  /** @type {() => void} */
-  let release = () => {};
-  const held = new Promise((resolve) => (release = () => resolve(undefined)));
-  // The edit holds the backlog lock until bl-next sign has read the section and signed it.
-  const edit = storeWrite(ctx, { message: 'edit while bl sign signs' }, async (w) => {
-    entered();
-    await held;
-    w.set(id, 'Implementation Plan', '1. Read it.');
+// The store write compares the whole document that the op read, so an edit of the signed section and
+// an edit of another section each make it refuse.
+for (const edited of ['Implementation Plan', 'Summary']) {
+  test(`bl-next sign refuses, with no signature entry, when a commit edits the document's "${edited}" while it signs`, async () => {
+    const { ctx, id } = await backlog();
+    /** @type {() => void} */
+    let release = () => {};
+    const read = new Promise((resolve) => (release = () => resolve(undefined)));
+    // Queued first, and held until the op has read the document, so it lands before the op's commit.
+    const edit = storeWrite(ctx, { message: 'edit while bl sign signs' }, async (w) => {
+      await read;
+      w.set(id, edited, 'Edited.');
+    });
+    const signing = OPS.sign.run({ id, section: 'Implementation Plan' }, /** @type {any} */ ({ ...ctx, ops: OPS }));
+    release();
+    await edit;
+    const error = await signing.then(
+      () => assert.fail('the op signed'),
+      (/** @type {any} */ e) => e,
+    );
+    assert.equal(error.code, 'ECHANGED');
+    assert.ok(error.message.includes(`${itemDir(ctx, id).path}/${DOCUMENT}`), error.message);
+    assert.deepEqual(
+      logOf(ctx, id).filter(({ event }) => event === 'signature'),
+      [],
+    );
+    assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
   });
-  await started;
-  const signing = sign(ctx, id, 'Implementation Plan');
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  release();
-  await edit;
-  await assert.rejects(signing, { message: `${id}: "Implementation Plan" changed while bl sign signed it` });
-  assert.deepEqual(
-    logOf(ctx, id).filter(({ event }) => event === 'signature'),
-    [],
-  );
-  assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
-});
+}
 
 test('bl-next sign on an item that does not exist names it, with no commit', async () => {
   const { ctx } = await backlog();

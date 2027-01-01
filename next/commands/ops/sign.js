@@ -17,9 +17,11 @@
  *    `-Y verify` alone.
  *
  * Then one store write appends `{ at, event: 'signature', section,
- * principal, sha256, sig }` to the item's log. It reads the section
- * again under the backlog lock first, and refuses when its signed text is no
- * longer the text that `ssh-keygen` signed. The commit has the message
+ * principal, sha256, sig }` to the item's log. The op reads the document
+ * through a read view (`readView`), and the store write compares it under the
+ * backlog lock: when the document changed since, in any section, the store
+ * write fails with `ECHANGED`, which names the file, and writes nothing. The
+ * signature is still over the text of the one section. The commit has the message
  * `sign: <id> "<section>" by <principal>`; the store write adds `Bl-Item`. It
  * writes no `state.json`: a signature sets no status. The record is the
  * entry with `item_id`. The commit changes the `HEAD` reflog, so a
@@ -38,7 +40,7 @@ import {
 } from '../../lib/ssh-signature.js';
 import { makeStagingDir } from '../../lib/staging.js';
 import { DOCUMENT } from '../../store/document.js';
-import { backlogText, existingItem, itemDefinition } from '../../store/items.js';
+import { backlogText, existingItem, itemDefinition, readView } from '../../store/items.js';
 import { defined } from '../../store/sections.js';
 import { digest, signedText } from '../../store/signatures.js';
 import { now, storeWrite } from '../../store/write.js';
@@ -110,11 +112,11 @@ export const sign = {
   },
   schema: SCHEMA,
   run: async ({ id, section: name, principal: wanted }, ctx) => {
-    const item = existingItem(ctx, /** @type {string} */ (id));
+    const view = readView(ctx);
+    const item = existingItem(view, /** @type {string} */ (id));
     const section = /** @type {string} */ (name);
-    defined(itemDefinition(ctx, item.type), section);
-    const readSigned = () => signedText(backlogText(ctx, `${item.path}/${DOCUMENT}`) ?? '', section);
-    const signed = readSigned();
+    defined(itemDefinition(view, item.type), section);
+    const signed = signedText(backlogText(view, `${item.path}/${DOCUMENT}`) ?? '', section);
     if (signed === null) throw new Error(`${item.id}: the document has no section "${section}"`);
     const value = /** @type {string|undefined} */ (ctx.config.scope(null).signing_key);
     if (value === undefined) {
@@ -132,11 +134,8 @@ export const sign = {
     }
     const principal = principalOf(ctx.backlogDir, sig, signed, /** @type {string|undefined} */ (wanted));
     const entry = { at: now(), event: 'signature', section, principal, sha256: digest(signed), sig };
-    await storeWrite(ctx, { message: `sign: ${item.id} "${section}" by ${principal}` }, (w) => {
-      // Under the backlog lock: a store write that changed the section after the read above ends here.
-      if (readSigned() !== signed) throw new Error(`${item.id}: "${section}" changed while bl sign signed it`);
-      w.log(item.id, entry);
-    });
+    // The store write compares the document that the view read, so a change since fails it with ECHANGED.
+    await storeWrite(view, { message: `sign: ${item.id} "${section}" by ${principal}` }, (w) => w.log(item.id, entry));
     return { item_id: item.id, ...entry };
   },
 };
