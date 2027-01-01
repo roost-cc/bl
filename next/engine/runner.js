@@ -315,7 +315,8 @@ function storedRun(ctx, item) {
  * @param {string} type  the item's type, which names its flow
  * @param {string} message
  * @param {string|null} box
- * @param {(w: Writer) => T} fn
+ * @param {(w: Writer, ctx: import('../store/items.js').StoreContext) => T} fn  `ctx` with the
+ *   configuration that the files hold under the backlog lock
  * @returns {Promise<T>}
  */
 export async function flowWrite(ctx, type, message, box, fn) {

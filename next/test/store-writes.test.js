@@ -16,13 +16,20 @@
 //
 // An import counts in every form the layer rule reads (`fileImports`), and a
 // symlink counts as the file it points to.
+//
+// In next/commands/, an inline callback of `storeWrite` or `flowWrite` reads no
+// `ctx` of the scope around it: it names its second parameter `ctx`, the
+// context with the configuration that the files hold under the backlog lock.
+// The command's own context holds the configuration of its start, which another
+// process can have changed while the command waited for the lock.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'fs';
 import { dirname, join, sep } from 'path';
 import { fileURLToPath } from 'url';
+import { full, simple } from 'acorn-walk';
 import { realOrResolved } from '../lib/real-path.js';
-import { codeFiles, fileImports } from './helpers/source-ast.js';
+import { calleeName, codeFiles, fileImports, parseSource } from './helpers/source-ast.js';
 import { mkTempDir } from './helpers/tempdir.js';
 
 const NEXT = fileURLToPath(new URL('../', import.meta.url));
@@ -116,4 +123,54 @@ test('the lock guard finds another module that takes the backlog lock, and passe
     writeFileSync(join(next, path), text);
   }
   assert.deepEqual(lockTakers(next), [`commands${sep}new.js:2`, `engine${sep}runner.js:1`]);
+});
+
+/** The calls whose last argument is a callback that runs under the backlog lock. */
+const LOCKED_WRITES = ['storeWrite', 'flowWrite'];
+
+/**
+ * Each read of an outer `ctx` in an inline callback of a store write (`LOCKED_WRITES`) in the code
+ * of `dir`: `["<file>:<line>"]`, the line of the read. A callback that has a parameter `ctx` reads
+ * no outer one.
+ * @param {string} dir  a tree of commands
+ */
+export function outerContextReads(dir) {
+  return codeFiles(dir).flatMap(({ file, source }) => {
+    /** @type {string[]} */
+    const found = [];
+    simple(parseSource(source), {
+      CallExpression(call) {
+        const fn = call.arguments.at(-1);
+        if (!LOCKED_WRITES.includes(calleeName(call.callee) ?? '')) return;
+        if (fn?.type !== 'ArrowFunctionExpression' && fn?.type !== 'FunctionExpression') return;
+        if (fn.params.some((p) => p.type === 'Identifier' && p.name === 'ctx')) return;
+        full(fn.body, (node, _, type) => {
+          if (type === 'Identifier' && /** @type {any} */ (node).name === 'ctx') {
+            found.push(`${file}:${node.loc?.start.line}`);
+          }
+        });
+      },
+    });
+    return found;
+  });
+}
+
+test('in next/commands/, no inline callback of a store write reads the ctx of the scope around it', () => {
+  assert.deepEqual(outerContextReads(join(NEXT, 'commands')), []);
+});
+
+test('the context guard finds a callback that reads an outer ctx, and passes one that names its own', () => {
+  const dir = mkTempDir('bl-outer-context-');
+  const files = {
+    'reads.js': [
+      'await storeWrite(ctx, {}, (w) => {',
+      '  w.set(ctx.id, { ...other, ctx });',
+      '});',
+      'await flowWrite(ctx, type, message, box, function (w) { return w.log(ctx); });',
+      '',
+    ].join('\n'),
+    'own.js': 'await storeWrite(ctx, {}, (w, ctx) => w.set(ctx.id, other.ctx));\n',
+  };
+  for (const [path, text] of Object.entries(files)) writeFileSync(join(dir, path), text);
+  assert.deepEqual(outerContextReads(dir), ['reads.js:2', 'reads.js:2', 'reads.js:4']);
 });

@@ -81,9 +81,9 @@ export const force = {
     const unknownStatus = (/** @type {typeof ctx} */ at) =>
       pointer === '/status' && !statusesOf(at, item.type).all.includes(state?.status ?? '');
     const edit = unknownStatus(ctx);
-    return await storeWrite({ ...view, edit }, { message: `${item.id}: force ${pointer} (bl force)` }, (w, locked) => {
+    return await storeWrite({ ...view, edit }, { message: `${item.id}: force ${pointer} (bl force)` }, (w, ctx) => {
       // Under the lock, by the configuration that the files hold now.
-      if (unknownStatus(locked) !== edit) {
+      if (unknownStatus(ctx) !== edit) {
         throw new Error(`${item.id}: its type's statuses changed while bl force ran; run bl force again`);
       }
       const holder = itemHolder(ctx.backlogDir, item.id);
