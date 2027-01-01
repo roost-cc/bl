@@ -79,7 +79,7 @@ for (const { name, helpers, use } of CACHES) {
 const OTHER_MARK = 777;
 
 for (const { cacheName, module, helpers, table, readWrite } of FOREIGN) {
-  test(`a database with the mark of another application is not ${cacheName}: a read and a write leave it as it is, also with a table of the cache's name at the cache's version`, () => {
+  test(`a database with the mark of another application and a table of the cache's name, at the cache's version, is not ${cacheName}: a read and a write leave it as it is`, () => {
     const ctx = engineBacklog();
     mkdirSync(dirname(helpers.cacheFile(ctx)), { recursive: true });
     helpers.withConnection(ctx, (db) => {
