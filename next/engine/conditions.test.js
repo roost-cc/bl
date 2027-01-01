@@ -540,9 +540,7 @@ for (const { name, change, signed } of DURING_VERIFY) {
 }
 
 // One path kind for each result of the two call sites; the ssh-signature tests cover each kind.
-for (const { name, make, file } of ALLOWED_SIGNERS_PATHS.filter(({ name }) =>
-  ['a file', 'a missing path'].includes(name),
-)) {
+for (const { name, make, file } of [true, false].map((file) => ALLOWED_SIGNERS_PATHS.find((p) => p.file === file))) {
   test(`allowed_signers_requires_file_for_sign_and_signed: with config/allowed_signers as ${name}, ${file ? 'bl-next sign commits and signed() is true' : 'bl-next sign refuses and signed() throws'}`, async () => {
     const { ctx, id, check } = await signedStory();
     await blSign(ctx, id, PLAN);
