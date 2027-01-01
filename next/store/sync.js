@@ -55,7 +55,7 @@ import {
   startDetached,
 } from '../lib/child.js';
 import { recorderKeepDays } from '../lib/command-history.js';
-import { heldDescriptor, holderOf } from '../lib/kernel-lock.js';
+import { holderOf, lockedStdio } from '../lib/kernel-lock.js';
 import { LOCK_DIR, LOCK_FILE } from '../lib/lock.js';
 import { checkedOutBranch, moveBranch } from './commit.js';
 import { FOLLOWS_LATER, checkoutBytes, followEntry, journalAdd, journalSettle, underBacklogLock } from './follow.js';
@@ -115,7 +115,6 @@ const git = (root, args, env = gitEnv()) => runGit(root, args, { env });
  * @param {NodeJS.ProcessEnv} [env]
  */
 function lockedGit(root, args, env = gitEnv()) {
-  const fds = [join(root, PUSH_LOCK_FILE)].map(heldDescriptor).filter((fd) => fd !== undefined);
   // One more `-c maintenance.auto=false`, after any that the environment gives already.
   const n = Number(env.GIT_CONFIG_COUNT ?? 0);
   const config = {
@@ -123,7 +122,7 @@ function lockedGit(root, args, env = gitEnv()) {
     [`GIT_CONFIG_KEY_${n}`]: 'maintenance.auto',
     [`GIT_CONFIG_VALUE_${n}`]: 'false',
   };
-  return runGit(root, args, { env: { ...env, ...config }, stdio: ['ignore', 'pipe', 'pipe', ...fds] });
+  return runGit(root, args, { env: { ...env, ...config }, stdio: lockedStdio([join(root, PUSH_LOCK_FILE)]) });
 }
 
 /**

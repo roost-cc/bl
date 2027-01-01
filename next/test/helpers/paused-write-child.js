@@ -3,7 +3,7 @@
 // leaves.
 //
 //   node paused-write-child.js <dirs> <commit|fail> <paused file> <resume file>
-//   node paused-write-child.js <dirs> kill <journal|update-ref|first-file|second-file>
+//   node paused-write-child.js <dirs> kill <journal|update-ref|first-file|second-file|none>
 //
 // `<dirs>` is the `dirs` of the test's `engineBacklog` as JSON: the child loads the configuration
 // of the fixture's own directories, and builds none of their paths itself. The backlog holds F-1
@@ -18,7 +18,8 @@
 // With `kill`, the write resets F-1 and S-1 to `refined`: the `log.jsonl` and the `state.json` of
 // each. The child ends itself with SIGKILL at the point that the argument names: before the rename
 // that writes the journal, before the `git update-ref` that moves `main`, or before the rename of
-// the first or the second file of the checkout.
+// the first or the second file of the checkout. With `none`, it does not end itself: the test kills
+// it, for example while a git child that the test holds runs.
 import childProcess from 'child_process';
 import fs from 'fs';
 import { syncBuiltinESMExports } from 'module';

@@ -41,7 +41,9 @@ import { existsSync, lstatSync, mkdtempSync, realpathSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, relative } from 'path';
 import { describeExit, git, gitOut } from '../lib/child.js';
-import { withMainSyncLock } from '../lib/main-sync.js';
+import { lockedStdio } from '../lib/kernel-lock.js';
+import { LOCK_FILE } from '../lib/lock.js';
+import { mainSyncLockPath, withMainSyncLock } from '../lib/main-sync.js';
 import { shellWord } from '../lib/shell-word.js';
 import { tryWarn } from '../lib/stderr.js';
 import { gitList, literal } from './paths.js';
@@ -329,7 +331,10 @@ function commitAndMove(root, ref, parent, tree, message, trailers, beforeMove, s
  * move, or with the code `EUNCERTAIN` when bl cannot read `ref` to know
  * whether `update-ref` moved it; `settle` then gives the end of the message.
  * An `update-ref` that fails, or whose output bl cannot read, may still have
- * moved `ref`: it moved when `ref` names `made`.
+ * moved `ref`: it moved when `ref` names `made`. The `update-ref` child gets
+ * the descriptors of the backlog lock and the main sync lock that this process
+ * holds, so the locks last until it ends: after a kill of `bl`, the next take
+ * of the backlog lock waits for it before it asks whether `main` holds `made`.
  * @param {string} root
  * @param {string} ref
  * @param {string} made
@@ -338,7 +343,8 @@ function commitAndMove(root, ref, parent, tree, message, trailers, beforeMove, s
  * @param {((commit: string) => string)|undefined} settle
  */
 export function moveBranch(root, ref, made, parent, reason, settle) {
-  const moved = gitResult(root, ['update-ref', '-m', reason, ref, made, parent]);
+  const stdio = lockedStdio([join(root, LOCK_FILE), mainSyncLockPath(root)]);
+  const moved = gitResult(root, ['update-ref', '-m', reason, ref, made, parent], { stdio });
   if (moved.error || moved.status !== 0) {
     // An update-ref whose output could not be read back moved `main` all the same.
     let head;

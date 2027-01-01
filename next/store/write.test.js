@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
+import { spawn } from 'child_process';
+import { once } from 'events';
 import { setTimeout as delay } from 'timers/promises';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
@@ -2242,14 +2244,45 @@ test('after a SIGKILL at any point of a store write of two items and one more ta
     ['first-file', true],
     ['second-file', true],
   ];
-  for (const [point, whole] of POINTS) {
-    await t.test(point, async () => {
-      const ctx = copyBacklog(base);
-      const before = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+  /**
+   * Kill the child at `point`; for `update-ref-child`, kill it while its `git update-ref` waits, and check
+   * that the backlog lock stays taken until that git ends.
+   * @param {any} ctx
+   * @param {string} point
+   */
+  const killAt = async (ctx, point) => {
+    if (point !== 'update-ref-child') {
       const killed = spawnSyncFiles(process.execPath, [KILLED_WRITE, JSON.stringify(ctx.dirs), 'kill', point], {
         encoding: 'utf8',
       });
       assert.equal(killed.signal, 'SIGKILL', killed.stderr);
+      return;
+    }
+    const marks = mkdtempSync(join(tmpdir(), 'bl-update-ref-'));
+    const [started, go] = [join(marks, 'started'), join(marks, 'go')];
+    const bin = gitBefore('update-ref', `: > ${started}; while [ ! -e ${go} ]; do sleep 0.01; done`);
+    const child = spawn(process.execPath, [KILLED_WRITE, JSON.stringify(ctx.dirs), 'kill', 'none'], {
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      stdio: 'ignore',
+    });
+    const exited = once(child, 'exit');
+    await waitUntil(() => existsSync(started) || undefined, 'the git update-ref of the store write');
+    child.kill('SIGKILL');
+    await exited;
+    const refused = () => {
+      throw new Error('the backlog lock is taken');
+    };
+    await assert.rejects(
+      underBacklogLock(ctx.backlogDir, () => {}, { timeoutMs: 50, exit: refused, error: () => {} }),
+      /the backlog lock is taken/,
+    );
+    writeFileSync(go, '');
+  };
+  for (const [point, whole] of [...POINTS, ['update-ref-child', true]]) {
+    await t.test(String(point), async () => {
+      const ctx = copyBacklog(base);
+      const before = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+      await killAt(ctx, String(point));
       await underBacklogLock(ctx.backlogDir, () => {});
       assert.equal(git(ctx.backlogDir, 'rev-parse', whole ? 'HEAD~1' : 'HEAD'), before);
       assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');

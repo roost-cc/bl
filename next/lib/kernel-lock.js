@@ -276,6 +276,20 @@ export function heldDescriptor(path) {
 }
 
 /**
+ * The stdio of a child that does the work the locks on `paths` guard: no
+ * stdin, stdout and stderr piped, then the descriptor of each of those locks
+ * that this process holds (`heldDescriptor`). Each lock then lasts as long as
+ * the child, also when this process is killed first.
+ *
+ * @param {readonly string[]} paths
+ * @returns {import('child_process').StdioOptions}
+ */
+export function lockedStdio(paths) {
+  const fds = paths.map(heldDescriptor).filter((fd) => fd !== undefined);
+  return ['ignore', 'pipe', 'pipe', ...fds];
+}
+
+/**
  * Throw unless this process holds the lock on `path` (`holds`). Every "this
  * process must hold this lock" check in bl goes through it:
  * `${context}: this process does not hold ${lockName} ${path}`.
