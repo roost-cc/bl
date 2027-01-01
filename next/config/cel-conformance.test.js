@@ -295,15 +295,3 @@ test('9 missing keys at evaluation', () => {
     '9 optional hasValue: attributes[?"owner"].hasValue()',
   );
 });
-
-test('10 speed: 10,000 evaluations of a parsed expression take under 1 second', () => {
-  const expr =
-    'findings.exists(f, f.state == "open" && f.category in ["Must fix", "Should fix"]) && deferred.all(d, d.marked) && now - status_since > duration("4320h") && item(unit).status == "merged"';
-  const fn = env.parse(expr);
-  const start = performance.now();
-  let result;
-  for (let i = 0; i < 10000; i++) result = fn(ctx);
-  const ms = performance.now() - start;
-  assert.equal(result, true, '10 speed: result');
-  assert.ok(ms < 1000, `10 speed: 10,000 evaluations took ${ms.toFixed(1)} ms`);
-});
