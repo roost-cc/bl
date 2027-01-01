@@ -78,9 +78,14 @@ for (const signal of INTERRUPT_SIGNALS) {
   test(`takeInterrupts: a first ${signal} calls the handler and the process goes on; a second exits`, () => {
     const r = runNode([
       `import { takeInterrupts } from ${JSON.stringify(SIGNAL_EXIT)};`,
-      `takeInterrupts((s) => process.stdout.write('handled ' + s + '\\n'));`,
+      // The second part starts from the first call of the handler, once the handler has returned.
+      'let first = true;',
+      `takeInterrupts((s) => {`,
+      `  process.stdout.write('handled ' + s + '\\n');`,
+      `  if (first) setImmediate(() => { process.stdout.write('went on\\n'); process.kill(process.pid, '${signal}'); });`,
+      '  first = false;',
+      '});',
       `process.kill(process.pid, '${signal}');`,
-      `setTimeout(() => { process.stdout.write('went on\\n'); process.kill(process.pid, '${signal}'); }, 200);`,
       `setTimeout(() => { process.stdout.write('alive'); process.exit(0); }, 2000);`,
     ]);
     assert.equal(r.status, EXIT_CODES[signal], `signal ${r.signal}: ${r.stderr}`);

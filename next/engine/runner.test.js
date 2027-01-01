@@ -3138,10 +3138,13 @@ test('a new invocation after a reflog wake does not pull and keeps since; one af
   // 1. A wake from source with nothing new: the new invocation pulls, and the item is still held.
   // 2. Bob closes the task in his clone, and a reflog wake: no pull, so the item is still held.
   // 3. A wake from source: the new invocation pulls Bob's close and goes on to stop.
+  const now = Date.now;
+  let skew = 0;
+  t.mock.method(Date, 'now', () => now() + skew);
   const wake = async (/** @type {any} */ _ctx, /** @type {{ since: number }} */ { since }) => {
     sinces.push(since);
     // So that a pull after this wake gives a later time than this wake's since.
-    await new Promise((done) => setTimeout(done, 20));
+    skew += 1;
     if (sinces.length === 1) return source;
     if (sinces.length === 2) {
       await pushedToOrigin(ctx.backlogDir);

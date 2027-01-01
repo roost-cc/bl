@@ -12,6 +12,7 @@ import { inBox, outsideBox } from './command-history.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { waitUntil } from '../test/helpers/wait-until.js';
 
 /**
  * A `take` that finds `holders` in turn (one per try), then takes the lock
@@ -113,7 +114,9 @@ test('two concurrent takes of one re-entrant lock in one process: the second re-
           dir,
           async () => {
             order.push(`${tag} start`);
-            await delay(50);
+            // Each task ends only after the other one started, so they overlap.
+            const other = tag === 'A' ? 'B' : 'A';
+            await waitUntil(() => (order.includes(`${other} start`) ? true : undefined), `${other} start`);
             order.push(`${tag} end`);
           },
           { timeoutMs: 3000, error: (l) => said.push(l), exit: (c) => said.push(`exit ${c}`) },

@@ -3,7 +3,7 @@
 // only engine/ may import the runner (the layer rule, `next/test/helpers/layers.js`).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { delimiter, join } from 'path';
 import { ConfigurationFaults } from '../config/check.js';
@@ -26,7 +26,6 @@ import { committedStateOf as stateAt } from '../test/helpers/prepare-backlog.js'
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { utopText } from '../test/helpers/utop-pattern.js';
 import { runFlow } from './runner.js';
-import { waitForWake } from './wake.js';
 
 const CATALOGUE = { ...UTOP_STEPS, ...STEPS };
 
@@ -1122,24 +1121,20 @@ test("a step gate has_capacity() over a script whose capacity is available: fals
   assert.deepEqual(usageAtHead(ctx, id), [], 'no session ran');
 });
 
-test("a process suspended at a failing has_capacity() step gate wakes at the box's earliest capacity reset", async () => {
+// The wake at the earliest capacity reset of the profiles that the wake gets is a test of
+// `waitForWake` (wake.test.js).
+test("a process suspended at a failing has_capacity() step gate gives the wake the box's profiles", async () => {
   const { ctx, id } = await listCopy.replayBNext();
-  /** The replay script, whose profiles have no capacity, until the reset `resets_at` when it is given. */
-  const noCapacity = (/** @type {string} */ resets_at = 'null') =>
-    scriptOf([['Work', [SUCCESS]]], [`capacity: { available: false, resets_at: ${resets_at} }`]);
-  const none = noCapacity();
+  const none = scriptOf([['Work', [SUCCESS]]], ['capacity: { available: false, resets_at: null }']);
   /** @type {any[]} */
   const wakes = [];
-  const wake = async (/** @type {any} */ c, /** @type {any} */ suspend) => {
-    // The reset is set at the suspend: the run up to it can take longer than any fixed margin, and
-    // a reset before the start of the wait adds no wake.
-    copyFileSync(noCapacity(`'${new Date(Date.now() + 1000).toISOString()}'`), none);
-    wakes.push({ agents: suspend.agents, source: await waitForWake(c, suspend) });
+  const wake = async (/** @type {any} */ _c, /** @type {any} */ suspend) => {
+    wakes.push(suspend.agents);
     throw new Error('one wake is enough');
   };
   const { value, chunks } = await stderrOfAsync(async () => run(ctx, id, none, { ...RESUME, wake }));
   assert.equal(/** @type {Error} */ (value).message, 'one wake is enough');
-  assert.deepEqual(wakes, [{ agents: ['replay', 'replay-b'], source: 'capacity' }]);
+  assert.deepEqual(wakes, [['replay', 'replay-b']]);
   assert.deepEqual(chunks, [`${id}: suspended at gated before: first: has_capacity()\n`]);
 });
 

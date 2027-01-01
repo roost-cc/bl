@@ -14,7 +14,6 @@ import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { execFileSync } from 'child_process';
-import { setTimeout as delay } from 'timers/promises';
 import { syncMain, mainSyncLockPath, reportMainSync, MAIN_SYNC_LOCK } from './main-sync.js';
 import { holderOf } from './kernel-lock.js';
 import { waitingForLock } from './lock-wait.js';
@@ -255,15 +254,15 @@ process.stdout.write(JSON.stringify(await withMainSyncLock(process.env.BL_TEST_R
 /** The lock wait's announcements in `stderr`. */
 const waitLines = (stderr) => stderr.split('\n').filter((l) => l.startsWith('Waiting for lock ('));
 
-test('withMainSyncLock announces the wait once over several polls', async () => {
+// One announcement over several polls is a test of `awaitLock` (lock-wait.test.js).
+test('withMainSyncLock announces its wait once, and runs once the holder ends', async () => {
   const { root, repo } = makeClone();
   const lockPath = mainSyncLockPath(repo);
-  // A live holder that ends about 300 ms (several polls) after the announcement, which frees its lock.
+  // A live holder that ends at the announcement, which frees its lock.
   const holder = await holdLockInChild(lockPath);
   try {
     const run = lockInChild(repo, {});
     await untilStderrHas(run, waitingForLock(lockPath, holder.pid));
-    await delay(300);
     await holder.kill();
     const r = await run.closed;
     assert.equal(r.status, 0, r.stderr);

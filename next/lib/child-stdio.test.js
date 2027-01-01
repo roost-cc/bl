@@ -26,6 +26,7 @@ import { basename, delimiter, dirname, join } from 'path';
 import { spawnFiles, spawnSyncFiles } from './child-stdio.js';
 import { ignoresSigterm } from '../test/helpers/ignores-sigterm.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { waitUntil } from '../test/helpers/wait-until.js';
 
 // `os.tmpdir()` reads TMPDIR on each call: point it at a fresh dir per test
 // so each test can see whether the helper left its directory behind.
@@ -315,17 +316,21 @@ test(
 );
 
 test('spawnFiles ends its child with SIGTERM when options.signal fires', async () => {
+  // The ready file's directory is in `tmp` too; it is the one entry left there.
+  const ready = join(mkTempDir('bl-child-stdio-ready-'), 'ready');
   const controller = new AbortController();
-  setTimeout(() => controller.abort(), 100);
-  const r = await spawnFiles('sh', ['-c', 'echo started; exec sleep 30'], {
+  const wait = spawnFiles('sh', ['-c', 'echo started; touch "$0"; exec sleep 30', ready], {
     encoding: 'utf8',
     signal: controller.signal,
   });
+  await waitUntil(() => (existsSync(ready) ? true : undefined), 'the ready file of the child');
+  controller.abort();
+  const r = await wait;
   assert.equal(r.signal, 'SIGTERM');
   assert.equal(r.status, null);
   assert.equal(r.error?.name, 'AbortError');
   assert.equal(r.stdout, 'started\n');
-  assert.deepEqual(leftovers(), []);
+  assert.deepEqual(leftovers(), [basename(dirname(ready))]);
 });
 
 test('spawnFiles sends SIGKILL options.sigkillAfter ms after options.signal fires, to a child that ignores SIGTERM', async () => {
@@ -430,11 +435,10 @@ test('spawnFiles with keep writes <base>.out from the start of the child', async
     signal: controller.signal,
     keep: base,
   });
-  const until = Date.now() + 10_000;
-  while (!existsSync(`${base}.out`) || readFileSync(`${base}.out`, 'utf8') !== 'started\n') {
-    assert.ok(Date.now() < until, 'the running child wrote no started line to <base>.out');
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
+  await waitUntil(
+    () => (existsSync(`${base}.out`) && readFileSync(`${base}.out`, 'utf8') === 'started\n' ? true : undefined),
+    'the started line of the running child in <base>.out',
+  );
   controller.abort();
   const r = await wait;
   assert.equal(r.signal, 'SIGTERM');

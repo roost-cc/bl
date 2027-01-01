@@ -120,7 +120,7 @@ test('flowRecords keeps the records that come before the reader, then ends, or g
     emit({ n: 1 });
     emit({ n: 2 });
   });
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(await Array.fromAsync(done), [{ n: 1 }, { n: 2 }]);
 
   const failed = flowRecords(async (emit) => {

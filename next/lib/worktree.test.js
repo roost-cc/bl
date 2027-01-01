@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { findExistingWorktree, listWorktrees, prepareWorktreeOnce, worktreeChanges } from './worktree.js';
 import { holderOf } from './kernel-lock.js';
 import { waitingForLock } from './lock-wait.js';
@@ -155,13 +154,13 @@ test('prepareWorktreeOnce returns what fn returns and releases its lock', async 
   }
 });
 
-// `prepareWorktreeOnce` says once that it waits for another preparer,
-// however many polls the wait takes. The wait runs in a child node process
-// with stderr on a file.
+// `prepareWorktreeOnce` says once that it waits for another preparer. The wait runs in a child
+// node process with stderr on a file. One announcement over several polls is a test of
+// `awaitLock` (lock-wait.test.js).
 test('prepareWorktreeOnce announces once', async () => {
   const repo = mkTempDir('bl-prepare-once-');
   git(repo, 'init', '-q');
-  // A live holder that ends about 4 polls of 100 ms after the announcement, which frees its lock.
+  // A live holder that ends at the announcement, which frees its lock.
   const holder = await holdLockInChild(join(repo, '.git', 'bl-prepare-b.lock'));
   try {
     const script = `import { prepareWorktreeOnce } from ${JSON.stringify(WORKTREE)};
@@ -171,7 +170,6 @@ process.stdout.write(await prepareWorktreeOnce(process.env.BL_TEST_REPO, 'b', as
     });
     const line = waitingForLock(join(repo, '.git', 'bl-prepare-b.lock'), holder.pid);
     await untilStderrHas(run, line);
-    await delay(400);
     await holder.kill();
     const r = await run.closed;
     assert.equal(r.status, 0, r.stderr);

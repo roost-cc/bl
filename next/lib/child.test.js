@@ -576,8 +576,10 @@ test('runLongChild returns exit 130 and 143 to its caller as exits', () => {
 
 test('runLongChild ends its child with SIGTERM when opts.signal fires', async () => {
   const controller = new AbortController();
-  setTimeout(() => controller.abort(), 100);
-  const r = await runLongChild('sleep', ['30'], { signal: controller.signal });
+  // runLongChild starts the child before it returns, so the abort comes after the start.
+  const wait = runLongChild('sleep', ['30'], { signal: controller.signal });
+  controller.abort();
+  const r = await wait;
   assert.equal(r.signal, 'SIGTERM');
   assert.equal(r.error?.name, 'AbortError');
 });
@@ -610,8 +612,9 @@ test('a long child that exits on SIGTERM gets no SIGKILL, and no SIGKILL timer h
   const r = runScript(
     [
       `const controller = new AbortController();`,
-      `setTimeout(() => controller.abort(), 100);`,
-      `const r = await runLongChild('sleep', ['30'], { signal: controller.signal });`,
+      `const wait = runLongChild('sleep', ['30'], { signal: controller.signal });`,
+      `controller.abort();`,
+      `const r = await wait;`,
       `console.log(r.signal);`,
     ].join('\n'),
     { timeout: SIGKILL_AFTER_MS / 2 },
@@ -882,13 +885,27 @@ test('a synchronous child that SIGINT ends still has its history line', () => {
 test('startDetached starts a child that outlives its parent, in a session of its own, and records nothing', async () => {
   const dir = mkTempDir('bl-detached-');
   const marker = join(dir, 'marker');
-  // The child waits 300 ms, then writes its session id and its parent's pid to the marker.
-  const child = `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, require('child_process').execSync('ps -o sid= -p ' + process.pid).toString().trim() + ' ' + process.ppid), 300)`;
+  // The child waits until its parent, whose pid is its argument, is gone (at most 1000 polls), then
+  // writes its session id and its parent's pid to the marker. Node reads process.ppid once, at its
+  // first use.
+  const alive = (/** @type {number} */ pid) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  const child = `const alive = ${alive}; let polls = 0;
+const timer = setInterval(() => {
+  if (alive(Number(process.argv[1])) && ++polls < 1000) return;
+  clearInterval(timer);
+  require('fs').writeFileSync(${JSON.stringify(marker)}, require('child_process').execSync('ps -o sid= -p ' + process.pid).toString().trim() + ' ' + process.ppid);
+}, 10);`;
   const parent = [
     `import { startDetached } from ${JSON.stringify(new URL('./child.js', import.meta.url).href)};`,
     `import { withRecorder } from ${JSON.stringify(new URL('./command-history.js', import.meta.url).href)};`,
     `const recorder = { backlogDir: ${JSON.stringify(dir)}, keepDays: 14, bl: ['bl'], check: () => [] };`,
-    `await withRecorder(recorder, () => startDetached(process.execPath, ['-e', ${JSON.stringify(child)}], ${JSON.stringify(dir)}));`,
+    `await withRecorder(recorder, () => startDetached(process.execPath, ['-e', ${JSON.stringify(child)}, String(process.pid)], ${JSON.stringify(dir)}));`,
     'console.log(process.pid);',
   ].join('\n');
   const r = spawnSyncFiles(process.execPath, ['--input-type=module', '-e', parent], {
@@ -896,7 +913,6 @@ test('startDetached starts a child that outlives its parent, in a session of its
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   assert.equal(r.status, 0, String(r.stderr));
-  assert.equal(existsSync(marker), false, 'the parent ended before the child');
   const [sid, ppid] = (
     await waitUntil(() => (existsSync(marker) ? readFileSync(marker, 'utf8') : undefined), 'the child')
   ).split(' ');
