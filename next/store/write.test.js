@@ -240,7 +240,7 @@ test('a file that another writer changes before the follow keeps its text and is
   assert.ok(warning.includes(S1) && warning.includes(commit), warning);
   const later = (/** @type {any} */ w) => w.set('S-1', 'Notes', 'Later.');
   await assert.rejects(storeWrite(ctx, { message: 'later' }, later), (error) => {
-    for (const part of [S1, `checkout HEAD -- ${S1}`, 'bl sync --commit'])
+    for (const part of [S1, `checkout HEAD -- ':(literal)${S1}'`, 'bl sync --commit'])
       assert.ok(error.message.includes(part), part);
     return true;
   });
