@@ -96,11 +96,9 @@ const CAPACITY = [{ entry: { condition: 'has_capacity()', class: 'expected' }, t
 
 /**
  * A recheck timer far longer than replay agent processes take to start under full-suite load
- * (6 s), and the bound of a wake at once: half of it. A wake at once and a wake by the timer are
- * then seconds apart.
+ * (6 s): a source that wins against it came well before the timer.
  */
 const LONG_MINUTES = 0.1;
-const AT_ONCE_MS = 3000;
 
 /** Wait for a wake, and give its source and the time it took, in ms. */
 async function timed(/** @type {Promise<string>} */ wake) {
@@ -137,9 +135,9 @@ test('a burst of commits gives one wake, BURST_MS after the last commit', async 
 test('SIGUSR2 wakes it, and its listener is removed', async () => {
   const ctx = backlog();
   const before = usr2();
-  const wake = timed(waitForWake(ctx, { failing: PLAIN }));
+  const wake = waitForWake(ctx, { failing: PLAIN });
   sendUsr2();
-  assertWoke(await wake, 'signal', timerMs(ctx));
+  assertWoke(await wake, 'signal');
   assert.equal(usr2(), before);
 });
 
@@ -150,9 +148,9 @@ test('a child promise that settles wakes it with child, and its watchers are rem
     /** @type {(value?: unknown) => void} */
     let end = () => {};
     const child = new Promise((resolve, reject) => (end = settle === 'resolve' ? resolve : reject));
-    const wake = timed(waitForWake(ctx, { failing: [], child }));
+    const wake = waitForWake(ctx, { failing: [], child });
     setTimeout(() => end(new Error('ended')), 50);
-    assertWoke(await wake, 'child', timerMs(ctx), settle);
+    assertWoke(await wake, 'child', settle);
     // The reflog watcher and the timer keep no handle open either: the test file ends.
     assert.equal(usr2(), before, `${settle}: the SIGUSR2 listener is removed`);
   }
@@ -164,7 +162,7 @@ test('open, checked after the watchers start, wakes it at once when it gives tru
   /** @type {number[]} the SIGUSR2 listeners when open runs */
   const seen = [];
   const open = async () => (seen.push(usr2()), true);
-  assertWoke(await timed(waitForWake(ctx, { failing: PLAIN, open })), 'recheck', timerMs(ctx));
+  assertWoke(await waitForWake(ctx, { failing: PLAIN, open }), 'recheck');
   assert.deepEqual(seen, [before + 1], 'the signal listener is on before open runs');
   assert.equal(usr2(), before);
 });
@@ -175,11 +173,8 @@ test('a capacity reset that passes while open runs still wakes it at once', asyn
   const soon = resets(ctx);
   // open returns only after soon's reset has passed.
   const open = async () => (await new Promise((done) => setTimeout(done, soon - Date.now() + 100)), false);
-  const { source, ms } = await withEnv(env, () =>
-    timed(waitForWake(ctx, { failing: CAPACITY, agents: ['soon'], open })),
-  );
+  const source = await withEnv(env, () => waitForWake(ctx, { failing: CAPACITY, agents: ['soon'], open }));
   assert.equal(source, 'capacity');
-  assert.ok(ms < AT_ONCE_MS, `woke after ${ms} ms`);
 });
 
 test('wake_capacity_becomes_available_after_open: a profile that gets capacity while open runs wakes it at once', async () => {
@@ -199,10 +194,8 @@ test('wake_capacity_becomes_available_after_open: a profile that gets capacity w
       if (gets) writeCapacity(script, '{ available: true, resets_at: null }');
       return false;
     };
-    const woke = await withEnv(replayEnv(script), () =>
-      timed(waitForWake(ctx, { failing: CAPACITY, agents: names, open })),
-    );
-    assertWoke(woke, expected, timerMs(ctx), what);
+    const woke = await withEnv(replayEnv(script), () => waitForWake(ctx, { failing: CAPACITY, agents: names, open }));
+    assertWoke(woke, expected, what);
   }
 });
 
@@ -283,42 +276,44 @@ test('gate_recheck_minutes wakes it with no commit and no signal', async () => {
   assert.ok(ms >= 250, `woke after ${ms} ms`);
 });
 
-test('wake_timer_since: the timer is due gate_recheck_minutes after since, and at once when that time has passed', async () => {
-  const ctx = backlog(LONG_MINUTES); // 6 s
-  // A since that the wait used up before it started: the timer wakes it at once.
-  const past = await timed(waitForWake(ctx, { failing: PLAIN, since: Date.now() - timerMs(ctx) - 1000 }));
-  assert.equal(past.source, 'timer');
-  assert.ok(past.ms < AT_ONCE_MS, `woke after ${past.ms} ms`);
-  // A since that is partly used up: the timer wakes it at the rest of the time, not a whole one.
-  const partly = await timed(waitForWake(ctx, { failing: PLAIN, since: Date.now() - timerMs(ctx) + 1000 }));
-  assert.equal(partly.source, 'timer');
-  assert.ok(partly.ms >= 900 && partly.ms < AT_ONCE_MS, `woke after ${partly.ms} ms`);
-  // With no since, the timer counts from the start of the wait (run_children).
-  const none = await timed(waitForWake(backlog(0.005), { failing: PLAIN })); // 300 ms
-  assert.equal(none.source, 'timer');
-  assert.ok(none.ms >= 250, `woke after ${none.ms} ms`);
-});
+// The timer is 1 minute, and the test's timeout is far below it: a wait that counted the whole
+// minute from its own start, not from since, ends the test at its timeout.
+test(
+  'wake_timer_since: the timer is due gate_recheck_minutes after since, and at once when that time has passed',
+  { timeout: 20_000 },
+  async () => {
+    const ctx = backlog(1);
+    // A since that the wait used up before it started: the timer wakes it at once.
+    assert.equal(await waitForWake(ctx, { failing: PLAIN, since: Date.now() - timerMs(ctx) - 1000 }), 'timer');
+    // A since that is partly used up: the timer wakes it at the rest of the time, not a whole one.
+    const partly = await timed(waitForWake(ctx, { failing: PLAIN, since: Date.now() - timerMs(ctx) + 1000 }));
+    assert.equal(partly.source, 'timer');
+    assert.ok(partly.ms >= 900, `woke after ${partly.ms} ms`);
+    // With no since, the timer counts from the start of the wait (run_children).
+    const none = await timed(waitForWake(backlog(0.005), { failing: PLAIN })); // 300 ms
+    assert.equal(none.source, 'timer');
+    assert.ok(none.ms >= 250, `woke after ${none.ms} ms`);
+  },
+);
 
 test("a failing has_capacity() entry wakes it at the earliest resets_at of the box's profiles with no capacity", async () => {
   const ctx = backlog();
   const env = replayEnv(capacityScript('{ available: true }'));
   const wake = (/** @type {any} */ failing, /** @type {string[]} */ agents, minutes = 15) =>
     withEnv(env, () =>
-      timed(waitForWake({ ...ctx, flowSet: { ...ctx.flowSet, gateRecheckMinutes: minutes } }, { failing, agents })),
+      waitForWake({ ...ctx, flowSet: { ...ctx.flowSet, gateRecheckMinutes: minutes } }, { failing, agents }),
     );
   // free has capacity, so its reset counts for nothing; never gives no reset; soon is the earliest,
-  // and later (5 s) is the next.
+  // and later (5 s) is the next. The timer (3 s) comes between them: a wake for later loses to it.
   resets(ctx);
-  const { source, ms } = await wake(CAPACITY, ['free', 'later', 'never', 'soon']);
-  assert.equal(source, 'capacity');
-  assert.ok(ms < AT_ONCE_MS, `woke after ${ms} ms`);
+  assert.equal(await wake(CAPACITY, ['free', 'later', 'never', 'soon'], 0.05), 'capacity');
 
   // resets_at: null adds no timer, and an entry with no has_capacity() call adds none either.
   for (const [failing, agents] of [
     [CAPACITY, ['never', 'free']],
     [PLAIN, ['soon']],
   ]) {
-    assert.equal((await wake(failing, agents, 0.02)).source, 'timer', agents.join(', '));
+    assert.equal(await wake(failing, agents, 0.02), 'timer', agents.join(', '));
   }
 });
 
@@ -332,11 +327,17 @@ test('waitForWake starts the capacity timer from the reset deadline after slow c
     ...names.map((name) => `${name}: { adapter: replay, env: { REPLAY_SCRIPT: '${script}' } }`),
     '',
   ].join('\n');
-  const ctx = engineBacklog({}, 'repos: {}\n', undefined, { 'config/agents.yaml': agents });
-  const deadline = Date.now() + 5000;
+  const base = engineBacklog({}, 'repos: {}\n', undefined, { 'config/agents.yaml': agents });
+  const now = Date.now();
+  const deadline = now + 5000;
   writeCapacity(script, noCapacity(deadline));
-  const source = await withEnv(replayEnv(script), () => waitForWake(ctx, { failing: CAPACITY, agents: names }));
+  // The recheck timer is due 100 ms after the reset, less than ten capacity queries take: a
+  // capacity timer started after the queries with the whole 5 s loses to it.
+  const ctx = { ...base, flowSet: { ...base.flowSet, gateRecheckMinutes: 5100 / 60_000 } };
+  const source = await withEnv(replayEnv(script), () =>
+    waitForWake(ctx, { failing: CAPACITY, agents: names, since: now }),
+  );
   const late = Date.now() - deadline;
   assert.equal(source, 'capacity');
-  assert.ok(late >= -50 && late < 500, `woke ${late} ms after the reset`);
+  assert.ok(late >= -50, `woke ${late} ms after the reset`);
 });

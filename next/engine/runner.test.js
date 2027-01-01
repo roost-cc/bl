@@ -1988,11 +1988,23 @@ const DONE_GATE = 'children("task").all(c, c.closed)';
 /** The text of DONE_GATE while the task T-1 is open. */
 const DONE_GATE_T1 = `${DONE_GATE} (T-1)`;
 
-test('with waitForWake, a failing status gate commits gated: <to> and a flow_end and keeps the item lock; a commit that opens the gate wakes it within 2 seconds, and the same process resumes with the first by and goes on to stop', async (t) => {
+test('with waitForWake, a failing status gate commits gated: <to> and a flow_end and keeps the item lock; the commit that opens the gate wakes it through the reflog, and the same process resumes with the first by and goes on to stop', async (t) => {
   const ctx = backlog();
   const { id, task } = await storyWithTask(ctx);
   const { catalogue, ran } = fakeSteps();
-  const run = suspending(t, ctx, { id, resume: true, by: 'F-1', catalogue });
+  // The test closes the task after the wait's own check of the gate (open), so the recheck source
+  // cannot win.
+  let checks = 0;
+  const wake = (/** @type {any} */ c, /** @type {any} */ suspend) =>
+    waitForWake(c, {
+      ...suspend,
+      open: async () => {
+        const opened = await suspend.open();
+        checks += 1;
+        return opened;
+      },
+    });
+  const run = suspending(t, ctx, { id, resume: true, by: 'F-1', catalogue, wake });
   await until('the suspend', () => run.lines().includes(`${id}: suspended at gated: done: ${DONE_GATE_T1}`));
   assert.deepEqual(stateOf(ctx, id), {
     status: 'implemented',
@@ -2004,12 +2016,16 @@ test('with waitForWake, a failing status gate commits gated: <to> and a flow_end
     message: `${id}: process ${process.pid} runs or waits on this item; bl stop ${id} ends it`,
   });
 
+  await until('the wait checks the gate', () => checks === 1);
   await closeTask(ctx, task);
-  const at = Date.now();
   const result = await run.pending;
-  const ms = Date.now() - at;
   t.mock.restoreAll();
-  assert.ok(ms < 2000, `woke after ${ms} ms`);
+  // The recheck timer is 15 minutes: only the commit's reflog entry can wake it in the test.
+  assert.deepEqual(
+    run.wakeLines().map((line) => line.includes('woke (reflog)')),
+    [true],
+    run.lines().join('\n'),
+  );
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
   assert.deepEqual(ran, ['close'], 'close does not run again');
   assert.deepEqual(eventsOf(ctx, id), ['flow_start', 'flow_end', 'flow_start', 'flow_end']);
@@ -2120,10 +2136,9 @@ test('SIGUSR2 wakes a suspended process, and so does gate_recheck_minutes, with 
     const ctx = { ...base, flowSet: { ...base.flowSet, gateRecheckMinutes: minutes } };
     const { id, task } = await storyWithTask(ctx);
     const { catalogue } = fakeSteps();
-    /** @type {{ source: unknown, ms: number }[]} each wake, and its time after the poke */
+    /** @type {unknown[]} the source of each wake */
     const wakes = [];
     let closed = false;
-    let at = 0;
     // The task closes just after the wake's own check (open) found it open, so the recheck
     // source cannot win: only the poke wakes the process.
     const wake = async (/** @type {any} */ c, /** @type {any} */ suspend) => {
@@ -2134,18 +2149,17 @@ test('SIGUSR2 wakes a suspended process, and so does gate_recheck_minutes, with 
         return opened;
       };
       const source = await waitForWake(c, { ...suspend, open });
-      wakes.push({ source, ms: Date.now() - at });
+      wakes.push(source);
       return source;
     };
     const run = suspending(t, ctx, { id, resume: true, catalogue, wake });
     await until('the task closes', () => closed);
-    at = Date.now();
     /** @type {() => void} */ (poke)();
     const result = await run.pending;
     t.mock.restoreAll();
     assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' }, how);
     assert.equal(wakes.length, 1, how);
-    assertWoke(wakes[0], String(expected), Number(minutes) * 60_000, String(how));
+    assertWoke(wakes[0], String(expected), String(how));
   }
 });
 
