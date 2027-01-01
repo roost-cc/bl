@@ -181,6 +181,53 @@ test('repoCommands gives the scopes of a list of shared definitions in list orde
   });
 });
 
+// repoCommands reads four layers: the shop's top level, the shop's repo entry, the operator's top
+// level and the operator's repo entry. A later layer wins for each key, a map merges key by key,
+// and a list replaces the value below it whole.
+test("repoCommands merges a repo's commands over the shop's and the operator's top level and repo entry", () => {
+  const HEAD = 'color_scheme: mocha\nlanguage: en\n';
+  const stages = (/** @type {string} */ s) => `plugin_registry: { stages: { ${s} } }`;
+  const entry = (/** @type {string} */ s) => `repos: { web: { ${stages(s)} } }`;
+  const lines = (/** @type {string} */ command) => ({ lines: [command] });
+  for (const [name, shop, operator, key, want] of /** @type {const} */ ([
+    [
+      'a map merges key by key over the shop top level and entry',
+      `${stages('repo.test: { test: { unit: top-unit } }')}\n${entry('repo.test: { test: { e2e: entry-e2e } }')}`,
+      undefined,
+      'tests',
+      [
+        { scope: 'unit', lines: ['top-unit'] },
+        { scope: 'e2e', lines: ['entry-e2e'] },
+      ],
+    ],
+    [
+      'the operator top level wins over the shop entry',
+      entry('repo.lint: shop-lint'),
+      stages('repo.lint: op-lint'),
+      'lint',
+      [lines('op-lint')],
+    ],
+    [
+      'the operator entry wins over the operator top level',
+      `${stages('repo.format: shop-top')}\n${entry('repo.format: shop-entry')}`,
+      `${stages('repo.format: op-top')}\n${entry('repo.format: op-entry')}`,
+      'format',
+      [lines('op-entry')],
+    ],
+    [
+      'a list replaces the value below it whole',
+      `${stages('fa: { lint: lint-a }, fb: { lint: lint-b }')}\n${entry('repo.lint: [fa, fb]')}`,
+      entry('repo.lint: [fb]'),
+      'lint',
+      [lines('lint-b')],
+    ],
+  ])) {
+    const files = { 'backlog/backlog.yaml': `${HEAD}${shop}\n` };
+    if (operator) files['.config/bl/config.yaml'] = `${operator}\n`;
+    assert.deepEqual(repoCommands(load(fixture(files)), 'web')[key], want, name);
+  }
+});
+
 /** The faults of `stageFaults` on the fixture `dirs`, as the report shows them. */
 function faultsOf(/** @type {{ home: string, backlogDir: string, operatorDir: string }} */ dirs) {
   // The report names a file under $HOME as `~/…`.

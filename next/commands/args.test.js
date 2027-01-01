@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ArgumentParser } from 'argparse';
-import { addArgs, addOpArgs, ITEM_ID, yamlValue } from './args.js';
+import { addArgs, addOpArgs, ITEM_ID, regexArg, yamlValue } from './args.js';
 import { Parser } from './parser.js';
 import { entryArgs } from './entry.js';
 import { OPS } from './ops/index.js';
@@ -30,6 +30,13 @@ test('a circular YAML alias in an attribute is refused with the value named', ()
     });
   }
   assert.deepEqual(yamlValue('[&a [1], *a]'), [[1], [1]], 'an alias that does not hold itself is a value');
+});
+
+test('regexArg gives a case-sensitive regex of a token, and names its option for a text that is no regex', () => {
+  const grep = regexArg('--grep', 'join\\(', 'm');
+  assert.ok(grep.test('a join() call'));
+  assert.ok(!regexArg('--grep', 'retry', 'm').test('# S-9 · Retry the join'));
+  assert.throws(() => regexArg('--grep', 'join(', 'm'), /^Error: --grep: /);
 });
 
 test('addArgs adds an option and a positional, by the key as it is typed', () => {
