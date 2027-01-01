@@ -27,7 +27,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'fs';
 import { dirname, join, sep } from 'path';
 import { fileURLToPath } from 'url';
-import { full, simple } from 'acorn-walk';
+import { recursive, simple } from 'acorn-walk';
 import { realOrResolved } from '../lib/real-path.js';
 import { calleeName, codeFiles, fileImports, parseSource } from './helpers/source-ast.js';
 import { mkTempDir } from './helpers/tempdir.js';
@@ -129,26 +129,104 @@ test('the lock guard finds another module that takes the backlog lock, and passe
 const LOCKED_WRITES = ['storeWrite', 'flowWrite'];
 
 /**
- * Each read of an outer `ctx` in an inline callback of a store write (`LOCKED_WRITES`) in the code
- * of `dir`: `["<file>:<line>"]`, the line of the read. A callback that has a parameter `ctx` reads
- * no outer one.
+ * The names that a declaration binds: an identifier, or each name of a destructuring pattern.
+ * @param {any} pattern
+ * @returns {string[]}
+ */
+function boundNames(pattern) {
+  if (pattern === null || pattern === undefined) return [];
+  switch (pattern.type) {
+    case 'Identifier':
+      return [pattern.name];
+    case 'AssignmentPattern':
+      return boundNames(pattern.left);
+    case 'RestElement':
+      return boundNames(pattern.argument);
+    case 'ArrayPattern':
+      return pattern.elements.flatMap(boundNames);
+    case 'ObjectPattern':
+      return pattern.properties.flatMap((/** @type {any} */ p) => boundNames(p.type === 'Property' ? p.value : p));
+    default:
+      return [];
+  }
+}
+
+/**
+ * The names that the statements `body` declare in their scope: `let`, `const`, `class` and
+ * `function`, and, with `hoisted`, each `var` of the function that they are the body of.
+ * @param {any[]} body
+ * @param {boolean} hoisted
+ */
+function declaredNames(body, hoisted) {
+  /** @type {string[]} */
+  const names = [];
+  for (const statement of body) {
+    if (statement.type === 'VariableDeclaration' && statement.kind !== 'var') {
+      names.push(...statement.declarations.flatMap((/** @type {any} */ d) => boundNames(d.id)));
+    } else if ((statement.type === 'FunctionDeclaration' || statement.type === 'ClassDeclaration') && statement.id) {
+      names.push(statement.id.name);
+    }
+  }
+  if (hoisted) {
+    const program = /** @type {any} */ ({ type: 'Program', body, sourceType: 'module' });
+    recursive(program, null, {
+      Function() {},
+      VariableDeclaration(node, st, c) {
+        if (node.kind === 'var') names.push(...node.declarations.flatMap((d) => boundNames(d.id)));
+        for (const d of node.declarations) if (d.init) c(d.init, st, 'Expression');
+      },
+    });
+  }
+  return names;
+}
+
+/**
+ * Each read of an outer `ctx` in an inline callback of a store write (`LOCKED_WRITES`, or a name
+ * that a file imports one of them as) in the code of `dir`: `["<file>:<line>"]`, the line of the
+ * read. The read may be in the callback's body or in a default value of its parameters. A `ctx`
+ * that the callback binds itself (a parameter, or a declaration in a scope of its own around the
+ * read) is not an outer one.
  * @param {string} dir  a tree of commands
  */
 export function outerContextReads(dir) {
   return codeFiles(dir).flatMap(({ file, source }) => {
     /** @type {string[]} */
     const found = [];
-    simple(parseSource(source), {
+    const ast = parseSource(source);
+    const writes = new Set(LOCKED_WRITES);
+    simple(ast, {
+      ImportSpecifier(node) {
+        const imported = /** @type {any} */ (node.imported);
+        if (LOCKED_WRITES.includes(imported.name ?? imported.value)) writes.add(node.local.name);
+      },
+    });
+    /** The walk of a callback: `shadowed` says whether a binding of its own named `ctx` covers the node. */
+    const visitors = {
+      Identifier(/** @type {any} */ node, /** @type {{ shadowed: boolean }} */ st) {
+        if (!st.shadowed && node.name === 'ctx') found.push(`${file}:${node.loc?.start.line}`);
+      },
+      Function(/** @type {any} */ node, /** @type {{ shadowed: boolean }} */ st, /** @type {any} */ c) {
+        const params = node.params.flatMap(boundNames);
+        const inner = { shadowed: st.shadowed || params.includes('ctx') };
+        for (const param of node.params) c(param, inner, 'Pattern');
+        const body = node.body.type === 'BlockStatement' ? declaredNames(node.body.body, true) : [];
+        c(
+          node.body,
+          { shadowed: inner.shadowed || body.includes('ctx') },
+          node.expression ? 'Expression' : 'Statement',
+        );
+      },
+      BlockStatement(/** @type {any} */ node, /** @type {{ shadowed: boolean }} */ st, /** @type {any} */ c) {
+        const inner = { shadowed: st.shadowed || declaredNames(node.body, false).includes('ctx') };
+        for (const statement of node.body) c(statement, inner, 'Statement');
+      },
+    };
+    simple(ast, {
       CallExpression(call) {
         const fn = call.arguments.at(-1);
-        if (!LOCKED_WRITES.includes(calleeName(call.callee) ?? '')) return;
+        if (!writes.has(calleeName(call.callee) ?? '')) return;
         if (fn?.type !== 'ArrowFunctionExpression' && fn?.type !== 'FunctionExpression') return;
-        if (fn.params.some((p) => p.type === 'Identifier' && p.name === 'ctx')) return;
-        full(fn.body, (node, _, type) => {
-          if (type === 'Identifier' && /** @type {any} */ (node).name === 'ctx') {
-            found.push(`${file}:${node.loc?.start.line}`);
-          }
-        });
+        recursive(fn, { shadowed: false }, visitors);
       },
     });
     return found;
@@ -169,8 +247,27 @@ test('the context guard finds a callback that reads an outer ctx, and passes one
       'await flowWrite(ctx, type, message, box, function (w) { return w.log(ctx); });',
       '',
     ].join('\n'),
-    'own.js': 'await storeWrite(ctx, {}, (w, ctx) => w.set(ctx.id, other.ctx));\n',
+    'own.js': [
+      'await storeWrite(ctx, {}, (w, ctx) => w.set(ctx.id, other.ctx));',
+      'await storeWrite(ctx, {}, (w) => { const ctx = w.ctx; return ctx.id; });',
+      'await storeWrite(ctx, {}, (w) => { if (w) { var ctx = w; } return ctx.id; });',
+      '',
+    ].join('\n'),
+    'defaults.js': 'await storeWrite(ctx, {}, (w, v = ctx.view) => w.set(v.id));\n',
+    'alias.js': [
+      "import { storeWrite as save } from './write.js';",
+      'await save(ctx, {}, (w) => w.set(ctx.id));',
+      'await storeWrite(ctx, {}, (w) => { { const ctx = w; } return ctx.id; });',
+      '',
+    ].join('\n'),
   };
   for (const [path, text] of Object.entries(files)) writeFileSync(join(dir, path), text);
-  assert.deepEqual(outerContextReads(dir), ['reads.js:2', 'reads.js:2', 'reads.js:4']);
+  assert.deepEqual(outerContextReads(dir).sort(), [
+    'alias.js:2',
+    'alias.js:3',
+    'defaults.js:1',
+    'reads.js:2',
+    'reads.js:2',
+    'reads.js:4',
+  ]);
 });
