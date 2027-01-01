@@ -1816,6 +1816,51 @@ test('resume on interrupted: <box> with a last outcome entry for the box follows
   assert.deepEqual(stateOf(ctx, id), { status: 'done', run: 'idle' });
 });
 
+test('resume on waiting: <box> checks the log and the state again after the resume read them, before the box commits', async (t) => {
+  /**
+   * A waiting story with a logged success, resumed while another writer changes a file of the item
+   * once the resume read the log: the box reads its repo contexts between the two.
+   * @param {(ctx: any, id: string) => void} other
+   */
+  const resumeRacing = async (other) => {
+    const ctx = backlog();
+    const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
+    await appendLog(ctx, id, outcomeEntry('wait_implement'));
+    const base = head(ctx);
+    let calls = 0;
+    const repoContexts = () => {
+      if (++calls === 2) other(ctx, id);
+      return [];
+    };
+    const { catalogue } = fakeSteps();
+    const error = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue, repoContexts }).then(
+      () => null,
+      (e) => e,
+    );
+    assert.ok(calls >= 2, 'the other writer ran');
+    return { ctx, id, base, error };
+  };
+  await t.test('a newer outcome: the box follows it', async () => {
+    const { ctx, id, base } = await resumeRacing((c, i) =>
+      appendFileSync(
+        join(itemPath(c, i), 'log.jsonl'),
+        `${JSON.stringify({ at: AT, ...outcomeEntry('wait_implement', 'failure') })}\n`,
+      ),
+    );
+    const [first] = commitsSince(ctx, base);
+    assert.ok(first.subject.startsWith(`${id}: wait_implement failure`), first.subject);
+  });
+  await t.test('a new state: the box commits nothing, and the command fails', async () => {
+    const moved = { status: 'implemented', run: 'idle' };
+    const { ctx, id, base, error } = await resumeRacing((c, i) =>
+      writeFileSync(join(itemPath(c, i), 'state.json'), `${JSON.stringify(moved)}\n`),
+    );
+    assert.match(String(error?.message), /changed while bl ran/);
+    assert.deepEqual(commitsSince(ctx, base), []);
+    assert.deepEqual(stateOf(ctx, id), moved);
+  });
+});
+
 /** A `signature` entry, as `bl sign` writes it: no state entry. */
 const SIGNATURE = {
   event: 'signature',

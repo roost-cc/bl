@@ -737,10 +737,12 @@ async function invoke(
   const stored = /** @type {import('./run-state.js').State} */ (readState(started, item));
   /** @type {string|undefined} the outcome a resumed start follows with no step */
   let given;
+  /** Whether `given` is the outcome that the log holds for the start box, not the one that a gated state keeps. */
+  let givenByLog = false;
   /** @type {string} */
   let start;
   if (resume) {
-    const way = await wayNow(ctx, item, stored, { repoContexts, overrides, catalogue });
+    const way = await wayNow(started, item, stored, { repoContexts, overrides, catalogue });
     if ('held' in way) {
       // Still held: the process suspends at the stored run state, with no commit.
       const { kind, arg } = parseRun(stored.run);
@@ -750,6 +752,7 @@ async function invoke(
     }
     if ('entries' in way) return { result: way };
     ({ start, outcome: given } = way);
+    givenByLog = given !== undefined && parseRun(stored.run).kind !== 'gated';
     if (woke !== undefined) info(`${id}: woke (${woke}), going on from ${stored.run}`);
   } else {
     const name = /** @type {string} */ (entry);
@@ -951,10 +954,13 @@ async function invoke(
       let stepNote;
       /** Whether the box's step ran: a resumed start with an outcome runs none. */
       let ran = false;
+      /** Whether the box follows the outcome that the log holds for it, with no step. */
+      let followsLog = false;
       if (given !== undefined) {
         // A resumed start with an outcome: no step gate, no step, no post-conditions.
         outcome = given;
         given = undefined;
+        followsLog = givenByLog;
       } else {
         const visit = (visits.get(box) ?? 0) + 1;
         visits.set(box, visit);
@@ -1014,7 +1020,9 @@ async function invoke(
        * decision made again on a new view starts from the same state as the first.
        *
        * 1. An outcome that `bl outcome` logged for the box while its step ran, when it is the
-       *    item's newest state entry, wins over the step's, with no post-conditions.
+       *    item's newest state entry, wins over the step's, with no post-conditions. A box that
+       *    follows a logged outcome with no step reads that outcome again on `view`, so a newer one
+       *    wins; when the newest state entry is no longer an outcome for the box, it throws.
        * 2. Else a step that ended with no outcome ends the invocation at its box (`idleEnd`).
        * 3. Else, after `success` of a step, the post-conditions, with the step's `ctx.snapshot`:
        *    a failing entry makes the outcome `failure`.
@@ -1025,9 +1033,17 @@ async function invoke(
        */
       const decide = async (view) => {
         const notes = stepNote === undefined ? [] : [stepNote];
-        const logged = ran ? loggedOutcome(view, item, box) : undefined;
+        if (logStart !== null) {
+          // The box's commit is the start's commit too: it never writes back a state that changed since.
+          const now = /** @type {import('./run-state.js').State} */ (readState(view, item));
+          if (now.status !== stored.status || now.run !== stored.run) {
+            throw new Error(`${id}: its state changed while bl ran; run it again`);
+          }
+        }
+        const logged = ran || followsLog ? loggedOutcome(view, item, box) : undefined;
+        if (followsLog && logged === undefined) throw new Error(`${id}: its log changed while bl ran; run it again`);
         let decided = logged ?? stepOutcome;
-        const base = { resumed: logged !== undefined, status, end: null, next: STOP, from: box };
+        const base = { resumed: ran && logged !== undefined, status, end: null, next: STOP, from: box };
         if (decided === null) return { ...base, outcome: null, note: noted };
         if (logged === undefined && ran && decided === 'success') {
           // The step's snapshot: an agent step takes a new one after repo.pre-agent.
@@ -1101,12 +1117,19 @@ async function invoke(
        * the store write commits. The step does not run again. Every other error of the store
        * write crashes the box, and so does a staged function that throws on a view. The staged
        * texts may differ from the ones that the first view held: an agent's usage entry, for
-       * example, gets a new `at` (`boxSession`, `next/steps/agent.js`).
+       * example, gets a new `at` (`boxSession`, `next/steps/agent.js`). When the box's commit is
+       * also the start's (a resumed start that follows an outcome with no step), its first view
+       * carries the notes of the start's read view, and each decision checks that the state is
+       * still the one that the start read.
        * @returns {Promise<Decision>}
        */
       const boxCommit = async () => {
+        // The commit of a start that ran no step is the start's commit too: it checks what the start read.
+        let startReads = logStart === null ? [] : [...(started.reads ?? [])];
         for (;;) {
           const view = viewOf(staged);
+          for (const [path, noted] of startReads) view.reads?.set(path, noted);
+          startReads = [];
           const d = await decide(view);
           const subject =
             d.outcome === null
