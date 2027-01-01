@@ -17,6 +17,7 @@ import { fakeTmux, renamedTitles } from '../test/helpers/fake-tmux.js';
 import { recording } from '../test/helpers/recording.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { waitUntil } from '../test/helpers/wait-until.js';
 import {
   captureTmuxWindowId,
   clearTabTitle,
@@ -485,19 +486,19 @@ test('after the exit hook the next title is not padded', () => {
  * Run `body` as an ES module in a child `node` under a fake tmux, which sets
  * its own format, send it `signal` once it prints `ready`, and resolve with
  * its exit code, signal and the fake tmux's calls. `mod(path)` in `body` is
- * the URL of `path`, relative to this file.
+ * the URL of `path`, relative to this file. The child prints `ready` after
+ * `body`, unless `readyInBody`: then `body` prints it itself.
  */
-async function signalChild(body, signal) {
+async function signalChild(body, signal, { readyInBody = false } = {}) {
   const fake = fakeTmux();
   const url = (path) => JSON.stringify(new URL(path, import.meta.url).href);
-  const code = `${body.replace(/mod\(([\w./-]+)\)/g, (_, p) => url(p))}\nprocess.stdout.write('ready\\n');\n`;
+  const ready = readyInBody ? '' : `process.stdout.write('ready\\n');\n`;
+  const code = `${body.replace(/mod\(([\w./-]+)\)/g, (_, p) => url(p))}\n${ready}`;
   const env = { ...process.env, ...fake.env() };
   delete env.BL_TAB_TITLE;
   const run = spawnToFiles(process.execPath, ['--input-type=module', '-e', code], { env });
   const { child } = run;
-  while (!run.read().stdout.includes('ready\n')) await new Promise((r) => setTimeout(r, 10));
-  // A blocking spawnSync is called after `ready`; give the child a moment to enter it.
-  await new Promise((r) => setTimeout(r, 300));
+  await waitUntil(() => (run.read().stdout.includes('ready\n') ? true : undefined), "ready on the child's stdout");
   child.kill(signal);
   const { status: exitCode, signal: exitSignal } = await run.closed;
   return { exitCode, exitSignal, calls: fake.calls() };
@@ -508,11 +509,14 @@ for (const [signal, number] of [
   ['SIGINT', 130],
 ]) {
   test(`a process without main.js that sets no title still ends on ${signal} during spawnSync`, async () => {
-    // Loading the configuration and tab-title.js registers no signal handler.
+    // Loading the configuration and tab-title.js registers no signal handler. The grandchild
+    // prints ready, so the child is inside spawnSync when the signal comes.
     const r = await signalChild(
       `await import(mod(../config/load.js)); await import(mod(./tab-title.js));
-       setTimeout(() => import('child_process').then((cp) => cp.spawnSync('sleep', ['5'])), 0);`,
+       setTimeout(() => import('child_process').then((cp) =>
+         cp.spawnSync('sh', ['-c', 'echo ready; exec sleep 5'], { stdio: 'inherit' })), 0);`,
       signal,
+      { readyInBody: true },
     );
     // A signal handler would run only after the child, and end the process with an exit code.
     assert.equal(r.exitSignal, signal, `Node's default action (exit ${r.exitCode})`);
