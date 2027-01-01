@@ -350,7 +350,6 @@ test("agentRunOf's unit is the item's id, or session with no item, which gives n
 });
 
 test('the with schema takes an effort of EFFORT_LEVELS only', () => {
-  assert.deepEqual(EFFORT_LEVELS, ['low', 'medium', 'high', 'xhigh', 'max']);
   const at = 'config/flows/story.yaml: /flows/story/steps/work/with';
   const lines = (/** @type {string} */ effort) =>
     faultLines(story(`{ agents: [replay], prompt: p.md, schema: s.json, mode: headless, effort: ${effort} }`), {

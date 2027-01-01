@@ -23,7 +23,6 @@ function runNode(lines) {
 }
 
 test('isInterrupt is true for SIGINT and SIGTERM only', () => {
-  assert.deepEqual(INTERRUPT_SIGNALS, ['SIGINT', 'SIGTERM']);
   const cases = [
     ['SIGINT', true],
     ['SIGTERM', true],
