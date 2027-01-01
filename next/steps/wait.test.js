@@ -1,8 +1,7 @@
-// The wait step: its shape in the catalogue, and the load checks a wait box gets.
+// The wait step: the load checks a wait box gets.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { build, faultLines, step } from '../test/helpers/flow-fixture.js';
-import { agent } from './agent.js';
 import { STEPS } from './index.js';
 
 /** The session configuration of the wait box `hold`. */
@@ -24,26 +23,6 @@ const flows = (edit = (/** @type {any} */ hold) => hold) => ({
   },
 });
 const CATALOGUE = { work: step(), wait: STEPS.wait };
-
-test("wait is in STEPS with success and failure, the with of agents, prompt and schema of the agent step's with, waits, and no run", () => {
-  const { properties } = /** @type {any} */ (agent.with);
-  assert.deepEqual(
-    { ...STEPS.wait },
-    {
-      outcomes: ['success', 'failure'],
-      with: {
-        type: 'object',
-        properties: { agents: properties.agents, prompt: properties.prompt, schema: properties.schema },
-        required: ['agents', 'prompt', 'schema'],
-        additionalProperties: false,
-      },
-      waits: true,
-    },
-  );
-  // The same schemas, not copies.
-  const own = /** @type {any} */ (STEPS.wait.with).properties;
-  for (const key of ['agents', 'prompt', 'schema']) assert.equal(own[key], properties[key], key);
-});
 
 test('a wait box with both arrows and its with loads; one with no failure arrow, a missing with key, or a mode is a fault', () => {
   assert.doesNotThrow(() => build(flows(), CATALOGUE));

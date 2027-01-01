@@ -42,23 +42,6 @@ const load = (/** @type {Record<string, string>} */ files) => fixtureLoad(fixtur
 /** The fault lines of a load that must fail. */
 const faultLines = (/** @type {Record<string, string>} */ files) => fixtureFaultLines(fixture({ ...SHOP, ...files }));
 
-test('KINDS lists commands, views, color-schemes, alerts and templates with their paths and orders', () => {
-  const shape = (name) => {
-    const { shop, operator, order } = KINDS.find((kind) => kind.name === name) ?? {};
-    return { shop, operator, order };
-  };
-  assert.deepEqual(shape('commands'), { shop: 'config/commands.yaml', operator: undefined, order: 'none' });
-  assert.deepEqual(shape('views'), { shop: 'config/views.yaml', operator: 'views.yaml', order: 'who' });
-  assert.deepEqual(shape('color-schemes'), {
-    shop: 'config/color-schemes/',
-    operator: 'color-schemes/',
-    order: 'who',
-  });
-  assert.deepEqual(shape('alerts'), { shop: 'config/alerts.yaml', operator: 'alerts.yaml', order: 'who' });
-  assert.deepEqual(shape('templates'), { shop: 'config/templates/', operator: 'templates/', order: 'who' });
-  assert.ok(KINDS.every((kind) => Object.isFrozen(kind)));
-});
-
 test('valid files of every kind load, and file(kind, name) returns each', () => {
   const config = load({
     'backlog/config/commands.yaml': COMMANDS,

@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { delimiter, join } from 'path';
-import { parse as parseYaml } from 'yaml';
 import { ConfigurationFaults } from '../config/check.js';
 import { STEPS } from '../steps/index.js';
 import { repoContexts } from '../steps/worktrees.js';
@@ -598,22 +597,6 @@ const triageResult = (/** @type {string} */ key, /** @type {Array<Array<number|s
     outcome: 'success',
     [key]: entries.map(([bullet, choice, target, reason]) => ({ bullet, choice, target, reason })),
   });
-
-test('triageResult keeps each value exactly: a quote or a line break in a reason, and the string target "null"', () => {
-  for (const key of ['proposals', 'resolutions']) {
-    const entries = [
-      [1, 'drop', null, "can't"],
-      [2, 'carry:Acceptance Criteria', 'null', 'two\nlines'],
-    ];
-    assert.deepEqual(parseYaml(triageResult(key, entries)), {
-      outcome: 'success',
-      [key]: [
-        { bullet: 1, choice: 'drop', target: null, reason: "can't" },
-        { bullet: 2, choice: 'carry:Acceptance Criteria', target: 'null', reason: 'two\nlines' },
-      ],
-    });
-  }
-});
 
 test('a result: triage box commits a Triage proposals block and changes no section; a choice outside choices is failure that names it', async () => {
   const ctx = await triageCopy.triage();

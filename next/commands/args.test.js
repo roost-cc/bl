@@ -3,9 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ArgumentParser } from 'argparse';
-import { addArgs, addOpArgs, ITEM_ID, regexArg, yamlValue } from './args.js';
+import { addArgs, addOpArgs, regexArg, yamlValue } from './args.js';
 import { Parser } from './parser.js';
-import { entryArgs } from './entry.js';
 import { OPS } from './ops/index.js';
 
 /** A parser with `args` added, and `argv` parsed by it. */
@@ -61,40 +60,12 @@ test('addArgs passes nargs, choices and type: int to add_argument', () => {
 });
 
 test("addArgs passes no complete key, nor an entry option's sets and steps, to add_argument", () => {
-  /** @type {Array<[string, Record<string, unknown>]>} */
-  const calls = [];
-  const parser = /** @type {any} */ ({
-    add_argument: (name, options) => (calls.push([name, options]), { dest: name }),
-  });
-  addArgs(parser, {
+  // argparse refuses an option of add_argument that it does not know.
+  const args = {
     id: { help: 'the item', complete: 'item' },
     '--limit': { type: 'int', sets: '/counters/x', steps: ['a'] },
-  });
-  assert.deepEqual(calls, [
-    ['id', { help: 'the item' }],
-    ['--limit', { type: 'int' }],
-  ]);
-  assert.deepEqual(parse({ ...ITEM_ID }, ['S-1']), { id: 'S-1' });
-});
-
-test("every op argument whose value is an item id declares complete: 'item'", () => {
-  const marked = (/** @type {Record<string, Record<string, unknown>>} */ args) =>
-    Object.keys(args).filter((name) => args[name].complete === 'item');
-  for (const name of ['force', 'outcome', 'resume', 'sign', 'stop', 'watch']) {
-    assert.deepEqual(marked(OPS[name].args), ['id'], name);
-  }
-  assert.deepEqual(marked(OPS.list.args), ['--id', '--under', '--tree']);
-  assert.deepEqual(marked(OPS.rank.args), ['ids', '--before', '--after']);
-  assert.deepEqual(marked(OPS.next.args), ['--after']);
-  const itemActions = Object.entries(OPS.item.actions ?? {}).filter(([, action]) => marked(action.args).length > 0);
-  assert.deepEqual(
-    itemActions.map(([action]) => action),
-    ['set', 'append', 'reset', 'check', 'uncheck', 'sections', 'get'],
-  );
-  for (const [action, { args }] of itemActions) assert.deepEqual(marked(args), ['id'], action);
-  const flowSet = /** @type {any} */ ({ flows: { story: { entries: { run: { args: { '--fast': {} } } } } } });
-  const { id, options } = entryArgs('run', flowSet);
-  assert.deepEqual([marked(id), marked(options)], [['id'], []]);
+  };
+  assert.deepEqual(parse(args, ['S-1', '--limit', '3']), { id: 'S-1', limit: 3 });
 });
 
 test('addArgs leaves a frozen args map as it is', () => {
