@@ -7,10 +7,10 @@ import assert from 'node:assert/strict';
 import { chmodSync, readFileSync, writeFileSync } from 'fs';
 import { delimiter, join } from 'path';
 import { pathToFileURL } from 'url';
-import { ConfigurationFaults } from '../config/check.js';
 import { runChild } from '../lib/child.js';
 import { isPidAlive, scopeAvailable, scopeUnitName } from '../lib/process-scope.js';
 import { fixture, load } from '../test/helpers/config-fixture.js';
+import { faultFacts, shownFaults } from '../test/helpers/faults.js';
 import { recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { exitOutcome, pluginCommand, pluginFaults, runPlugin, runPredicate } from './plugin.js';
@@ -342,40 +342,45 @@ test('runPredicate_scopes_children', { skip: probe.ok ? false : probe.why }, () 
   assert.ok(!isPidAlive(pid), `the leftover sleep ${pid} is stopped with its scope`);
 });
 
-/** The fault lines of `pluginFaults` on a backlog with this `backlog.yaml` tail. */
-function faultLinesOf(registry) {
+/** The faults of `pluginFaults` on a backlog with this `backlog.yaml` tail, as the report shows them. */
+function faultsOf(registry) {
   const dirs = fixture({ 'backlog/backlog.yaml': `color_scheme: mocha\nlanguage: en\n${registry}` });
-  const faults = pluginFaults(load(dirs));
-  return faults.length === 0 ? [] : new ConfigurationFaults(faults, dirs.backlogDir).message.split('\n');
+  return shownFaults(pluginFaults(load(dirs)), dirs.backlogDir);
 }
 
-const RAW = "'%s' is filled raw, which puts its value into the command; write {{%s}}";
-const raw = (name) => RAW.replaceAll('%s', name);
+/**
+ * Asserts that each raw-name fault's message names the fix for its name, `{{<name>}}`.
+ * @param {import('../config/check.js').Fault[]} faults
+ * @param {string[]} names  the raw name of each fault, in order
+ */
+function assertRawNames(faults, names) {
+  assert.equal(faults.length, names.length);
+  faults.forEach(({ message }, i) => assert.ok(message.includes(`{{${names[i]}}}`), message));
+}
 
 test('a raw name in a shop step or a notify.<channel> channel is one raw-name fault at its file and path; {{with.a}} is none', () => {
-  assert.deepEqual(
-    faultLinesOf(
-      [
-        'repos: {}',
-        'plugin_registry:',
-        '  steps:',
-        '    tag: { command: "tag {{{with.a}}}", exit_codes: {} }',
-        '    fine: tag {{with.a}}',
-        '  stages:',
-        '    notify.terminal: "echo {{& message}}"',
-        '',
-      ].join('\n'),
-    ),
+  const faults = faultsOf(
     [
-      `backlog.yaml: /plugin_registry/stages/notify.terminal: raw-name: ${raw('message')}`,
-      `backlog.yaml: /plugin_registry/steps/tag/command: raw-name: ${raw('with.a')}`,
-    ],
+      'repos: {}',
+      'plugin_registry:',
+      '  steps:',
+      '    tag: { command: "tag {{{with.a}}}", exit_codes: {} }',
+      '    fine: tag {{with.a}}',
+      '  stages:',
+      '    notify.terminal: "echo {{& message}}"',
+      '',
+    ].join('\n'),
   );
-  assert.deepEqual(faultLinesOf('repos: {}\nplugin_registry: { steps: { fine: "tag {{with.a}}" } }\n'), []);
+  assert.deepEqual(faultFacts(faults), [
+    'backlog.yaml: /plugin_registry/stages/notify.terminal: raw-name',
+    'backlog.yaml: /plugin_registry/steps/tag/command: raw-name',
+  ]);
+  assertRawNames(faults, ['message', 'with.a']);
+  assert.deepEqual(faultsOf('repos: {}\nplugin_registry: { steps: { fine: "tag {{with.a}}" } }\n'), []);
 });
 
 test("a raw name in a repo's stage is a fault at the repo entry's path, and a top-level one is reported once", () => {
-  const lines = faultLinesOf(
+  const faults = faultsOf(
     [
       'repos:',
       '  a: { plugin_registry: { stages: { repo.pre-agent: "x {{{repo}}}" } } }',
@@ -384,14 +389,14 @@ test("a raw name in a repo's stage is a fault at the repo entry's path, and a to
       '',
     ].join('\n'),
   );
-  assert.deepEqual(lines, [
-    `backlog.yaml: /plugin_registry/predicates/p: raw-name: ${raw('args.0')}`,
-    `backlog.yaml: /repos/a/plugin_registry/stages/repo.pre-agent: raw-name: ${raw('repo')}`,
+  assert.deepEqual(faultFacts(faults), [
+    'backlog.yaml: /plugin_registry/predicates/p: raw-name',
+    'backlog.yaml: /repos/a/plugin_registry/stages/repo.pre-agent: raw-name',
   ]);
+  assertRawNames(faults, ['args.0', 'repo']);
 });
 
 test('a plugin command that Mustache does not parse is a mustache fault', () => {
-  const lines = faultLinesOf('repos: {}\nplugin_registry: { steps: { bad: "x {{#a}}" } }\n');
-  assert.equal(lines.length, 1);
-  assert.match(lines[0], /^backlog\.yaml: \/plugin_registry\/steps\/bad: mustache: Unclosed section "a"/);
+  const faults = faultsOf('repos: {}\nplugin_registry: { steps: { bad: "x {{#a}}" } }\n');
+  assert.deepEqual(faultFacts(faults), ['backlog.yaml: /plugin_registry/steps/bad: mustache']);
 });

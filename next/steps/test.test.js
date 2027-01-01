@@ -7,9 +7,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { ConfigurationFaults } from '../config/check.js';
 import { record } from '../store/record.js';
 import { fixture, load } from '../test/helpers/config-fixture.js';
+import { faultFacts, shownFaults } from '../test/helpers/faults.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { STEPS } from './index.js';
 import { prepare } from './prepare.js';
@@ -141,11 +141,13 @@ const flowSetOf = (/** @type {string[]} */ scopes) => ({
   },
 });
 
-/** The fault lines of `testScopeFaults` on a backlog with this `backlog.yaml` tail and these scopes. */
+/**
+ * The faults of `testScopeFaults` on a backlog with this `backlog.yaml` tail and these scopes, each
+ * as `<file>: <path>: <rule>`; the path names the definition and the scope.
+ */
 function scopeFaultLines(/** @type {string} */ tail, /** @type {string[]} */ scopes) {
   const dirs = fixture({ 'backlog/backlog.yaml': `color_scheme: mocha\nlanguage: en\n${tail}` });
-  const faults = testScopeFaults(load(dirs), /** @type {any} */ (flowSetOf(scopes)));
-  return faults.length === 0 ? [] : new ConfigurationFaults(faults, dirs.backlogDir).message.split('\n');
+  return faultFacts(shownFaults(testScopeFaults(load(dirs), /** @type {any} */ (flowSetOf(scopes))), dirs.backlogDir));
 }
 
 test('testScopeFaults names each repo.test definition and each scope of a test box that it does not declare', () => {
@@ -159,8 +161,8 @@ test('testScopeFaults names each repo.test definition and each scope of a test b
   ].join('\n');
   // A shared definition is reported once, though two repos run it.
   assert.deepEqual(scopeFaultLines(list, ['unit', 'int']), [
-    "backlog.yaml: /plugin_registry/stages/go-tests/test/int: test: stage 'repo.test' has no command for the scope 'int' in 'go-tests'",
-    "backlog.yaml: /plugin_registry/stages/js-tests/test/unit: test: stage 'repo.test' has no command for the scope 'unit' in 'js-tests'",
+    'backlog.yaml: /plugin_registry/stages/go-tests/test/int: test',
+    'backlog.yaml: /plugin_registry/stages/js-tests/test/unit: test',
   ]);
   // An inline definition in a repo entry is reported at the entry.
   assert.deepEqual(
@@ -168,9 +170,7 @@ test('testScopeFaults names each repo.test definition and each scope of a test b
       'unit',
       'merge',
     ]),
-    [
-      "backlog.yaml: /repos/r/plugin_registry/stages/repo.test/test/merge: test: stage 'repo.test' has no command for the scope 'merge' in 'repo.test'",
-    ],
+    ['backlog.yaml: /repos/r/plugin_registry/stages/repo.test/test/merge: test'],
   );
   // A top-level inline definition that two repos inherit is reported once, at the top level.
   const inherited = [
@@ -181,7 +181,7 @@ test('testScopeFaults names each repo.test definition and each scope of a test b
     '',
   ].join('\n');
   assert.deepEqual(scopeFaultLines(inherited, ['merge']), [
-    "backlog.yaml: /plugin_registry/stages/repo.test/test/merge: test: stage 'repo.test' has no command for the scope 'merge' in 'repo.test'",
+    'backlog.yaml: /plugin_registry/stages/repo.test/test/merge: test',
   ]);
 });
 

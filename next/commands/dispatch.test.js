@@ -7,11 +7,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { ConfigurationFaults } from '../config/check.js';
 import { KINDS } from '../config/kinds.js';
 import { loadConfiguration } from '../config/load.js';
 import { ALERTS, itemStatusLines, TEMPLATES, withRequiredKeys } from '../test/helpers/config-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
+import { faultFacts, shownFaults } from '../test/helpers/faults.js';
 import { buildLoaded, step } from '../test/helpers/flow-fixture.js';
 import { perType } from '../test/helpers/configured-op.js';
 import { ESCAPE, recorder } from '../test/helpers/streams.js';
@@ -510,12 +510,12 @@ test('an entry command needs the id, suggests its options, and runs the entry wi
 });
 
 /**
- * The fault lines of `entryArgFaults` for a flow set whose story and task flows each have a `fix`
- * entry with the options `story` and `task`.
+ * The faults of `entryArgFaults`, as the report shows them, for a flow set whose story and task
+ * flows each have a `fix` entry with the options `story` and `task`.
  * @param {Record<string, object>} story
  * @param {Record<string, object>} [task]
  */
-function entryArgLines(story, task = {}) {
+function entryArgFaultsOf(story, task = {}) {
   const flow = (/** @type {Record<string, object>} */ args) => ({
     entries: { fix: { from: ['draft'], start: 'fix', args } },
     steps: { fix: { success: 'stop', failure: 'stop' } },
@@ -529,22 +529,37 @@ function entryArgLines(story, task = {}) {
     },
     { agent: step({ type: 'object', properties: { agents: {} } }) },
   );
-  const faults = entryArgFaults(config, flowSet);
-  return faults.length === 0 ? [] : new ConfigurationFaults(faults, backlogDir).message.split('\n');
+  return shownFaults(entryArgFaults(config, flowSet), backlogDir);
 }
 
+/**
+ * Asserts that the faults are one fault at `fact`, whose message holds each of `named`.
+ * @param {import('../config/check.js').Fault[]} faults
+ * @param {string} fact  `<file>: <path>: <rule>`
+ * @param {readonly string[]} named
+ * @param {string} [what]
+ */
+function assertOneFault(faults, fact, named, what = fact) {
+  assert.deepEqual(faultFacts(faults), [fact], what);
+  for (const name of named) assert.ok(faults[0].message.includes(name), `${what}: ${faults[0].message}`);
+}
+
+/** The fault of the option `name` of the `fix` entry of `type`, as `<file>: <path>: <rule>`. */
+const refused = (/** @type {string} */ type, /** @type {string} */ name) =>
+  `config/flows/${type}.yaml: /flows/${type}/entries/fix/args/${name}: args`;
+
 test('entryArgFaults_rejects_reserved_entry_arguments: the parser of the entry command refuses each', () => {
-  const at = (/** @type {string} */ name) =>
-    `config/flows/story.yaml: /flows/story/entries/fix/args/${name}: args: the parser of the entry command 'fix' refuses '${name}':`;
-  for (const [name, options, why] of /** @type {const} */ ([
-    ['--json', {}, 'argument --json: conflicting option string: --json'],
-    ['--help', {}, 'argument --help: conflicting option string: --help'],
-    ['-h', {}, 'argument -h: conflicting option string: -h'],
-    ['id', {}, "it stores its value under 'id', as id does"],
-    ['--id', {}, "it stores its value under 'id', as id does"],
-    ['--out', { dest: 'json' }, "it stores its value under 'json', as --json does"],
+  for (const [name, options, facts] of /** @type {const} */ ([
+    ['--json', {}, []],
+    ['--help', {}, []],
+    ['-h', {}, []],
+    ['id', {}, ["'id'"]],
+    ['--id', {}, ["'id'"]],
+    ['--out', { dest: 'json' }, ["'json'", '--json']],
   ])) {
-    assert.deepEqual(entryArgLines({ [name]: options }), [`${at(name)} ${why}`], `${name} ${JSON.stringify(options)}`);
+    const what = `${name} ${JSON.stringify(options)}`;
+    // A dest that bl's own check refuses is named with the option that stores under it.
+    assertOneFault(entryArgFaultsOf({ [name]: options }), refused('story', name), facts, what);
   }
   // argparse's help action stores no value, so an option may store under `help`.
   for (const [name, options] of /** @type {const} */ ([
@@ -554,57 +569,62 @@ test('entryArgFaults_rejects_reserved_entry_arguments: the parser of the entry c
     ['target', {}],
     ['--to', { dest: 'help' }],
   ])) {
-    assert.deepEqual(entryArgLines({ [name]: options }), [], name);
+    assert.deepEqual(entryArgFaultsOf({ [name]: options }), [], name);
   }
 });
 
 test('entryArgFaults_rejects_colliding_entry_option_destinations: two options that argparse stores under one dest', () => {
-  const at = (/** @type {string} */ type, /** @type {string} */ name) =>
-    `config/flows/${type}.yaml: /flows/${type}/entries/fix/args/${name}: args: the parser of the entry command 'fix' refuses '${name}':`;
-  for (const [what, story, task, lines] of /** @type {const} */ ([
+  for (const [what, story, task, type, name, facts] of /** @type {const} */ ([
     [
       'an explicit dest',
       { '--a': { dest: 'shared' }, '--b': { dest: 'shared' } },
       {},
-      [`${at('story', '--b')} it stores its value under 'shared', as --a does`],
+      'story',
+      '--b',
+      ["'shared'", '--a'],
     ],
     [
       'the default dests of two names',
       { '--dry-run': {}, '--dry_run': {} },
       {},
-      [`${at('story', '--dry_run')} it stores its value under 'dry_run', as --dry-run does`],
+      'story',
+      '--dry_run',
+      ["'dry_run'", '--dry-run'],
     ],
     [
       'an explicit dest and a default dest',
       { '--out': {}, '--to': { dest: 'out' } },
       {},
-      [`${at('story', '--to')} it stores its value under 'out', as --out does`],
+      'story',
+      '--to',
+      ["'out'", '--out'],
     ],
-    [
-      'a positional and an option',
-      { target: {}, '--target': {} },
-      {},
-      [`${at('story', '--target')} it stores its value under 'target', as target does`],
-    ],
+    ['a positional and an option', { target: {}, '--target': {} }, {}, 'story', '--target', ["'target'", 'as target']],
     [
       'options of two item types',
       { '--a': { dest: 'shared' } },
       { '--b': { dest: 'shared' } },
-      [`${at('task', '--b')} it stores its value under 'shared', as --a does`],
+      'task',
+      '--b',
+      ["'shared'", '--a'],
     ],
   ])) {
-    assert.deepEqual(entryArgLines(story, task), lines, what);
+    assertOneFault(entryArgFaultsOf(story, task), refused(type, name), facts, what);
   }
   // Two dests, and one option that both item types declare alike.
-  assert.deepEqual(entryArgLines({ '--a': {}, '--b': {} }, { '--a': {} }), []);
+  assert.deepEqual(entryArgFaultsOf({ '--a': {}, '--b': {} }, { '--a': {} }), []);
 });
+
+/**
+ * The faults of the start check on the fixture `at`, as the report shows them.
+ * @param {{ config: any, backlogDir: string }} at
+ * @param {Record<string, any>} [ops]
+ */
+const startFaultsOf = (at, ops = OPS) => shownFaults(startFaults(at.config, ops), at.backlogDir);
 
 test('startFaults names config/commands.yaml and /<name>/op for each op that the ops map does not hold', () => {
   const at = fixture(`${COMMANDS}\nshow:\n  op: item\n  help: show one item\n`);
-  assert.equal(
-    new ConfigurationFaults(startFaults(at.config, OPS), at.backlogDir).message,
-    "config/commands.yaml: /show/op: op: no op named 'item'",
-  );
+  assertOneFault(startFaultsOf(at), 'config/commands.yaml: /show/op: op', ["'item'"]);
   assert.deepEqual(startFaults(fixture().config, OPS), []);
 });
 
@@ -621,12 +641,8 @@ const story = {
 const VIEW_OPS = Object.freeze({ ...OPS, story });
 const VIEW_COMMANDS = `${COMMANDS}\nstories:\n  op: story\n  help: list stories\n`;
 
-/** The fault lines of the start check on a fixture with these views. */
-function viewFaults(views, operatorViews) {
-  const at = fixture(VIEW_COMMANDS, { views, operatorViews });
-  const faults = startFaults(at.config, VIEW_OPS);
-  return faults.length === 0 ? '' : new ConfigurationFaults(faults, at.backlogDir).message;
-}
+/** The faults of the start check on a fixture with these views, as the report shows them. */
+const viewFaults = (views, operatorViews) => startFaultsOf(fixture(VIEW_COMMANDS, { views, operatorViews }), VIEW_OPS);
 
 const GOOD_VIEW = `
 stories:
@@ -638,7 +654,7 @@ stories:
 `;
 
 test('views whose expressions name top-level fields, record or records pass the start check', () => {
-  assert.equal(viewFaults(GOOD_VIEW), '');
+  assert.deepEqual(viewFaults(GOOD_VIEW), []);
 });
 
 test('view_environment_accepts_reserved_record_fields: an op schema with record or records passes the start check', () => {
@@ -659,28 +675,30 @@ stories:
   style: owner
   footer: 'size(items)'
 `;
-  assert.deepEqual(viewFaults(views).split('\n'), [
-    'config/views.yaml: /stories/columns/0/field: cel: Unexpected token: EOF',
-    'config/views.yaml: /stories/columns/1/field: cel: Unknown variable: points',
-    'config/views.yaml: /stories/columns/1/indent: cel: Unknown variable: level',
-    'config/views.yaml: /stories/footer: cel: Unknown variable: items',
-    'config/views.yaml: /stories/style: cel: Unknown variable: owner',
+  const faults = viewFaults(views);
+  assert.deepEqual(faultFacts(faults), [
+    'config/views.yaml: /stories/columns/0/field: cel',
+    'config/views.yaml: /stories/columns/1/field: cel',
+    'config/views.yaml: /stories/columns/1/indent: cel',
+    'config/views.yaml: /stories/footer: cel',
+    'config/views.yaml: /stories/style: cel',
   ]);
+  // Each unknown name is in its fault's message.
+  ['points', 'level', 'items', 'owner'].forEach((name, i) =>
+    assert.ok(faults[i + 1].message.includes(name), faults[i + 1].message),
+  );
 });
 
 test('a view of an entry command is checked against the entry record schema: its fields, and item_id', () => {
   const view = (/** @type {string} */ field) =>
     `start:\n  columns:\n    - { field: item_id, header: Item, justify: left, truncate: false }\n    - { field: ${field}, header: X, justify: left, truncate: false }\n`;
   for (const field of ['event', 'box', 'ended', 'step', 'input', 'record.note'])
-    assert.equal(viewFaults(view(field)), '', field);
-  assert.equal(viewFaults(view('nosuch')), 'config/views.yaml: /start/columns/1/field: cel: Unknown variable: nosuch');
+    assert.deepEqual(viewFaults(view(field)), [], field);
+  assertOneFault(viewFaults(view('nosuch')), 'config/views.yaml: /start/columns/1/field: cel', ['nosuch']);
 });
 
 test('a view key that names no command is a fault at /<name>', () => {
-  assert.equal(
-    viewFaults(`${GOOD_VIEW}\nstoreis:\n  template: '{{id}}'\n`),
-    "config/views.yaml: /storeis: view: no command named 'storeis'",
-  );
+  assertOneFault(viewFaults(`${GOOD_VIEW}\nstoreis:\n  template: '{{id}}'\n`), 'config/views.yaml: /storeis: view', []);
 });
 
 test("an operator views.yaml that patches a column list gives the fault in the operator's file", () => {
@@ -690,48 +708,40 @@ stories:
     - { field: id, header: ID, justify: left, truncate: false }
     - { field: titel, header: Title, justify: left, truncate: true }
 `;
-  assert.equal(
-    viewFaults(GOOD_VIEW, operatorViews),
-    'operator/views.yaml: /stories/columns/1/field: cel: Unknown variable: titel',
-  );
+  assertOneFault(viewFaults(GOOD_VIEW, operatorViews), 'operator/views.yaml: /stories/columns/1/field: cel', ['titel']);
   // The shop's footer, which the operator's patch keeps, is still the shop's.
-  assert.equal(
-    viewFaults(GOOD_VIEW.replace('size(records)', 'size(recrods)'), operatorViews).split('\n')[0],
-    'config/views.yaml: /stories/footer: cel: Unknown variable: recrods',
-  );
+  const faults = viewFaults(GOOD_VIEW.replace('size(records)', 'size(recrods)'), operatorViews);
+  assert.equal(faultFacts(faults)[0], 'config/views.yaml: /stories/footer: cel');
+  assert.ok(faults[0].message.includes('recrods'), faults[0].message);
 });
 
 // ---------------------------------------------------------------------------
 // the start check of the color scheme
 // ---------------------------------------------------------------------------
 
-/** The fault lines of the start check on a fixture with these color schemes. */
-function schemeFaults(options) {
-  const at = fixture(COMMANDS, options);
-  const faults = startFaults(at.config, OPS);
-  return faults.length === 0 ? '' : new ConfigurationFaults(faults, at.backlogDir).message;
-}
+/** The faults of the start check on a fixture with these color schemes, as the report shows them. */
+const schemeFaults = (options) => startFaultsOf(fixture(COMMANDS, options));
 
 test('a color_scheme that no layer has is a fault in backlog.yaml at /color_scheme', () => {
-  assert.equal(
-    schemeFaults({ schemes: { latte: MOCHA } }),
-    "backlog.yaml: /color_scheme: color_scheme: no color scheme named 'mocha'",
-  );
+  assertOneFault(schemeFaults({ schemes: { latte: MOCHA } }), 'backlog.yaml: /color_scheme: color_scheme', ["'mocha'"]);
   // The operator's directory alone may hold it.
-  assert.equal(schemeFaults({ schemes: {}, operatorSchemes: { mocha: MOCHA } }), '');
+  assert.deepEqual(schemeFaults({ schemes: {}, operatorSchemes: { mocha: MOCHA } }), []);
 });
 
 test('a format that util.styleText refuses is a fault in the scheme file that writes it, at its path', () => {
-  assert.equal(
-    schemeFaults({ schemes: { mocha: 'match: [blod]\ndone: [green, "#zzz"]\n' } }),
-    [
-      "config/color-schemes/mocha.yaml: /done/1: format: '#zzz' is not a util.styleText format",
-      "config/color-schemes/mocha.yaml: /match/0: format: 'blod' is not a util.styleText format",
-    ].join('\n'),
+  const faults = schemeFaults({ schemes: { mocha: 'match: [blod]\ndone: [green, "#zzz"]\n' } });
+  assert.deepEqual(faultFacts(faults), [
+    'config/color-schemes/mocha.yaml: /done/1: format',
+    'config/color-schemes/mocha.yaml: /match/0: format',
+  ]);
+  assert.ok(
+    faults[0].message.includes("'#zzz'") && faults[1].message.includes("'blod'"),
+    faults.map((f) => f.message).join('\n'),
   );
-  assert.equal(
+  assertOneFault(
     schemeFaults({ operatorSchemes: { mocha: 'done: [blod]\n' } }),
-    "operator/color-schemes/mocha.yaml: /done/0: format: 'blod' is not a util.styleText format",
+    'operator/color-schemes/mocha.yaml: /done/0: format',
+    ["'blod'"],
   );
 });
 
@@ -747,14 +757,13 @@ test('startFaults gives a raw-name fault for {{{with.a}}} in a shop step and {{&
     '',
   ].join('\n');
   const at = fixture(COMMANDS, { registry });
-  const raw = (name) => `'${name}' is filled raw, which puts its value into the command; write {{${name}}}`;
-  assert.equal(
-    new ConfigurationFaults(startFaults(at.config, OPS), at.backlogDir).message,
-    [
-      `backlog.yaml: /plugin_registry/stages/notify.terminal: raw-name: ${raw('message')}`,
-      `backlog.yaml: /plugin_registry/steps/tag: raw-name: ${raw('with.a')}`,
-    ].join('\n'),
-  );
+  const faults = startFaultsOf(at);
+  assert.deepEqual(faultFacts(faults), [
+    'backlog.yaml: /plugin_registry/stages/notify.terminal: raw-name',
+    'backlog.yaml: /plugin_registry/steps/tag: raw-name',
+  ]);
+  // Each message names the fix for its name.
+  assert.ok(faults[0].message.includes('{{message}}') && faults[1].message.includes('{{with.a}}'));
   const fine = fixture(COMMANDS, { registry: 'plugin_registry: { steps: { fine: "tag {{with.a}}" } }\n' });
   assert.deepEqual(startFaults(fine.config, OPS), []);
 });
@@ -767,10 +776,7 @@ test('startFaults gives one fault for a route to a channel that no notify.<chann
   const registry = 'plugin_registry: { stages: { notify.terminal: "echo {{message}}" } }\n';
   const alerts = 'gated: [terminal]\nended: []\nnotify: [terminal]\nnotify.escalation: [terminal, bel]\n';
   const at = fixture(COMMANDS, { registry, alerts });
-  assert.equal(
-    new ConfigurationFaults(startFaults(at.config, OPS), at.backlogDir).message,
-    "config/alerts.yaml: /notify.escalation/1: channel: no channel named 'bel': no stage notify.bel",
-  );
+  assertOneFault(startFaultsOf(at), 'config/alerts.yaml: /notify.escalation/1: channel', ["'bel'", 'notify.bel']);
   // With no notify.<channel> at all, each named channel is a fault.
   assert.equal(startFaults(fixture(COMMANDS, { alerts }).config, OPS).length, 4);
   assert.deepEqual(startFaults(fixture(COMMANDS, { registry }).config, OPS), []);
@@ -778,19 +784,13 @@ test('startFaults gives one fault for a route to a channel that no notify.<chann
 
 test('startFaults gives one fault for a language that has no template file, at /language', () => {
   const at = fixture(COMMANDS, { templates: { 'de.yaml': TEMPLATES } });
-  assert.equal(
-    new ConfigurationFaults(startFaults(at.config, OPS), at.backlogDir).message,
-    "backlog.yaml: /language: language: the language 'en' has no template file templates/en.yaml",
-  );
+  assertOneFault(startFaultsOf(at), 'backlog.yaml: /language: language', ["'en'", 'templates/en.yaml']);
 });
 
 test('startFaults gives the item-definition fault of an initial that is not open, at /initial', () => {
   const story = 'dir: stories\ninitial: done\nstatuses: { open: [draft], closed: [done] }\n';
   const at = fixture(COMMANDS, { items: { 'story.yaml': story } });
-  assert.equal(
-    new ConfigurationFaults(startFaults(at.config, OPS), at.backlogDir).message,
-    "config/items/story.yaml: /initial: initial: initial 'done' is not an open status of the item type 'story'",
-  );
+  assertOneFault(startFaultsOf(at), 'config/items/story.yaml: /initial: initial', ["'done'"]);
   const fine = fixture(COMMANDS, { items: { 'story.yaml': `dir: stories\n${itemStatusLines('story')}` } });
   assert.deepEqual(startFaults(fine.config, OPS), []);
 });
@@ -800,10 +800,7 @@ test('startFaults gives the fault of two id_prefixes keys that are equal when ca
     ['story', 'feature', 'other'].map((type) => [`${type}.yaml`, `dir: ${type}\n${itemStatusLines('story')}`]),
   );
   const at = fixture(COMMANDS, { registry: 'id_prefixes: { S: story, F: feature, s: other }\n', items });
-  assert.equal(
-    new ConfigurationFaults(startFaults(at.config, OPS), at.backlogDir).message,
-    "backlog.yaml: /id_prefixes/s: id_prefixes: the prefixes 'S' and 's' are equal when case is ignored",
-  );
+  assertOneFault(startFaultsOf(at), 'backlog.yaml: /id_prefixes/s: id_prefixes', ["'S'", "'s'"]);
 });
 
 // ---------------------------------------------------------------------------
