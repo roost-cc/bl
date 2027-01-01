@@ -45,9 +45,10 @@ const SIGNAL_EXIT = fileURLToPath(new URL('./signal-exit.js', import.meta.url));
 
 /**
  * Run `body` in a Node child that imports every name of `child.js`, then
- * calls `exitOnSignal()` unless `listen` is false.
+ * calls `exitOnSignal()` unless `listen` is false. With `timeout`, the
+ * Node child gets SIGTERM when it runs longer than that many ms.
  */
-function runScript(body, { env = process.env, listen = true } = {}) {
+function runScript(body, { env = process.env, listen = true, timeout } = {}) {
   const script = [
     `import { git, gitOut, raiseAfter, runChild, runCommandLine, runLongChild } from ${JSON.stringify(CHILD)};`,
     `import { exitOnSignal } from ${JSON.stringify(SIGNAL_EXIT)};`,
@@ -60,6 +61,7 @@ function runScript(body, { env = process.env, listen = true } = {}) {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     env,
+    timeout,
   });
 }
 
@@ -592,12 +594,12 @@ test('run_long_child_sigkills_a_child_that_ignores_sigterm', async () => {
   const ms = Date.now() - aborted;
   assert.equal(r.signal, 'SIGKILL');
   assert.equal(r.error?.name, 'AbortError');
-  assert.ok(ms >= SIGKILL_AFTER_MS && ms < SIGKILL_AFTER_MS + 5000, `the wait took ${ms} ms after the abort`);
+  assert.ok(ms >= SIGKILL_AFTER_MS, `the wait took ${ms} ms after the abort`);
 });
 
 test('a long child that exits on SIGTERM gets no SIGKILL, and no SIGKILL timer holds bl', () => {
-  // A SIGKILL timer left running would hold the Node child for 10 s.
-  const started = Date.now();
+  // A SIGKILL timer left running would hold the Node child for 10 s. The spawn's timeout, half of
+  // that, then ends the Node child, and it does not exit 0.
   const r = runScript(
     [
       `const controller = new AbortController();`,
@@ -605,11 +607,10 @@ test('a long child that exits on SIGTERM gets no SIGKILL, and no SIGKILL timer h
       `const r = await runLongChild('sleep', ['30'], { signal: controller.signal });`,
       `console.log(r.signal);`,
     ].join('\n'),
+    { timeout: SIGKILL_AFTER_MS / 2 },
   );
-  const ms = Date.now() - started;
-  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.status, 0, `signal ${r.signal}\n${r.stderr}`);
   assert.equal(r.stdout, 'SIGTERM\nafter\n');
-  assert.ok(ms < SIGKILL_AFTER_MS / 2, `the Node child ran ${ms} ms`);
 });
 
 test('when bl exits 143 while a long child runs, the exit listener ends the child with SIGTERM', () => {

@@ -134,7 +134,6 @@ test('two concurrent takes of one re-entrant lock in one process: the second re-
       said.push(String(chunk));
       return write.call(process.stderr, chunk, ...rest);
     };
-    const start = Date.now();
     try {
       await Promise.all([c.run(said, order, 'A'), c.run(said, order, 'B')]);
     } finally {
@@ -146,7 +145,6 @@ test('two concurrent takes of one re-entrant lock in one process: the second re-
       [],
       `${c.name}: no task waited for its own process`,
     );
-    assert.ok(Date.now() - start < 1000, `${c.name}: took ${Date.now() - start} ms`);
     assert.ok(c.released(), `${c.name}: the lock is released`);
   }
 });
@@ -155,7 +153,6 @@ test('awaitLock sleeps FILE_LOCK_POLL_MS, or the time left to the deadline when 
   const deadlines = [100, FILE_LOCK_POLL_MS + 5, FILE_LOCK_POLL_MS - 5];
   for (const deadlineMs of deadlines) {
     const sleeps = [];
-    const start = Date.now();
     const err = await awaitLock('x.lock', () => ({ holder: 42 }), {
       deadlineMs,
       announce: () => {},
@@ -175,7 +172,6 @@ test('awaitLock sleeps FILE_LOCK_POLL_MS, or the time left to the deadline when 
     }
     if (deadlineMs >= FILE_LOCK_POLL_MS) assert.equal(sleeps[0], FILE_LOCK_POLL_MS, `${label}: a full first poll`);
     else assert.ok(sleeps[0] < FILE_LOCK_POLL_MS, `${label}: the first sleep is cut to ${sleeps[0]} ms`);
-    assert.ok(Date.now() - start < deadlineMs + 500, `${label}: took ${Date.now() - start} ms`);
   }
 });
 

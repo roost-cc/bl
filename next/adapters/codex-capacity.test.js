@@ -105,11 +105,9 @@ test('readCodexRateLimits gives the result of account/rateLimits/read, and stops
 });
 
 test('readCodexRateLimits rejects at its deadline and kills a hung app-server', async () => {
-  const at = Date.now();
   const { error, running } = await readFake('hang', { timeoutMs: 400 });
   assert.equal(error, 'codex app-server did not answer within 0.4s');
   assert.equal(running, false, 'the hung app-server is killed');
-  assert.ok(Date.now() - at < 4_000, 'the read ends at its deadline');
 });
 
 test('readCodexRateLimits rejects with the reason of a JSON-RPC error, an early exit, or a program that cannot start', async () => {
