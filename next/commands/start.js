@@ -158,15 +158,15 @@ const UNREAD =
   'command again; bl resume <id> continues a flow that crashed.';
 
 /**
- * `run()`, or its error with `line` as the last line of the message.
+ * `fn()`, or its error with `line` as the last line of the message.
  * @template T
  * @param {string} line
- * @param {() => T} run
+ * @param {() => T} fn
  * @returns {T}
  */
-function withLastLine(line, run) {
+function withLastLine(line, fn) {
   try {
-    return run();
+    return fn();
   } catch (error) {
     /** @type {Error} */ (error).message += `\n${line}`;
     throw error;
