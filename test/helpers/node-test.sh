@@ -15,6 +15,12 @@
 # limit of 10, and prints this warning at every run. It is not a leak. Node
 # copies the flag to the process of each test file, so the warning type is
 # off there too. A process that a test starts does not get the flag.
+#
+# --import no-force-color.js: on a terminal, `node --test` sets FORCE_COLOR=1
+# in each test file's process, after without-repo-env.sh ran, so the wrapper
+# cannot remove it. The module removes it in each test file's process, so a
+# test and its children print the same output on a terminal as in a pipe. The
+# runner's report keeps its colors.
 set -euo pipefail
 name=$1
 shift
@@ -29,6 +35,7 @@ cd "$root"
 mkdir -p reports
 exec bash test/helpers/without-repo-env.sh node --test \
   --disable-warning=MaxListenersExceededWarning \
+  --import ./test/helpers/no-force-color.js \
   --test-concurrency="${BL_TEST_CONCURRENCY:-8}" \
   --experimental-test-coverage \
   --test-coverage-include="$glob/**" \
