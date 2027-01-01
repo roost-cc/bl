@@ -219,8 +219,8 @@ test('with parallel: 1 one child holds its lock at a time; a child at a wait box
   const task = { type: 'task', state: { status: 'draft', run: 'idle' } };
   const { ctx, ids } = await backlog([task, task]);
   const locks = lockCounter(ctx, ids);
-  const step = stepPasses(t);
   const parent = runParent(ctx, 'hold_one');
+  const step = stepPasses(t);
   // pick: id starts them in id order.
   for (const [i, id] of ids.entries()) {
     await waiting(ctx, id, 'hold');
@@ -286,11 +286,11 @@ test('a child whose process ends while the child is still ready is not started a
 
 test('the step does not end while a process it started is alive, though its child is finished', async (t) => {
   const { ctx, ids } = await backlog([{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
-  const step = stepPasses(t);
   const [id] = ids;
   /** @type {unknown} */
   let result;
   const parent = runParent(ctx, 'linger_tasks').then((value) => (result = value));
+  const step = stepPasses(t);
   await waiting(ctx, id, 'linger');
   assert.equal(record(ctx, id).status, 'marked');
   await step.another();
@@ -346,8 +346,8 @@ test('run_children_wakes_when_external_child_lock_releases_without_backlog_commi
       const [id] = ids;
       const holder = held ? await holdLockInChild(itemLockPath(ctx.backlogDir, id)) : null;
       if (holder !== null) st.after(() => holder.kill());
-      const step = stepPasses(st);
       const parent = runParent(ctx, 'crash_tasks', program);
+      const step = stepPasses(st);
       await waitUntil(() => (record(ctx, 'F-1').run === 'active: crash_tasks' ? true : undefined), 'F-1 active');
       const head = git(ctx.backlogDir, 'rev-parse', 'HEAD');
       if (holder !== null) {
