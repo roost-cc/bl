@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { execFileSync, spawn } from 'child_process';
+import { spawn } from 'child_process';
 import { once } from 'events';
 import { setTimeout as delay } from 'timers/promises';
 import { join } from 'path';
@@ -543,7 +543,8 @@ test('a store write of a file whose merge conflict the index holds commits nothi
   const ctx = backlog();
   const blob = git(ctx.backlogDir, 'hash-object', '-w', S1);
   const stages = [1, 2, 3].map((stage) => `100644 ${blob} ${stage}\t${S1}\n`).join('');
-  execFileSync(REAL_GIT, ['update-index', '--index-info'], { cwd: ctx.backlogDir, input: stages });
+  const staged = spawnSyncFiles(REAL_GIT, ['update-index', '--index-info'], { cwd: ctx.backlogDir, input: stages });
+  assert.equal(staged.status, 0, String(staged.stderr));
   const before = git(ctx.backlogDir, 'rev-parse', 'HEAD');
   await assert.rejects(
     storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Changed.')),
