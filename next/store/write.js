@@ -83,7 +83,7 @@
  * of each item: no item has a lock of its own.
  */
 
-import { lstatSync, readFileSync, statSync } from 'fs';
+import { lstatSync, statSync } from 'fs';
 import { join } from 'path';
 import { outsideBox, recordingFor } from '../lib/command-history.js';
 import { isMapping } from '../config/files.js';
@@ -135,6 +135,7 @@ import {
   itemDefinition,
   itemDir,
   nextNumber,
+  readView,
   statusesOf,
   typeDir,
 } from './items.js';
@@ -153,7 +154,6 @@ import {
 import { CHANGE } from './record.js';
 import * as sections from './sections.js';
 import { startPush } from './sync.js';
-import { digest } from './signatures.js';
 import { taskList } from './task-list.js';
 import { queues, running } from './write-queue.js';
 
@@ -813,31 +813,6 @@ export function graphFindings(
 export const byId = (/** @type {string} */ a, /** @type {string} */ b) => a.localeCompare(b, 'en', { numeric: true });
 
 /**
- * The hash that the journal notes for the file `path` of `root`, which the
- * store write read as the text `base`: null for a file that was not there,
- * else the hash of the bytes that the write read. The follow compares bytes,
- * and a file whose bytes are not valid UTF-8 does not give the same bytes
- * back from its decoded text. So the hash is of the file's bytes while they
- * still decode to `base`. Else another writer changed the file after the
- * read, and the hash of `base` makes the follow hold it.
- * @param {string} root
- * @param {string} path
- * @param {string|null} base
- * @returns {string|null}
- */
-function readHash(root, path, base) {
-  if (base === null) return null;
-  let bytes;
-  try {
-    bytes = readFileSync(join(root, path));
-  } catch (e) {
-    if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'ENOENT') throw e;
-    return digest(base);
-  }
-  return digest(bytes.toString('utf8') === base ? bytes : base);
-}
-
-/**
  * The store write after the lock is taken (`storeWrite`): what `fn`
  * returned, and `made`, the commit it made, or null when it made none.
  *
@@ -853,13 +828,16 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
   const staged = new Map();
   /** @type {Map<string, Item>} */
   const created = new Map();
-  const result = await fn(writer(ctx, staged, created), ctx);
+  // The writer reads the base of each staged file through a read view, whose notes give the journal
+  // the hash of the bytes that it read, also bytes that are not UTF-8.
+  const view = readView(ctx);
+  const result = await fn(writer(view, staged, created), ctx);
 
   const { changed, touched } = checkStaged(ctx, staged, created);
   if (changed.length === 0) return { result, made: null };
   const graphChanged = changed.some(({ graph }) => graph !== undefined);
   if (graphChanged) {
-    const { base, text } = gitattributes(ctx);
+    const { base, text } = gitattributes(view);
     if (text !== base) changed.push({ path: GITATTRIBUTES, item: null, file: GITATTRIBUTES, base, text });
   }
 
@@ -889,7 +867,7 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
   const itemTrailers = committed.map((id) => `${TRAILER.item}: ${id}`);
   if (graphChanged) configureMergeDrivers(root);
   /** @type {Record<string, string|null>} */
-  const files = Object.fromEntries(changed.map(({ path, base }) => [path, readHash(root, path, base)]));
+  const files = Object.fromEntries(changed.map(({ path }) => [path, view.reads?.get(path)?.hash ?? null]));
   // A file keeps its mode; a new one gets the mode of a new file.
   const given = new Map(
     changed.map(({ path, base, text }) => {

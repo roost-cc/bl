@@ -251,14 +251,37 @@ test('a file that another writer changes before the follow keeps its text and is
   assert.equal(existsSync(join(ctx.backlogDir, JOURNAL)), false);
 });
 
-test('a file whose bytes are not valid UTF-8 follows the commit of a store write and is not held', async () => {
-  const ctx = backlog();
-  writeFileSync(join(ctx.backlogDir, S1), Buffer.concat([Buffer.from(doc('One')), Buffer.from([0xe9, 0x0a])]));
-  git(ctx.backlogDir, 'commit', '-q', '-am', 'invalid byte');
-  await storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.'));
-  assert.match(read(ctx, S1), /Second\./);
-  assert.deepEqual(status(ctx), []);
-  assert.equal(existsSync(join(ctx.backlogDir, JOURNAL)), false);
+test('a file whose bytes are not valid UTF-8 follows the commit of a store write, unless a hand save changes its bytes', async (t) => {
+  /** A backlog whose S-1 document ends with the byte 0xE9, which is not UTF-8. */
+  const invalid = () => {
+    const ctx = backlog();
+    writeFileSync(join(ctx.backlogDir, S1), Buffer.concat([Buffer.from(doc('One')), Buffer.from([0xe9, 0x0a])]));
+    git(ctx.backlogDir, 'commit', '-q', '-am', 'invalid byte');
+    return ctx;
+  };
+  await t.test('no other writer: the file follows, and nothing is held', async () => {
+    const ctx = invalid();
+    await storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.'));
+    assert.match(read(ctx, S1), /Second\./);
+    assert.deepEqual(status(ctx), []);
+    assert.equal(existsSync(join(ctx.backlogDir, JOURNAL)), false);
+  });
+  await t.test(
+    'a hand save of 0xFE, which decodes to the same text, after the read: the file keeps it, and is held',
+    async () => {
+      const ctx = invalid();
+      const file = join(ctx.backlogDir, S1);
+      const saved = Buffer.from(readFileSync(file).map((byte) => (byte === 0xe9 ? 0xfe : byte)));
+      await stderrOfAsync(() =>
+        storeWrite(ctx, { message: 'm' }, (w) => {
+          w.set('S-1', 'Summary', 'Second.');
+          writeFileSync(file, saved);
+        }),
+      );
+      assert.ok(readFileSync(file).equals(saved));
+      assert.deepEqual(Object.keys(readJournal(ctx.backlogDir).held), [S1]);
+    },
+  );
 });
 
 test('the Bl-Item trailers name each changed item once, in id order', async () => {
