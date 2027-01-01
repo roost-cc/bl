@@ -372,6 +372,21 @@ test('set_status commits at once when another bl command commits a file that its
   assert.equal(status(ctx, 'S-1'), 'refined');
 });
 
+test('the commit of set_status checks by the configuration that the files hold under the backlog lock', async () => {
+  const ctx = await backlog([CREATED]);
+  // The configuration under the lock (`current`) is the flow's own until set_status commits; then a
+  // new definition that a start refuses has landed.
+  let refused = false;
+  const racing = { ...ctx, current: () => (refused ? assert.fail('the renewed start refuses') : null) };
+  const catalogue = beforeFirstCommit(() => {
+    refused = true;
+  });
+  const crash = await refine(racing, catalogue).catch((error) => error);
+  assert.ok(crash instanceof FlowCrash && /the renewed start refuses/.test(String(crash.cause)), String(crash));
+  assert.equal(status(ctx, 'S-1'), 'draft');
+  assert.deepEqual(entries(ctx, 'S-1', 'set_status'), []);
+});
+
 test('set_status changes no item when another bl command commits before each of its commits', async () => {
   const ctx = await backlog([CREATED, {}]);
   let n = 0;

@@ -85,6 +85,8 @@ import { wait } from './wait.js';
  *   box's own commit comes after it. With `view`, a read view (`readView`) that
  *   the step decided on, the store write compares its notes and fails with
  *   `ECHANGED` and writes nothing when a file that it read changed (`set_status`).
+ *   Only the view's notes reach the store write, so it still checks by the
+ *   configuration that the files hold under the backlog lock.
  *   It is not named `write`: the awaited-calls guard matches async functions by name, and
  *   every stream's `write` would match that one.
  * @property {(commit: { repo: string, sha: string }) => void} recordCommit  adds
