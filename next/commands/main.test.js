@@ -250,14 +250,23 @@ test('report refuses a {{#bl}} line that runs report again, directly and through
     { argv: ['x'], line: 'wrap', cycle: 'x → report → wrap → report' },
   ];
   const view = '  records_template: "{{#bl}}report{{/bl}}"\n';
+  // For each line of the report partial, a copy of its own of the backlog, built once.
+  const backlogs = new Map(
+    ['report', 'wrap'].map((line) => [
+      line,
+      copies(() =>
+        utopBacklog({
+          commands: `${REPORT_LINES}wrap:\n  op: list\n  help: Run the report in a view\nx:\n  op: list\n  help: Run the report in a view\n`,
+          files: {
+            'config/views.yaml': `${REPORT_VIEWS}wrap:\n${view}x:\n${view}`,
+            'config/partials/report.mustache': `{{#bl}}${line}{{/bl}}\n`,
+          },
+        }),
+      ),
+    ]),
+  );
   for (const { argv, line, cycle } of cases) {
-    const ctx = utopBacklog({
-      commands: `${REPORT_LINES}wrap:\n  op: list\n  help: Run the report in a view\nx:\n  op: list\n  help: Run the report in a view\n`,
-      files: {
-        'config/views.yaml': `${REPORT_VIEWS}wrap:\n${view}x:\n${view}`,
-        'config/partials/report.mustache': `{{#bl}}${line}{{/bl}}\n`,
-      },
-    });
+    const ctx = /** @type {() => ReturnType<typeof utopBacklog>} */ (backlogs.get(line))();
     // A cycle that the check misses may not end: the time limit makes it fail.
     const out = await blNextIn(dirname(ctx.backlogDir), {
       bin: WITH_UTOP_STEPS,

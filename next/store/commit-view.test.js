@@ -116,17 +116,24 @@ test('a type directory that is a link out of the backlog on disk, not committed,
 test('a commit view fails as a read on disk does for a committed file where a directory is read, and a committed directory where a file is read', async () => {
   // Each case commits its layout, so the disk and the commit hold the same files.
   const cases = [
-    { name: 'a file at the dir of a type', config: 'tasks', file: 'tasks', read: listItems },
+    { name: 'a file at the dir of a type', file: 'tasks', read: listItems },
     { name: 'a file above the dir of a type', config: 'sub/tasks', file: 'sub', read: listItems },
     { name: 'a directory at a graph file', path: 'graphs/containment.json' },
     { name: 'a directory at findings.json', path: 'stories/S1-story-1/findings.json' },
     { name: 'a directory at usage.jsonl', path: 'stories/S1-story-1/usage.jsonl' },
   ];
-  for (const { name, config, file, path, read = (/** @type {any} */ c) => recordReader(c)('S-1') } of cases) {
+  /** A backlog whose tasks are in `dir`, with one draft story. */
+  const layout = async (/** @type {string} */ dir) => {
     const ctx = engineBacklog({}, undefined, undefined, {
-      'config/items/task.yaml': `dir: ${config ?? 'tasks'}\n${itemStatusLines('task')}`,
+      'config/items/task.yaml': `dir: ${dir}\n${itemStatusLines('task')}`,
     });
     await createItems(ctx, [{ type: 'story', state: DRAFT }]);
+    return ctx;
+  };
+  // The cases with no `config` share one build of the tasks in `tasks`, and each takes a copy.
+  const tasks = copies(() => layout('tasks'));
+  for (const { name, config, file, path, read = (/** @type {any} */ c) => recordReader(c)('S-1') } of cases) {
+    const ctx = config === undefined ? await tasks() : await layout(config);
     const at = file ?? `${path}/x`;
     if (path !== undefined) rmSync(join(ctx.backlogDir, path), { force: true });
     mkdirSync(join(ctx.backlogDir, at, '..'), { recursive: true });

@@ -14,7 +14,7 @@ import { DOCUMENT } from '../../store/document.js';
 import { itemDir } from '../../store/items.js';
 import { digest, signedText } from '../../store/signatures.js';
 import { storeWrite } from '../../store/write.js';
-import { createItems } from '../../test/helpers/engine-backlog.js';
+import { contextCopies, createItems } from '../../test/helpers/engine-backlog.js';
 import { git } from '../../test/helpers/git.js';
 import { blSign as sign, editDocument, keyPair, signingBacklog } from '../../test/helpers/signing.js';
 import { recorder } from '../../test/helpers/streams.js';
@@ -25,11 +25,26 @@ const keys = mkTempDir('bl-sign-keys-');
 const signer = keyPair(keys, 'signer');
 const stranger = keyPair(keys, 'stranger');
 
-/** A signing backlog with one story, and the story's id. */
-async function backlog({ allowed = [`senior-eng ${signer.pub}`], signingKey = signer.key } = {}) {
-  const ctx = signingBacklog({ allowed, signingKey });
-  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'in_progress', run: 'idle' } }]);
-  return { ctx, id };
+/** @type {Map<string, () => Promise<{ ctx: any, id: string }>>} */
+const builds = new Map();
+
+/**
+ * A copy of its own of a signing backlog with one story, and the story's id. The file builds the
+ * backlog once for each `allowed` and `signingKey`: both are strings or null, so their JSON is an
+ * exact key.
+ */
+function backlog({ allowed = [`senior-eng ${signer.pub}`], signingKey = signer.key } = {}) {
+  const key = JSON.stringify([allowed, signingKey]);
+  let copy = builds.get(key);
+  if (copy === undefined) {
+    copy = contextCopies(async () => {
+      const ctx = signingBacklog({ allowed, signingKey });
+      const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'in_progress', run: 'idle' } }]);
+      return { ctx, id };
+    });
+    builds.set(key, copy);
+  }
+  return copy();
 }
 
 const head = (ctx) => git(ctx.backlogDir, 'rev-parse', 'HEAD');
