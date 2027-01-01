@@ -1,30 +1,39 @@
 /**
- * commit.js — commit exactly a list of backlog paths.
+ * commit.js — commit exactly a list of backlog paths, or exactly a set of texts.
  *
- * `commitPaths` builds the commit of `<paths>` in a temporary index, checks
- * its tree against the texts the caller wrote, and only then moves `main`, in
- * one compare-and-swap (`git update-ref HEAD <new> <parent>`), under the main
- * sync lock (`lib/main-sync.js` `withMainSyncLock`) and git's own
- * index lock (`lib/git-lock.js`), as `git commit` holds it. The commit
- * holds, for each file under `<paths>`, what is on disk, and for every other
- * path what `HEAD` holds, as `git commit -- <paths>` does: what the operator
- * staged for another path stays staged and out of the commit. A commit that
- * fails its check never reaches `main`, so nothing is ever undone, and a kill
- * at any point leaves no rejected commit on `main`. No git commit
- * hook runs. Paths that hold what `HEAD` holds make no commit. `commitPaths`
- * leaves the push to its callers, which start the detached push after they
- * release their locks (`sync.js` `startPush`).
+ * Two builds make the tree of a commit in a temporary index that starts as
+ * `HEAD`:
+ *
+ * - `commitPaths` takes, for each file under `<paths>`, what is on disk, as
+ *   `git commit -- <paths>` does, and checks the tree against the texts the
+ *   caller wrote. What the operator staged for another path stays staged and
+ *   out of the commit. After the move of `main`, it sets the index entries of
+ *   `<paths>` to the commit with one `git reset`.
+ * - `commitTexts` takes the texts it is given, and reads no checkout file of
+ *   their paths. It changes no checkout file and no index entry: the caller
+ *   makes the checkout follow the commit.
+ *
+ * Both then share one end (`commitBuilt`): the trailers, `git commit-tree`, the
+ * caller's callback, and the move of `main` in one compare-and-swap (`git
+ * update-ref HEAD <new> <parent>`), under the main sync lock (`lib/main-sync.js`
+ * `withMainSyncLock`), a kernel lock that a killed process does not leave. bl
+ * holds no git lock file across a commit: each git command takes and drops its
+ * own, so a `bl` that is killed during a commit leaves none that blocks the
+ * next one. A commit that fails its check never reaches `main`, so nothing is
+ * ever undone, and a kill at any point leaves no rejected commit on `main`. No
+ * git commit hook runs. A tree that is the tree of `HEAD` makes no commit. The
+ * callers start the detached push after they release their locks (`sync.js`
+ * `startPush`).
  *
  * A backlog that is not a git repo of its own is an error; today's no-repo
  * mode is not carried. The store write (`write.js`) and `sync --commit`
- * (`commands/ops/sync.js`) call it.
+ * (`commands/ops/sync.js`) call `commitPaths`.
  */
 
 import { existsSync, lstatSync, mkdtempSync, realpathSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, relative } from 'path';
 import { describeExit, git, gitOut } from '../lib/child.js';
-import { lockGitFile } from '../lib/git-lock.js';
 import { withMainSyncLock } from '../lib/main-sync.js';
 import { shellWord } from '../lib/shell-word.js';
 import { tryWarn } from '../lib/stderr.js';
@@ -65,85 +74,133 @@ export const TRAILER = Object.freeze({ item: 'Bl-Item', flow: 'Bl-Flow', step: '
  * @returns {Promise<string|null>}
  */
 export async function commitPaths(root, paths, message, trailers, checked = new Map()) {
-  if (!existsSync(join(root, '.git'))) throw new Error(`the backlog ${root} is not a git repo of its own`);
-  const res = await withMainSyncLock(root, () => commitLocked(root, paths, message, trailers, checked));
-  if (res?.state === 'lock-timeout') {
-    throw new Error(`timed out waiting for the main sync lock ${res.lockPath} (held by PID ${res.holder})`);
-  }
-  return /** @type {string|null} */ (res);
+  return withCommitLock(root, () => {
+    const parent = headOf(root);
+    const refused = refusals(root, paths, parent);
+    if (refused.length > 0) throw new Error(`backlog commit failed: ${refused.join('; ')}`);
+    const made = commitBuilt(root, parent, (index) => treeOfFiles(root, paths, checked, index), {
+      message,
+      trailers,
+      beforeMove: () => {},
+      settle: (commit) => `if it holds ${commit}, set the index entries with: ${resetCommand(root, paths)}`,
+    });
+    resetEntries(root, paths, made);
+    return made;
+  });
 }
 
 /**
- * The commit, under the main sync lock and git's index lock (`lockGitFile`).
- * bl holds the index lock from its first read of the real index to the reset
- * of the entries of `paths` (step 7). So no other git command changes the
- * index in between: a `git add` of another writer fails and says so, as it
- * does while `git commit` runs, and the reset never overwrites what it staged.
- * A held lock is an error, and nothing changes.
+ * Commit `texts` in one commit with `message` and one trailer for each of
+ * `trailers`, in their order: the tree holds, for each path of `texts`, its
+ * text, and for every other path what `HEAD` holds. It reads no checkout file
+ * of those paths, and changes no checkout file and no index entry: the
+ * caller makes the checkout follow the commit. git makes each object as
+ * `git add` would make it of a file with that text at that path (`git
+ * hash-object --path`, with the path's filters). A path that `HEAD` holds as an
+ * executable file stays executable; every other path gets mode 100644.
  *
- * @param {string} root
- * @param {readonly string[]} paths
+ * It calls `beforeMove(commit)` after the commit object exists and before
+ * `main` moves; when the callback throws, `main` does not move and its error
+ * goes up as it is. When the tree is the tree of `HEAD`, it makes no commit,
+ * calls `beforeMove(HEAD)` and gives `HEAD`. It throws as `commitPaths` does
+ * when the backlog is not a git repo of its own, when the main sync lock
+ * times out, when a git command that builds the commit fails, or when `main`
+ * moved while bl committed; and with the code `EUNCERTAIN` when `bl` cannot
+ * know whether `main` moved.
+ *
+ * @param {string} root  the backlog's root
+ * @param {ReadonlyMap<string, string>} texts  backlog-relative path → text, at least one
  * @param {string} message
- * @param {readonly string[]} trailers
- * @param {ReadonlyMap<string, string|null>} checked
- * @returns {string|null}
+ * @param {readonly string[]} trailers  each `Key: value`
+ * @param {(commit: string) => void} beforeMove
+ * @returns {Promise<string>}
  */
-function commitLocked(root, paths, message, trailers, checked) {
-  let realIndex;
-  try {
-    realIndex = lockGitFile(gitOut(root, ['rev-parse', '--path-format=absolute', '--git-path', 'index']));
-  } catch (e) {
-    throw new Error(`backlog commit failed: ${/** @type {Error} */ (e).message}`);
-  }
-  try {
-    return commitIndexLocked(root, paths, message, trailers, checked, realIndex);
-  } finally {
-    realIndex.release();
-  }
+export async function commitTexts(root, texts, message, trailers, beforeMove) {
+  return withCommitLock(root, () => {
+    const parent = headOf(root);
+    const made = commitBuilt(root, parent, (index) => treeOfTexts(root, texts, index), {
+      message,
+      trailers,
+      beforeMove,
+    });
+    return made ?? parent;
+  });
 }
 
 /**
- * The commit, under both locks, in seven steps: step 1, the refusals
- * (`refusals`); steps 2 to 6, the tree of `paths`, its check, the commit and
- * the move of `main` (`commitTree`); step 7, the index entries (`resetEntries`). The
+ * `fn` under the main sync lock, once the backlog is known to be a git repo of
+ * its own. Throws when the lock times out.
+ * @template T
+ * @param {string} root
+ * @param {() => T} fn
+ * @returns {Promise<T>}
+ */
+async function withCommitLock(root, fn) {
+  if (!existsSync(join(root, '.git'))) throw new Error(`the backlog ${root} is not a git repo of its own`);
+  const res = await withMainSyncLock(root, fn);
+  if (/** @type {any} */ (res)?.state === 'lock-timeout') {
+    const { lockPath, holder } = /** @type {{ lockPath: string, holder: number|string }} */ (res);
+    throw new Error(`timed out waiting for the main sync lock ${lockPath} (held by PID ${holder})`);
+  }
+  return /** @type {T} */ (res);
+}
+
+/**
+ * The end that both commits share. It reads `parent` into a temporary index,
+ * lets `build` change that index and give its tree, makes the commit with the
+ * trailers, calls `beforeMove` and moves `main` with one `git update-ref HEAD
+ * <new> <parent>`. Gives the new commit, or null when the tree is the tree of
+ * `parent` (it then calls `beforeMove(parent)` and moves nothing). The
  * temporary index is a file in a new directory, which the `finally` removes.
+ *
  * Every failure before `update-ref` leaves `main` and the real index as they
  * were. A `git read-tree` that did not start (the command history could not
  * record it, or git could not launch) built nothing: its error goes up as it
- * is, and so does an `EUNCERTAIN` outcome. Every other failure is a
- * `backlog commit failed: …` error.
+ * is, and so do an error of `beforeMove` and an `EUNCERTAIN` outcome. Every
+ * other failure is a `backlog commit failed: …` error, which keeps the code
+ * `ECHANGED` of a `build` that found a changed file.
  *
  * @param {string} root
- * @param {readonly string[]} paths
- * @param {string} message
- * @param {readonly string[]} trailers
- * @param {ReadonlyMap<string, string|null>} checked
- * @param {import('../lib/git-lock.js').GitFileLock} realIndex  git's lock of the real index
+ * @param {string} parent  the commit `HEAD` named before, or `''` before the first commit
+ * @param {(index: { env: NodeJS.ProcessEnv }) => string} build
+ * @param {{ message: string, trailers: readonly string[], beforeMove: (commit: string) => void,
+ *   settle?: (commit: string) => string }} how  `settle` gives the end of the `EUNCERTAIN` message:
+ *   what the operator does when `main` holds the commit
  * @returns {string|null}
  */
-function commitIndexLocked(root, paths, message, trailers, checked, realIndex) {
-  const parent = headOf(root);
-  const refused = refusals(root, paths, parent);
-  if (refused.length > 0) throw new Error(`backlog commit failed: ${refused.join('; ')}`);
+function commitBuilt(root, parent, build, { message, trailers, beforeMove, settle }) {
   const dir = mkdtempSync(join(tmpdir(), 'bl-index-'));
+  /** @type {unknown} */
+  let callbackError;
+  const callBeforeMove = (/** @type {string} */ commit) => {
+    try {
+      beforeMove(commit);
+    } catch (error) {
+      callbackError = error;
+      throw error;
+    }
+  };
   try {
     const index = { env: { ...process.env, GIT_INDEX_FILE: join(dir, 'index') } };
     const read = gitResult(root, parent === '' ? ['read-tree', '--empty'] : ['read-tree', parent], index);
     if (read.error) throw read.error;
-    let made;
     try {
       if (read.status !== 0) throw new Error(describeExit(read, 'git read-tree'));
-      made = commitTree(root, parent, paths, message, trailers, checked, index);
+      const base = gitOut(root, ['write-tree'], index);
+      const tree = build(index);
+      if (tree === base) {
+        callBeforeMove(parent);
+        return null;
+      }
+      return commitAndMove(root, parent, tree, message, trailers, callBeforeMove, settle);
     } catch (e) {
-      // An outcome that bl cannot know is no failure: it goes up as it is.
-      if (/** @type {NodeJS.ErrnoException} */ (e).code === 'EUNCERTAIN') throw e;
+      // The caller's own error, and an outcome that bl cannot know, go up as they are.
+      if (e === callbackError || /** @type {NodeJS.ErrnoException} */ (e).code === 'EUNCERTAIN') throw e;
       const error = new Error(`backlog commit failed: ${/** @type {Error} */ (e).message}`);
       throw /** @type {NodeJS.ErrnoException} */ (e).code === 'ECHANGED'
         ? Object.assign(error, { code: 'ECHANGED' })
         : error;
     }
-    resetEntries(root, paths, made, realIndex);
-    return made;
   } finally {
     // A temporary index that stays is only a warning: `main` may already hold the commit.
     try {
@@ -155,24 +212,46 @@ function commitIndexLocked(root, paths, message, trailers, checked, realIndex) {
 }
 
 /**
- * Steps 2 to 6, after the temporary index that `index.env` names holds
- * `parent`: build the tree of `paths` in it, check the tree, make the commit
- * and move `main` to it. Gives the new commit, or null when the tree is the
- * tree of `parent`. Throws why it made no commit, with the code `ECHANGED`
- * for a text of `checked` that changed, or with the code `EUNCERTAIN` when it
- * cannot know whether `update-ref` moved `main`.
+ * Build the tree of `texts` in the temporary index that `index.env` names,
+ * which holds `HEAD`, and give it. No checkout file of `texts` is read.
+ * @param {string} root
+ * @param {ReadonlyMap<string, string>} texts
+ * @param {{ env: NodeJS.ProcessEnv }} index
+ * @returns {string}
+ */
+function treeOfTexts(root, texts, index) {
+  const paths = [...texts.keys()];
+  const executable = new Set(
+    gitList(root, ['ls-files', '-s', '-z', '--', ...literal(paths)], index)
+      .split('\0')
+      .filter((entry) => entry.startsWith('100755 '))
+      .map((entry) => entry.slice(entry.indexOf('\t') + 1)),
+  );
+  const entries = paths.flatMap((path) => {
+    const blob = gitOut(
+      root,
+      ['hash-object', '-w', `--path=${path}`, '--stdin'],
+      stdin(/** @type {string} */ (texts.get(path))),
+    );
+    return ['--cacheinfo', `${executable.has(path) ? '100755' : '100644'},${blob},${path}`];
+  });
+  gitOut(root, ['update-index', '--add', ...entries], index);
+  return gitOut(root, ['write-tree'], index);
+}
+
+/**
+ * Build the tree of the files under `paths` as the disk holds them, in the
+ * temporary index that `index.env` names, which holds `parent`, check it, and
+ * give it. Throws with the code `ECHANGED` for a text of `checked` that the
+ * tree does not hold.
  *
  * @param {string} root
- * @param {string} parent  the commit `HEAD` named before, or `''` before the first commit
  * @param {readonly string[]} paths
- * @param {string} message
- * @param {readonly string[]} trailers
  * @param {ReadonlyMap<string, string|null>} checked
  * @param {{ env: NodeJS.ProcessEnv }} index  the options of a git call on the temporary index
- * @returns {string|null}
+ * @returns {string}
  */
-function commitTree(root, parent, paths, message, trailers, checked, index) {
-  const base = gitOut(root, ['write-tree'], index);
+function treeOfFiles(root, paths, checked, index) {
   // `git add` refuses a file in an ignored directory, also a tracked one, unless
   // forced. So it gets the files under `paths` that the real index tracks or
   // that are untracked and not ignored, and that are on disk, forced: the list
@@ -191,7 +270,25 @@ function commitTree(root, parent, paths, message, trailers, checked, index) {
   if (unchecked.length > 0) {
     throw Object.assign(new Error(`${unchecked.join(', ')} changed after bl checked it`), { code: 'ECHANGED' });
   }
-  if (tree === base) return null;
+  return tree;
+}
+
+/**
+ * Make the commit of `tree` on `parent` with `message` and `trailers`, call
+ * `beforeMove` with it, and move `main` to it. Gives the new commit. Throws
+ * why `main` did not move, or with the code `EUNCERTAIN` when it cannot know
+ * whether `update-ref` moved `main`; `settle` then gives the end of the message.
+ *
+ * @param {string} root
+ * @param {string} parent  the commit `HEAD` named before, or `''` before the first commit
+ * @param {string} tree
+ * @param {string} message
+ * @param {readonly string[]} trailers
+ * @param {(commit: string) => void} beforeMove
+ * @param {((commit: string) => string)|undefined} settle
+ * @returns {string}
+ */
+function commitAndMove(root, parent, tree, message, trailers, beforeMove, settle) {
   // As `git commit -m <message> --trailer …` makes its message: the trailers, then git's whitespace cleanup.
   const withTrailers = gitList(
     root,
@@ -201,6 +298,7 @@ function commitTree(root, parent, paths, message, trailers, checked, index) {
   const text = gitList(root, ['stripspace'], stdin(withTrailers));
   const made = gitOut(root, ['commit-tree', tree, ...(parent === '' ? [] : ['-p', parent]), '-F', '-'], stdin(text));
   const subject = text.split('\n')[0];
+  beforeMove(made);
   const moved = gitResult(root, ['update-ref', '-m', `commit: ${subject}`, 'HEAD', made, parent]);
   if (moved.error || moved.status !== 0) {
     // An update-ref whose output could not be read back moved `main` all the same.
@@ -213,7 +311,7 @@ function commitTree(root, parent, paths, message, trailers, checked, index) {
         new Error(
           `git update-ref may have moved main to ${made}, and bl could not read HEAD to know: ` +
             `${/** @type {Error} */ (error).message}; bl leaves the files as they are. Check main with ` +
-            `git -C ${shellWord(root)} log -1; if it holds ${made}, set the index entries with: ${resetCommand(root, paths)}`,
+            `git -C ${shellWord(root)} log -1${settle === undefined ? '' : `; ${settle(made)}`}`,
         ),
         { code: 'EUNCERTAIN' },
       );
@@ -225,24 +323,20 @@ function commitTree(root, parent, paths, message, trailers, checked, index) {
 }
 
 /**
- * Step 7: set the real index entries under `paths` to `HEAD`, the commit
+ * Set the real index entries under `paths` to `HEAD`, the commit
  * `made` or, when nothing was committed, the commit whose tree already holds
  * the paths, as `git commit -- <paths>` does. A path that the operator staged
  * outside `paths` stays staged. When git cannot set them, `main` already
  * holds the checked tree: it warns with the command that sets them, and does
  * not throw, because the caller would then put the files back over a commit
- * that holds them. bl holds git's index lock (`realIndex`), so the reset runs
- * on a copy of the index, which then replaces it.
+ * that holds them. git takes its own index lock for the one `git reset`.
  * @param {string} root
  * @param {readonly string[]} paths
  * @param {string|null} made
- * @param {import('../lib/git-lock.js').GitFileLock} realIndex
  */
-function resetEntries(root, paths, made, realIndex) {
+function resetEntries(root, paths, made) {
   try {
-    realIndex.replace((copy) =>
-      gitOut(root, ['reset', '-q', '--', ...literal(paths)], { env: { ...process.env, GIT_INDEX_FILE: copy } }),
-    );
+    gitOut(root, ['reset', '-q', '--', ...literal(paths)]);
   } catch (error) {
     tryWarn(
       `${made === null ? 'bl had nothing to commit' : `bl committed ${made}`}, but git could not set the index ` +
@@ -272,7 +366,7 @@ function gitAnswer(root, args, opts) {
 
 /**
  * Why `commitPaths` cannot commit `paths`, one reason for each file, before
- * it changes anything (step 1). Each file is on disk under `paths`, and
+ * it changes anything. Each file is on disk under `paths`, and
  * git ignores it and the index does not track it:
  *
  * - `HEAD` holds it (`git rm --cached`): its deletion is staged, but the
