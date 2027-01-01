@@ -13,8 +13,9 @@
  *     any list of dependency entries; `statusGate` and `unitDependencies`
  *     call it.
  *   - `unitDependencies(ctx, graphs, unit, recordOf)`: the dependency entries
- *     of a work unit and of the items below it that name an item outside it,
- *     each with whether it is not true; `bl next` and `bl tree <id>` read it.
+ *     of a work unit and of the items below it that join it to other work
+ *     units (`entryUnits`), each with whether it is not true; `bl next` and
+ *     `bl tree <id>` read it.
  *   - `stepGate(ctx, record, node, previous, { repos, agents })`: the entry
  *     gates of each subflow that the flow enters at `node` coming from
  *     `previous`, outermost first, then the node's step gate; `agents` is the
@@ -31,7 +32,7 @@
  */
 
 import { unmetChildren } from '../config/cel.js';
-import { dependencyEntries, descendantsOf, graphValues, workUnit } from '../store/graphs.js';
+import { dependencyEntries, descendantsOf, entryUnits, graphValues } from '../store/graphs.js';
 import { bindConditions, itemRecord } from './conditions.js';
 
 /**
@@ -152,16 +153,18 @@ export async function failingDependencies(ctx, record, entries) {
  * @typedef {object} UnitDependency  one dependency entry that leaves a work unit
  * @property {string} gated  the item that holds the entry: the work unit or an item below it
  * @property {string} item  the item that the entry names
- * @property {string|null} unit  the work unit of `item` (`workUnit`), null when it has none
+ * @property {string|null} unit  one work unit of `item` (`workUnitsOf`), null when it has none
  * @property {boolean} unmet  whether the entry is not true (`failingDependencies`)
  */
 
 /**
  * The dependency entries, under any status, of the work unit `unit` and of
- * each item below it (`descendantsOf`), closed or not, whose named item is not
- * of `unit`: in the order of the items, then of each item's entries
- * (`dependencyEntries`). So a self-entry and an entry inside the work unit give no
- * row. An entry whose evaluation throws ends the call.
+ * each item below it (`descendantsOf`), closed or not, that join work units
+ * (`entryUnits`): one row for each work unit of the named item, or one row
+ * with no work unit when it has none. The rows are in the order of the items,
+ * then of each item's entries (`dependencyEntries`), then of the named item's
+ * work units. So a self-entry, and an entry whose two items share a work unit,
+ * give no row. An entry whose evaluation throws ends the call.
  * @param {EngineContext} ctx
  * @param {import('../store/graphs.js').GraphValues} graphs
  * @param {string} unit  an item that is its own work unit
@@ -173,15 +176,14 @@ export async function unitDependencies(ctx, graphs, unit, recordOf) {
   /** @type {UnitDependency[]} */
   const rows = [];
   for (const gated of [unit, ...descendantsOf(graphs, unit)]) {
-    const entries = dependencyEntries(graphs, gated).map((entry) => ({
-      ...entry,
-      unit: workUnit(ctx, graphs, entry.item),
-    }));
-    const leaving = entries.filter((entry) => entry.unit !== unit);
+    const leaving = dependencyEntries(graphs, gated).flatMap((entry) => {
+      const joined = entryUnits(ctx, graphs, gated, entry.item);
+      return joined === null ? [] : [{ ...entry, units: joined.to.length > 0 ? joined.to : [null] }];
+    });
     if (leaving.length === 0) continue;
     const failing = new Set((await failingDependencies(ctx, recordOf(gated), leaving)).map(({ entry }) => entry));
     for (const entry of leaving) {
-      rows.push({ gated, item: entry.item, unit: entry.unit, unmet: failing.has(entry) });
+      for (const to of entry.units) rows.push({ gated, item: entry.item, unit: to, unmet: failing.has(entry) });
     }
   }
   return rows;

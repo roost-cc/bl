@@ -15,15 +15,16 @@
  *    units that the chain does not hold, by `id_prefix`, then `id_number`.
  * 3. Candidates: the open units in unit order; with `--after <id>`, only the
  *    work units of the items that wait for `<id>` or an item below it
- *    (`waitingUnits`), without `<id>`'s own work unit.
+ *    (`waitingUnits`): an entry whose two items share a work unit gives none.
  * 4. The reason of a candidate U: `held: <run state>` when a live process
  *    holds it: its run state is `active`, or it is `gated`,
  *    `gated before` or `waiting` and a process holds its item lock.
  *    Otherwise `waits for: <ids>` when it has blockers: the open work units
  *    of the unmet entries of U, each once, in entry order. The unmet
  *    entries are the dependency entries, under any status, of U and of each
- *    item below U, that name an item outside U and are not true
- *    (`unitDependencies`, which `bl tree <id>` reads too). Otherwise none.
+ *    item below U, whose named item shares no work unit with the item that
+ *    holds the entry, and that are not true (`unitDependencies`, which
+ *    `bl tree <id>` reads too). Otherwise none.
  * 5. The choice: each candidate with a reason is skipped; the first one
  *    without is the answer, and the op stops there.
  *
@@ -96,9 +97,8 @@ export const next = {
       ];
       let candidates = order;
       if (last !== null) {
-        const own = workUnit(ctx, graphs, last);
         const waiting = waitingUnits(ctx, graphs, dependencyEdges(graphs).waitedBy, last);
-        candidates = order.filter((id) => id !== own && waiting.has(id));
+        candidates = order.filter((id) => waiting.has(id));
       }
 
       /** The reason to skip the open unit `id`, or null. */

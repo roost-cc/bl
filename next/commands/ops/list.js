@@ -41,6 +41,7 @@ import {
   acyclic,
   depthFirst,
   descendantsOf,
+  entryUnits,
   graphValues,
   itemsUnder,
   onListingView,
@@ -127,20 +128,22 @@ export function dependencyEdges(graphs) {
 }
 
 /**
- * The work units (`workUnit`) of the items that wait for `id` or for an item
- * below it (`descendantsOf`), by `waitedBy` of `dependencyEdges`. The set can
- * hold the work unit of `id` itself, and null for an item of no work type.
+ * The work units of the items that wait for `id` or for an item below it
+ * (`descendantsOf`), by `waitedBy` of `dependencyEdges`: every work unit of
+ * each waiting item, by the rule of `unitDependencies` (`entryUnits`). An entry
+ * whose two items share a work unit gives none, so the set never holds a work
+ * unit of `id`.
  * @param {import('../../store/items.js').StoreContext} ctx
  * @param {import('../../store/graphs.js').GraphValues} graphs
  * @param {Map<string, string[]>} waitedBy
  * @param {string} id
- * @returns {Set<string|null>}
+ * @returns {Set<string>}
  */
 export function waitingUnits(ctx, graphs, waitedBy, id) {
   return new Set(
-    [id, ...descendantsOf(graphs, id)]
-      .flatMap((item) => waitedBy.get(item) ?? [])
-      .map((item) => workUnit(ctx, graphs, item)),
+    [id, ...descendantsOf(graphs, id)].flatMap((item) =>
+      (waitedBy.get(item) ?? []).flatMap((gated) => entryUnits(ctx, graphs, gated, item)?.from ?? []),
+    ),
   );
 }
 
@@ -230,7 +233,6 @@ async function unitTrees(ctx, id, { all, gates, sortKeys, directions }) {
     /** @type {UnitEdge[]} */
     const edges = [];
     for (const other of waitingUnits(ctx, graphs, waitedBy, unit)) {
-      if (other === null || other === unit) continue;
       const entries = (await waitEntriesOf(other)).get(unit);
       if (entries !== undefined) edges.push(edgeOf(unit, other, entries));
     }

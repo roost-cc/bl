@@ -16,7 +16,14 @@ import { ATTRIBUTES } from '../../store/item-json.js';
 import { itemDir } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { typeDirReads, typeDirs } from '../../test/helpers/dir-reads.js';
-import { copyBacklog, createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
+import {
+  copyBacklog,
+  createItems,
+  engineBacklog,
+  setGraph,
+  STORY_IN_TWO_FEATURES,
+  WITH_RANK,
+} from '../../test/helpers/engine-backlog.js';
 import { git } from '../../test/helpers/git.js';
 import { holdLock } from '../../test/helpers/hold-lock.js';
 import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
@@ -493,16 +500,18 @@ const UNIT_DEPENDENCIES = {
   'S-9': { done: [{ 'S-10': 'status == "done"' }] },
 };
 
+/** The commands of the backlogs of the `--tree <id>` tests. */
+const UNIT_COMMANDS = {
+  'config/commands.yaml': 'list: { op: list, help: list the items }\nnext: { op: next, help: the next work unit }\n',
+};
+
 /** @type {Promise<any> | undefined} */
 let unitBuilt;
 
 /** A copy of the backlog of the `--tree <id>` tests, which the file builds once. */
 async function unitBacklog() {
   unitBuilt ??= (async () => {
-    const ctx = engineBacklog({}, 'repos: {}\n', undefined, {
-      'config/commands.yaml':
-        'list: { op: list, help: list the items }\nnext: { op: next, help: the next work unit }\n',
-    });
+    const ctx = engineBacklog({}, 'repos: {}\n', undefined, UNIT_COMMANDS);
     await createItems(ctx, [
       ...[OPEN, OPEN, OPEN, DONE].map((state) => ({ type: 'feature', state })),
       ...Array.from({ length: 10 }, () => ({ type: 'story', state: OPEN })),
@@ -654,10 +663,10 @@ test('bl-next list --tree <id> of a closed work unit builds no record of an open
   assert.deepEqual(await rows(ctx, ['F-4']), ['blocked_by F-4@0 leaf', 'blocks F-4@0 leaf']);
 });
 
-test('bl-next list --tree <id> --all gives no row for an entry whose named or gated item has no work unit', async () => {
+test('bl-next list --tree <id> lifts an entry of or on a task of no work type to the work unit above it, and an item with no work unit to none', async () => {
   const ctx = await unitBacklog();
   // Tasks have no work type here. T-1 is under F-1 and T-2 under nothing. The loose S-8 waits for
-  // T-1, and T-2 waits for the loose S-6.
+  // T-1, T-1 waits for the loose S-6, and T-2 waits for S-6 too.
   await createItems(ctx, [
     { type: 'task', state: OPEN },
     { type: 'task', state: OPEN },
@@ -671,14 +680,32 @@ test('bl-next list --tree <id> --all gives no row for an entry whose named or ga
   await setGraph(ctx, 'dependency', {
     ...UNIT_DEPENDENCIES,
     'S-8': { done: [{ 'T-1': 'false' }] },
+    'T-1': { done: [{ 'S-6': 'false' }] },
     'T-2': { done: [{ 'S-6': 'false' }] },
   });
-  // The entry of S-8 names an item with no work unit: S-8 waits for no work unit.
-  assert.deepEqual(await rows(ctx, ['S-8', '--blocked-by', '--all']), ['blocked_by S-8@0 leaf']);
-  // S-8 waits for T-1 below F-1, but its entries lift to no edge to F-1.
-  assert.deepEqual(await rows(ctx, ['F-1', '--blocks', '--all']), ['blocks F-1@0 leaf']);
-  // T-2 is in no work unit: no work unit waits for S-6.
-  assert.deepEqual(await rows(ctx, ['S-6', '--blocks', '--all']), ['blocks S-6@0 leaf']);
+  const under = async (argv) =>
+    (await records(ctx, ['--tree', ...argv, '--all'])).filter((r) => r.depth === 1).map((r) => [r.item_id, r.via]);
+  // Both trees show the edge between S-8 and F-1, the work unit of T-1.
+  const named = [{ gated: 'S-8', item: 'T-1' }];
+  assert.deepEqual(await under(['S-8', '--blocked-by']), [['F-1', named]]);
+  assert.deepEqual(await under(['F-1', '--blocks']), [['S-8', named]]);
+  // T-1's entry makes S-6 block F-1. T-2 is in no work unit, so its entry gives no row.
+  assert.deepEqual(await under(['S-6', '--blocks']), [['F-1', [{ gated: 'T-1', item: 'S-6' }]]]);
+});
+
+test('bl-next list --tree <id> lifts an entry of a story in two features to both, in both trees, and an entry inside a shared feature to none', async () => {
+  const ctx = engineBacklog({}, 'repos: {}\n', undefined, { ...UNIT_COMMANDS, ...STORY_IN_TWO_FEATURES });
+  await createItems(ctx, [
+    ...[1, 2].map(() => ({ type: 'feature', state: OPEN })),
+    ...[1, 2, 3].map(() => ({ type: 'story', state: OPEN })),
+  ]);
+  await setGraph(ctx, 'containment', { 'S-1': { unit: ['F-1', 'F-2'] }, 'S-2': { unit: ['F-1'] } });
+  // S-1 shares F-1 with S-2 and with itself: those entries are orderings, not blocks.
+  await setGraph(ctx, 'dependency', { 'S-1': { done: [{ 'S-3': 'false' }, { 'S-2': 'false' }, { 'S-1': 'false' }] } });
+  assert.deepEqual(await rows(ctx, ['F-1', '--blocked-by']), ['blocked_by F-1@0', 'blocked_by S-3@1 leaf']);
+  assert.deepEqual(await rows(ctx, ['F-2', '--blocked-by']), ['blocked_by F-2@0', 'blocked_by S-3@1 leaf']);
+  assert.deepEqual(await rows(ctx, ['S-3', '--blocks']), ['blocks S-3@0', 'blocks F-1@1 leaf', 'blocks F-2@1 leaf']);
+  assert.deepEqual(await rows(ctx, ['F-2', '--blocks']), ['blocks F-2@0 leaf']);
 });
 
 // ---------------------------------------------------------------------------
