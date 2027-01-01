@@ -469,10 +469,14 @@ const objectOf = (/** @type {string} */ root, /** @type {string} */ rev) =>
 /** The commit `HEAD` names in `root`, or `''` before the first commit. */
 export const headOf = (/** @type {string} */ root) => objectOf(root, 'HEAD');
 
-/** The ref of the branch that `root` has checked out (`refs/heads/main`), or `''` on a detached `HEAD`. */
-const branchRef = (/** @type {string} */ root) => String(git(root, ['symbolic-ref', '-q', 'HEAD']).stdout ?? '').trim();
+/**
+ * The ref of the branch that `root` has checked out (`refs/heads/main`), or `''` on a detached `HEAD`:
+ * `git symbolic-ref -q` exits 1 for it. Throws when git fails another way: a failure says nothing
+ * about `HEAD`.
+ */
+const branchRef = (/** @type {string} */ root) => gitAnswer(root, ['symbolic-ref', '-q', 'HEAD']).stdout.trim();
 
-/** The branch that `root` has checked out, or `''` on a detached `HEAD`. */
+/** The branch that `root` has checked out, or `''` on a detached `HEAD`; throws as `branchRef` does. */
 export const checkedOutBranch = (/** @type {string} */ root) => branchRef(root).replace(/^refs\/heads\//, '');
 
 /**

@@ -152,12 +152,18 @@ const hasOrigin = (root) => existsSync(join(root, '.git')) && git(root, ['remote
  * A `not-main` pull when the backlog is not on `main`, else null. Off the
  * locks, a read that is not `main` may be a passing state, such as a rebase
  * by hand; a caller acts on it only under the backlog lock and the main sync
- * lock.
+ * lock. When git fails to read the branch, it gives `failed` with git's
+ * message.
  * @param {string} root
  * @returns {BacklogPull | null}
  */
 function notOnMain(root) {
-  const branch = checkedOutBranch(root);
+  let branch;
+  try {
+    branch = checkedOutBranch(root);
+  } catch (e) {
+    return { state: 'failed', message: /** @type {Error} */ (e).message };
+  }
   return branch === 'main' ? null : { state: 'not-main', branch: branch || '(detached HEAD)' };
 }
 
@@ -260,7 +266,7 @@ export async function pullBacklog(root) {
   if (!hasOrigin(root)) return { state: 'no-remote' };
   const fetch = git(root, ['fetch', '-q', 'origin', MAIN_REFSPEC], networkEnv(root));
   if (fetch.status !== 0) return { state: 'fetch-failed', message: describeExit(fetch, 'git fetch') };
-  if (checkedOutBranch(root) === 'main' && !originBrings(root)) return { state: 'current' };
+  if (notOnMain(root) === null && !originBrings(root)) return { state: 'current' };
   return /** @type {Promise<BacklogPull>} */ (withBacklogLocks(root, () => pullLocked(root)));
 }
 
@@ -460,7 +466,7 @@ export async function pushBacklog(root) {
     const res =
       off.state === 'not-main'
         ? offMain(/** @type {string} */ (off.branch))
-        : { pushed: false, error: lockTimeout(off.lockPath, off.holder) };
+        : { pushed: false, error: off.state === 'failed' ? off.message : lockTimeout(off.lockPath, off.holder) };
     pushWarning(root, res);
     return res;
   }

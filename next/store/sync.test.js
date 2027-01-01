@@ -278,15 +278,20 @@ test('a pull in which a file becomes a directory, a directory becomes a file, an
   assert.equal(existsSync(join(alice, JOURNAL)), false);
 });
 
-test('a git child of a pull that fails before main moves gives failed, and changes nothing', async () => {
-  const { alice, bob } = clones({ [STORY]: 'a\n' });
-  pushes(bob, { [STORY]: 'bob\n' });
-  const start = checkoutState(alice);
-  const failing = gitBefore('diff', 'echo "fatal: injected" >&2; exit 128');
-  const { res } = await withEnv({ PATH: `${failing}:${process.env.PATH}` }, () => pull(alice));
-  assert.equal(res.state, 'failed');
-  assert.match(res.message, /injected/);
-  assert.deepEqual(checkoutState(alice), start);
+test('a git child of a pull that fails before main moves gives failed, and changes nothing', async (t) => {
+  // The read of the branch, and a read after the rebase.
+  for (const command of ['symbolic-ref', 'diff']) {
+    await t.test(command, async () => {
+      const { alice, bob } = clones({ [STORY]: 'a\n' });
+      pushes(bob, { [STORY]: 'bob\n' });
+      const start = checkoutState(alice);
+      const failing = gitBefore(command, 'echo "fatal: injected" >&2; exit 128');
+      const { res } = await withEnv({ PATH: `${failing}:${process.env.PATH}` }, () => pull(alice));
+      assert.equal(res.state, 'failed');
+      assert.match(res.message, /injected/);
+      assert.deepEqual(checkoutState(alice), start);
+    });
+  }
 });
 
 test('a pull whose update-ref fails drops its journal entry only when main did not move', async (t) => {
@@ -784,6 +789,20 @@ test('pushBacklog without an origin remote pushes nothing and prints nothing', a
   const { value, chunks } = await stderrOfAsync(() => pushBacklog(lone));
   assert.deepEqual(value, { pushed: false, skipped: true });
   assert.deepEqual(chunks, []);
+});
+
+test('pushBacklog pushes nothing, and warns with git message, when git fails to read the branch', async () => {
+  const { origin, alice } = clones({ [STORY]: 'a\n' });
+  commits(alice, { 'notes.md': 'alice\n' });
+  const base = git(origin, 'rev-parse', 'main');
+  const failing = gitBefore('symbolic-ref', 'echo "fatal: injected" >&2; exit 128');
+  const { value, chunks } = await withEnv({ PATH: `${failing}:${process.env.PATH}` }, () =>
+    stderrOfAsync(() => pushBacklog(alice)),
+  );
+  assert.equal(value.pushed, false);
+  assert.match(String(value.error), /injected/);
+  assert.match(chunks.join(''), /injected/);
+  assert.equal(git(origin, 'rev-parse', 'main'), base);
 });
 
 test('sync_commit_off_main_does_not_claim_a_push: pushBacklog and pushIfAhead push only from main', async () => {

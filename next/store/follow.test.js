@@ -243,9 +243,10 @@ test('finishing the journal drops an entry whose commit never reached main, and 
   assert.equal(existsSync(join(root, JOURNAL)), false);
 });
 
-test('finishing the journal keeps it, and touches no file, when git fails to answer whether main holds a commit or what it holds', async (t) => {
+test('finishing the journal keeps it, and touches no file, when git fails to read the branch, whether main holds a commit or what it holds', async (t) => {
   /** The git command that fails, and the shell test of its arguments. */
   const FAILS = [
+    ['symbolic-ref', 'true'],
     ['merge-base', 'true'],
     ['cat-file', '[ "$2" = --filters ]'],
   ];
