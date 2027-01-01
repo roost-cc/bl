@@ -24,10 +24,10 @@
  * (the states, the logs, the containment and the dependencies), and fails with `ECHANGED` when one
  * changed; the step then decides again. A commit of another `bl` command that changes none of those
  * files does not make it decide again. So it commits on what it read, and keeps every other change.
- * That commit comes before the box's: a crash between the two
- * leaves the items moved and the box at `active`, and `bl resume` runs the step again, which finds
- * no item at `from`. A flow that starts on an item reads its state under its item lock
- * only, so the runner checks the state again in its first commit (`runner.js`).
+ * That commit comes before the box's: a crash between the two leaves the items moved and the box at
+ * `active`, and `bl resume` runs the step again, which finds no item at `from`. A flow that starts
+ * on an item reads its state under its item lock only, so the runner checks the state again in its
+ * first commit (`runner.js`).
  *
  * It lives in `engine/`, because it evaluates status gates, and `steps/` may not import `engine/` (the
  * layer rule).

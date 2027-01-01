@@ -11,9 +11,10 @@
  * record. It writes nothing in `.bl/`. The op reads through a read view
  * (`readView`), and its store write compares each file that the view read
  * under the backlog lock: when a store write of this process or another one
- * changed one in between, the store write fails with `ECHANGED`, which names
- * the file, and writes nothing. The op holds no lock of its own. The store write starts the
- * detached push of its commit, which holds neither lock while it pushes.
+ * changed one in between, the store write fails with `ECHANGED`, which
+ * names the file, and writes nothing. The op holds no lock of its own. The
+ * store write starts the detached push of its commit, which holds neither
+ * lock while it pushes.
  *
  * The commit changes the `HEAD` reflog, so a process suspended at a `wait`
  * box wakes and follows the outcome's arrow. A process whose step

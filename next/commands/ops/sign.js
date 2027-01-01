@@ -21,11 +21,11 @@
  * through a read view (`readView`), and the store write compares it under the
  * backlog lock: when the document changed since, in any section, the store
  * write fails with `ECHANGED`, which names the file, and writes nothing. The
- * signature is still over the text of the one section. The commit has the message
- * `sign: <id> "<section>" by <principal>`; the store write adds `Bl-Item`. It
- * writes no `state.json`: a signature sets no status. The record is the
- * entry with `item_id`. The commit changes the `HEAD` reflog, so a
- * process suspended at a gate on the item wakes.
+ * signature is still over the text of the one section. The commit has the
+ * message `sign: <id> "<section>" by <principal>`; the store write adds
+ * `Bl-Item`. It writes no `state.json`: a signature sets no status. The
+ * record is the entry with `item_id`. The commit changes the `HEAD` reflog,
+ * so a process suspended at a gate on the item wakes.
  */
 
 import { rmSync } from 'fs';

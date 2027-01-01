@@ -14,18 +14,17 @@
  * checks the statuses of the type by the configuration that the files hold
  * then. It checks the whole patched `state.json` against the state schema
  * (`checkState`), and writes nothing when the check fails. Then it writes the
- * state and `{ at, event: 'force',
- * path, from, to, status, by: 'operator', note }`, and gives that entry as
- * its record. `from` is absent when the path did not exist. The log
- * entry schema requires `note`: with no `<note>`, it is empty. The store
- * write's check (`checkItem`) refuses a status that the item definition does
- * not give, for a type with a flow and for one without. It also refuses the
- * change while the item does not match its definition (a definition fault),
- * with one exception: when the stored status is not a status of the item's
- * type, a change of `/status` is checked as an edit command is, and is
- * refused only for a definition fault that it adds, unless it sets a closed
- * status, which is refused for every fault. So that status can be fixed
- * first, and the edit commands then fix the rest.
+ * state and `{ at, event: 'force', path, from, to, status, by: 'operator',
+ * note }`, and gives that entry as its record. `from` is absent when the path
+ * did not exist. The log entry schema requires `note`: with no `<note>`, it
+ * is empty. The store write's check (`checkItem`) refuses a status that the
+ * item definition does not give, for a type with a flow and for one without.
+ * It also refuses the change while the item does not match its definition (a
+ * definition fault), with one exception: when the stored status is not a
+ * status of the item's type, a change of `/status` is checked as an edit
+ * command is, and is refused only for a definition fault that it adds, unless
+ * it sets a closed status, which is refused for every fault. So that status
+ * can be fixed first, and the edit commands then fix the rest.
  *
  * It refuses while the stored run state is `active: <box>` and a process
  * holds the item lock (`itemHolder`): a step runs, and its next commit would
