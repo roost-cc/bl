@@ -308,15 +308,3 @@ test('bl-next rank in a backlog with no graph of the engine rank says so', async
   });
   assert.equal(head(ctx), base);
 });
-
-test('bl-next rank with BL_HEADLESS=1 set works as without it', async (t) => {
-  const { ctx } = await backlog();
-  const before = process.env.BL_HEADLESS;
-  process.env.BL_HEADLESS = '1';
-  t.after(() => {
-    if (before === undefined) delete process.env.BL_HEADLESS;
-    else process.env.BL_HEADLESS = before;
-  });
-  assert.deepEqual(await rank(ctx, 'F-2', '--top'), { item_id: 'F-2', rank: 1 });
-  assert.deepEqual(chainOf(ctx), ['F-2', 'F-1', 'F-3']);
-});

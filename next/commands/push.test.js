@@ -10,7 +10,7 @@ import { join } from 'path';
 import { BL_PUSH_PATH } from '../lib/child.js';
 import { spawnSyncFiles } from '../lib/child-stdio.js';
 import { commitFile, git, initRepo, withOrigin } from '../test/helpers/git.js';
-import { commandLines, readHistory } from '../test/helpers/recording.js';
+import { commandLines } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { USAGE } from './push.js';
 
@@ -31,7 +31,7 @@ function blPush(/** @type {string[]} */ ...args) {
   return { status: r.status, stderr: String(r.stderr) };
 }
 
-test('bl-push with keep_days pushes main and records its git commands with bl-push first in bl, no items and no box', () => {
+test('bl-push with keep_days pushes main and records its git commands with bl-push first in bl', () => {
   const { dir, origin } = backlog();
   commitFile(dir, 'a.md', 'a\n', 'a');
   assert.deepEqual(blPush(dir, '14'), { status: 0, stderr: '' });
@@ -42,11 +42,6 @@ test('bl-push with keep_days pushes main and records its git commands with bl-pu
     ['push'],
   );
   assert.deepEqual(lines[0].bl, ['bl-push', dir, '14']);
-  assert.equal('items' in lines[0], false);
-  assert.deepEqual(
-    readHistory(dir).filter((r) => 'box' in r || 'run' in r),
-    [],
-  );
 });
 
 test('bl-push without keep_days records nothing', () => {

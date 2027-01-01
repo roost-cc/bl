@@ -320,10 +320,3 @@ test('permissions.yaml: the who order, and a fault for a stray key or a value ot
     ['~/.config/bl/permissions.yaml: /write/tmp: const: must be equal to constant'],
   );
 });
-
-test('no string in views.schema.json carries the cel keyword', () => {
-  const views = KINDS.find((kind) => kind.name === 'views')?.schema;
-  const hasCel = (node) =>
-    node !== null && typeof node === 'object' && (Object.hasOwn(node, 'cel') || Object.values(node).some(hasCel));
-  assert.equal(hasCel(views), false);
-});

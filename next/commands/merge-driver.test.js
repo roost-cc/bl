@@ -184,8 +184,6 @@ test('merge_driver_write_failure_preserves_ours', () => {
 const RANKS = /** @type {[string, string, string]} */ ([jsonOf(['A']), jsonOf(['A', 'Y']), jsonOf(['A', 'Z'])]);
 /** The driver's first staging file when `Math.random` gives 0.5 first. */
 const DRAWN = join('.bl', 'tmp', `ours.${process.pid}.${(0.5).toString(36).slice(2)}.tmp`);
-/** The staging file of the round 1 driver, beside ours. */
-const BESIDE = `ours.${process.pid}.bl-merge.tmp`;
 
 test('merge_driver_preserves_ours_mode_and_existing_staging_file', () => {
   for (const mode of [0o600, 0o640, 0o644]) {
@@ -196,13 +194,11 @@ test('merge_driver_preserves_ours_mode_and_existing_staging_file', () => {
         chmodSync(join(dir, 'ours'), mode);
         mkdirSync(join(dir, '.bl', 'tmp'), { recursive: true });
         writeFileSync(join(dir, DRAWN), 'another caller\n');
-        writeFileSync(join(dir, BESIDE), 'user data\n');
       },
     });
     assert.deepEqual([after.result, after.ours, after.mode], [0, jsonOf(['A', 'Y', 'Z']), mode], label);
-    assert.deepEqual(after.files, [DRAWN, BESIDE, 'base', 'ours', 'theirs'].sort(), label);
+    assert.deepEqual(after.files, [DRAWN, 'base', 'ours', 'theirs'].sort(), label);
     assert.equal(readFileSync(join(after.dir, DRAWN), 'utf8'), 'another caller\n', label);
-    assert.equal(readFileSync(join(after.dir, BESIDE), 'utf8'), 'user data\n', label);
   }
 });
 

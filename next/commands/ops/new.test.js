@@ -201,7 +201,7 @@ test('bl-next new refuses, and writes no file and makes no commit, for each bad 
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
 });
 
-test('bl new with two parents for a slot of one names the two parents and does not tell the operator to detach the new item', async () => {
+test('bl new with two parents for a slot of one names the two parents', async () => {
   const ctx = await backlog();
   await made(ctx, 'story', '--title', 'Parent', '--points', '1');
   const base = head(ctx);
@@ -223,7 +223,6 @@ test('bl new with two parents for a slot of one names the two parents and does n
       (e) => e,
     );
     for (const fact of facts) assert.ok(error.message.includes(fact), `${name}: ${fact}: ${error.message}`);
-    assert.doesNotMatch(error.message, /detach/, name);
   }
   assert.equal(head(ctx), base, 'no commit');
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');

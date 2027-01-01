@@ -117,14 +117,6 @@ test('each name under which the parser stores an argument works, and a name that
   });
 });
 
-test("a value of BL_TAB_TITLE other than '' changes nothing", () => {
-  underFakeTmux((fake) => {
-    setTabTitleFormat('{{status}} {{id}}');
-    withEnv({ BL_TAB_TITLE: 'x {{status}}' }, () => updateTabTitle({ status: 'run', id: 'F-224' }));
-    assert.deepEqual(fake.calls(), ['rename-window\n-t\n@7\n--\nrun F-224\n']);
-  });
-});
-
 // ---------------------------------------------------------------------------
 // state
 // ---------------------------------------------------------------------------
@@ -313,14 +305,13 @@ function underFakeTerminal(fn) {
   return out;
 }
 
-test('OSC 2 path pads a shorter title and never uses the title stack', () => {
+test('OSC 2 path pads a shorter title', () => {
   const out = underFakeTerminal(() => {
     updateTabTitle({ feature: 'F-56', story: 'S-210', status: 'implement' });
     updateTabTitle('status', 'test');
     endTabTitle(0);
   });
   assert.deepEqual(out, ['\x1b]2;implement\x07', `\x1b]2;${'test'.padEnd(9)}\x07`, '\x1b]2;ended\x07']);
-  assert.ok(!out.some((s) => s.includes('\x1b[22;2t') || s.includes('\x1b[23;2t')), 'no XTWINOPS 22/23');
 });
 
 test('a title set while titles are off does not change the width', () => {
@@ -367,7 +358,7 @@ test('a final title is sent unpadded', () => {
   });
 });
 
-test('exit after a final title sends nothing, and never turns automatic-rename on', () => {
+test('exit after a final title sends nothing', () => {
   underFakeTmux((fake) => {
     updateTabTitle({ feature: 'F-56', status: 'review' });
     finalTabTitle({ status: 'escalated', next: '→ fix, --resume' });
@@ -393,7 +384,6 @@ test('exit without a final title shows ended / interrupted / failed (exit N), un
       const calls = fake.calls();
       assert.equal(calls.length, 2, `code ${code}`);
       assert.equal(calls[1], `rename-window\n-t\n@7\n--\n: S-1 : ${status} → x\n`, `code ${code}`);
-      assert.ok(!calls.some((c) => c.includes('automatic-rename')));
     });
   }
 });

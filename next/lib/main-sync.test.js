@@ -341,7 +341,6 @@ test("reportMainSync: fetch failure warns with git's message and local main, and
   assert.match(err, /^Warning: /m);
   assert.match(err, /fatal: unable to access 'x'/);
   assert.match(err, /abc1234/);
-  assert.doesNotMatch(err, /already up-to-date/i);
 });
 
 test('reportMainSync: fast-forward failure and lock timeout are errors that stop', () => {

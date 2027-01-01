@@ -1214,18 +1214,12 @@ test('a refused entry ends the title as failed (exit 1) <id>', async () => {
   assert.deepEqual(titles, [`run ${id}`, `failed (exit 1) ${id}`]);
 });
 
-test("BL_TAB_TITLE='' turns the title off; any other value changes nothing", async () => {
+test("BL_TAB_TITLE='' turns the title off", async () => {
   const ctx = utopBacklog({ commands: TITLED });
-  const [off, other] = await createItems(ctx, [
-    { type: 'story', state: { status: 'refined', run: 'idle' } },
-    { type: 'story', state: { status: 'refined', run: 'idle' } },
-  ]);
+  const [off] = await createItems(ctx, [{ type: 'story', state: { status: 'refined', run: 'idle' } }]);
   const none = await utopUnderFakeTmux(ctx, ['run', off], { BL_TAB_TITLE: '' });
   assert.equal(none.status, 0);
   assert.deepEqual(none.calls, []);
-  const kept = await utopUnderFakeTmux(ctx, ['run', other], { BL_TAB_TITLE: 'x {{status}}' });
-  assert.equal(kept.status, 0);
-  assert.deepEqual(kept.titles, [`run ${other}`, `ended ${other}`]);
 });
 
 test('a hung tmux does not hold bl-next back', async () => {

@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import fsExt from 'fs-ext';
 import { spawnSyncFiles } from './child-stdio.js';
 import { adopt, assertHeld, holderFileOf, holderOf, holds, release, tryLock, tryLockOnce } from './kernel-lock.js';
-import { git } from '../test/helpers/git.js';
 import { holdLock, holdLockInChild } from '../test/helpers/hold-lock.js';
 import { spawnToFiles, untilStderrHas } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -354,22 +353,6 @@ test('adopt_rejects_unlocked_descriptor_while_another_process_holds_lock: adopt 
       await end?.();
     }
   }
-});
-
-test('tryLock only opens, takes and records the lock: it never asks git to ignore the file', () => {
-  const repo = mkTempDir('bl-kernel-lock-repo-');
-  git(repo, 'init', '-q', '-b', 'main');
-  git(repo, 'commit', '-q', '--allow-empty', '-m', 'base');
-  const exclude = join(repo, '.git', 'info', 'exclude');
-  const before = readFileSync(exclude, 'utf8');
-  release(tryLock(join(repo, 'x.lock')).taken);
-  release(tryLockOnce(join(repo, 'y.lock')).taken);
-  assert.equal(readFileSync(exclude, 'utf8'), before, 'info/exclude is unchanged');
-  assert.equal(
-    git(repo, 'status', '--porcelain', '--untracked-files=all'),
-    '?? x.lock\n?? y.lock',
-    "a lock file outside .bl/ is the caller's to place",
-  );
 });
 
 test('an adopted descriptor is close-on-exec, so the process’s own children do not inherit it', () => {

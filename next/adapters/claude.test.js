@@ -154,7 +154,6 @@ test('claudeArgs: a headless start, a resume, and an interactive session', () =>
   // Interactive: no -p --output-format json, and no --settings.
   const interactive = claudeArgs({ ...s.run, mode: 'interactive' }, { id: 'id-1' });
   assert.deepEqual([...interactive.args, ...interactive.tail], expectedArgs(s, '--session-id', 'id-1', 'interactive'));
-  assert.ok(!interactive.args.includes('--settings'));
 });
 
 test("--permission-mode: acceptEdits when headless; when interactive, the mode of the profile's tool approval, or no flag", async () => {

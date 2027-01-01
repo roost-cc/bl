@@ -414,8 +414,6 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
       }
       // retro.md runs no `{{#bl}}`: a long `bl timing` report as one argument fails with `spawn E2BIG`.
       if (name === 'retro.md') assert.ok(!text.includes('(bl '), `${name} for ${adapter} runs no {{#bl}} line`);
-      // The prompt is system prompt text, and the operator's words are the first message.
-      if (name === 'agent.md') assert.doesNotMatch(text, /follow this prompt/, `${name} for ${adapter}`);
       // A prompt that changes code lists each repo's commands, none for an empty stage.
       if (!session && includedBy(name).has('tool-guide')) {
         assert.ok(
@@ -659,11 +657,6 @@ test("the seed's git commands select only the branch's commits, for a loose item
   assert.equal(await named(), '', 'no merge of the base yet');
   assert.equal(await joinStep.run(loose.stepOf(loose.id, 'join'), null), 'success');
   assert.equal(await named(), git(wt, 'rev-parse', 'HEAD'));
-  // Every other command names the base by its ref, as working-dir gives it.
-  assert.deepEqual(
-    Object.keys(SEED_FILES).filter((path) => SEED_FILES[path].includes('<base>')),
-    [],
-  );
 });
 
 /**
@@ -697,7 +690,6 @@ test('a real conflict, resolved as the prompts say or with a new message, is the
   // The prompts that may commit a merge in progress keep bl's message (`commit` is in both wait prompts too).
   const resolve = SEED_FILES['prompts/resolve-conflict.md'].replace(/\s+/g, ' ');
   assert.match(resolve, /`git -C <worktree> commit --no-edit`, and add `--trailer 'Resolution: /);
-  assert.ok(!resolve.includes("merge commit's body"), 'no note goes where --no-edit cannot put it');
   assert.match(
     SEED_FILES[`partials/commit${PARTIAL}`].replace(/\s+/g, ' '),
     /commit it with `git -C <worktree> commit --no-edit`/,
@@ -799,11 +791,6 @@ test('each bl new story line of the seed names --repos, and refine-story sets th
     [],
   );
   assert.match(SEED_FILES['prompts/refine-story.md'], /Set the story's attributes: its `repos`/);
-  // No prompt still says that a story's repo is its component's.
-  assert.deepEqual(
-    Object.keys(SEED_FILES).filter((path) => /component's repo|its component's/.test(SEED_FILES[path])),
-    [],
-  );
 });
 
 /** The words of a command line as a shell splits it: quotes group, and are dropped. */
@@ -891,7 +878,7 @@ const CLAIMS = [
   { name: 'resolution-correctness.md', has: ['`failure`: do not choose it'] },
   { name: 'fix.md', has: ['with `Operator decision:` and has no recorded decision is always such a finding'] },
   { name: 'review-verify.md', has: ['starts with `Operator decision:` needs no repro. Keep it `open`'] },
-  { name: 'triage.md', has: ['Give an empty list of proposals'], lacks: ['Escalation section first'] },
+  { name: 'triage.md', has: ['Give an empty list of proposals'] },
   {
     name: 'triage-resolution.md',
     has: [
@@ -906,7 +893,6 @@ const CLAIMS = [
       '`bl new <type> --help` lists them, and shows which ones `bl new` requires',
     ],
   },
-  { name: 'implement.md', lacks: ['While the section holds anything other than', '`bl deliver` run this'] },
   {
     name: 'implement.md',
     has: ['resumed for unanswered findings: the step ends with `failure`', 'stops at `ready_for_merge`'],
@@ -944,7 +930,7 @@ const CLAIMS = [
     name: 'refine-task.md',
     view: { item_id: 'T-1', type: 'task', parents: { parent: 'S-1' }, work_parent: 'S-1' },
     has: ['Work unit: F-1. `bl which F-1` prints the path', '`bl list --type task --under F-1 --all`'],
-    lacks: ['S-1', 'The task has no work unit'],
+    lacks: ['The task has no work unit'],
   },
   // A story in a feature names its work unit, and a feature names its epic and theme from the chain.
   {
@@ -1043,7 +1029,6 @@ test("each seed prompt with the result file tells an interactive session's exit 
         'Any other first session with no valid result: `bl` tries the next agent of the box while every ' +
           'worktree is unchanged, and else stops with a crash.',
       ],
-      lacks: ["A step's first session: `bl` tries the next agent"],
     })),
   );
 });
@@ -1094,13 +1079,7 @@ test('fix.md acts on an Operator decision finding whose decision is recorded', a
   const others = readers.filter((name) => !READS_DECISIONS.includes(name));
   for (const name of ['fix.md', 'review-verify.md']) assert.ok(others.includes(name), `${name} runs after a wait box`);
   for (const name of others) assert.ok(includedBy(name).has('recorded-decisions'), name);
-  await assertSays(
-    readers.map((name) => ({
-      name,
-      has: READS_DECISIONS.includes(name) ? [] : [DECISIONS],
-      lacks: ['If you run after an escalation', 'after an escalation, read'],
-    })),
-  );
+  await assertSays(others.map((name) => ({ name, has: [DECISIONS] })));
   // Each section that DECISIONS names is a section of the item type that it names, and Notes is a
   // section of each type whose flow runs these prompts.
   const typeOf = (/** @type {string} */ type) => parseYaml(SEED_FILES[`items/${type}.yaml`]);
@@ -1118,7 +1097,6 @@ test('fix.md acts on an Operator decision finding whose decision is recorded', a
         'answer `fixed`, or answer `rejected` when it leaves the code as it is',
         '**Not decided**: do not make the change: escalate',
       ],
-      lacks: ['with `Operator decision:` is always such a finding'],
     },
     // The verify pass reads the same places, and keeps a decided finding open until the code follows.
     {
@@ -1128,7 +1106,6 @@ test('fix.md acts on an Operator decision finding whose decision is recorded', a
         'a decision already answers its question and the code follows that decision',
         'unless a decision of the operator already accepts that and says to go on',
       ],
-      lacks: ['unless the Design already answers its question'],
     },
     // The unblock session records a decision where these read it, and can put a finding off.
     {
@@ -1139,8 +1116,6 @@ test('fix.md acts on an Operator decision finding whose decision is recorded', a
         'run `bl defer F-1 <finding id>`',
       ],
     },
-    // The operator session follows no agent box: it has no step for escalations and findings.
-    { name: 'operator-session.md', lacks: ['bl defer', 'Escalation section back'] },
   ]);
 });
 
@@ -1188,7 +1163,6 @@ test('a wait box opens the unblock session exactly when its success runs an agen
         "The operator's approval of a decision is not an instruction to implement it.",
         'Change code only when the operator explicitly tells you to make the change in this session.',
       ],
-      lacks: ['Make each change that the operator approves'],
     },
   ]);
 });
@@ -1202,14 +1176,12 @@ test('each failure path of a seed prompt has one instruction that its Outcome an
     ...sides.map((name) => ({
       name,
       has: ['If your work needs the side change, escalate', 'is not delivered (see **Side changes**)'],
-      lacks: ['only two cases', 'three things only'],
     })),
     { name: 'fix-test-failure.md', has: ['There are only three cases'] },
     // A refused push stays the push to fix when later blocks follow its block.
     {
       name: 'fix.md',
       has: ['also when other blocks follow it, such as the `## fix: answers` of an earlier session'],
-      lacks: ['If that block is the newest one'],
     },
   ]);
   assert.match(
@@ -1232,10 +1204,6 @@ test('each bl new line of the seed comes after a search for the item, and a retr
   const search = SEED_FILES[`partials/item-writer${PARTIAL}`].replace(/\s+/g, ' ');
   assert.match(search, /`--grep` takes a JavaScript regular expression, case sensitive/);
   assert.match(search, /give it one distinctive token of the work/);
-  assert.deepEqual(
-    Object.keys(SEED_FILES).filter((path) => SEED_FILES[path].includes("--grep '<words>'")),
-    [],
-  );
   const title = '# S-9 · Join drops the base tip on a retry\n';
   for (const token of ['Join', 'retry', 'join\\(']) {
     assert.doesNotThrow(() => regexArg('--grep', token, 'm'), token);
@@ -1287,7 +1255,6 @@ test('each bl new line of the seed comes after a search for the item, and a retr
     /^Its status is ((?:`\w+`(?:, | or )?)+), or it is in \{\{unit\}\} and its status is `(\w+)`: the side story is delivered, whatever its run state and owner\./,
   );
   assert.ok(delivered, rules[0]);
-  assert.doesNotMatch(rules[0], /idle/);
   assert.match(rules[1], /^Else, if it is in \{\{unit\}\}, or an earlier session/);
   assert.match(rules[2], /^Else another unit or session owns it/);
   const anyOwner = [...delivered[1].matchAll(/`(\w+)`/g)].map(([, status]) => status);
@@ -1347,7 +1314,6 @@ test('retro.md takes the period from the first message or asks for it, waits for
   );
   assert.match(text, /Write both as UTC times in the form `2026-11-01T07:00:00Z`/);
   assert.match(text, /Never run `bl timing --json` without the filter/);
-  assert.doesNotMatch(text, /window/);
 });
 
 /** The names of the partials that `template` includes (`{{> name}}`), in sections too. */

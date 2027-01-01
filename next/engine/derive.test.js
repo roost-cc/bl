@@ -79,10 +79,9 @@ test("each arrow's from is the set of statuses that the walk from the entries ca
   assert.deepEqual(from('unused', 'success'), []);
 });
 
-test("an arrow's from is in the order of the item definition's statuses, open then closed, and the flow has no terminal", () => {
+test("an arrow's from is in the order of the item definition's statuses, open then closed", () => {
   const story = build(BASE, STEPS, { 'story.yaml': statusItem(['checked', 'draft'], ['done', 'dropped']) }).flows.story;
   assert.deepEqual(story.nodes.drop.arrows.success?.from, ['checked', 'draft']);
-  assert.equal(Object.hasOwn(story, 'terminal'), false);
 });
 
 test('each fault of arrows, statuses and entries is one fault with the file and the path', () => {

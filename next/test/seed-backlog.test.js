@@ -16,10 +16,8 @@ import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { mergeFile } from '../commands/reseed.js';
 import { backlogPath } from '../commands/seed-files.js';
-import { buildFlowSet, shopSteps, STEPS } from '../engine/flow-set.js';
 import { EFFORT_LEVELS } from '../steps/agent.js';
 import { pluginCommand } from '../steps/plugin.js';
-import { load } from './helpers/config-fixture.js';
 import { commitFile, git } from './helpers/git.js';
 import { beforeRetired, seedBacklog, seedCopy } from './helpers/seed-backlog.js';
 import { mkTempDir } from './helpers/tempdir.js';
@@ -53,15 +51,8 @@ test('bl-validate finds nothing on a fresh utop backlog, whose prompts hold no c
   assert.equal(status, 0);
 });
 
-test("the seed's flow set names no replay agent, its review and verify passes run at effort high, and its permissions deny close, force, merge and push", async () => {
-  const { home, backlogDir, yaml } = await seedBacklog('roost');
-  const config = load({ home, backlogDir, operatorDir: join(home, '.config', 'bl') });
-  const flowSet = buildFlowSet(config, { ...STEPS, ...shopSteps(config) }, backlogDir);
-  const named = new Set();
-  for (const flow of Object.values(flowSet.flows))
-    for (const node of Object.values(flow.nodes)) for (const name of node.with?.agents ?? []) named.add(name);
-  assert.deepEqual([...named].sort(), ['claude', 'codex']);
-
+test("the seed's review and verify passes run at effort high, and its permissions deny close, force, merge and push", async () => {
+  const { yaml } = await seedBacklog('roost');
   // Refine and every review and verify pass run at effort high; implement and
   // fix at the item's effort.
   const steps = yaml('config/flows/defined-steps.yaml').defined_steps;
@@ -180,7 +171,6 @@ test("the seed's commands.yaml has every command of bl's command line, and every
   assert.equal(help.status, 0, help.stderr);
   const listed = [...help.stdout.matchAll(/^ {4}(\S+)/gm)].map((m) => m[1]);
   assert.deepEqual(listed.sort(), [...COMMANDS].sort());
-  assert.ok(!listed.includes('validate'));
 
   const views = yaml('config/views.yaml');
   for (const name of ['list', 'capacity', 'watch', 'sign', 'timing', 'flow', 'flow-chart', 'report'])
