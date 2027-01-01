@@ -107,6 +107,24 @@ const LONG_MINUTES = 0.1;
 const mockClock = (/** @type {import('node:test').TestContext} */ t) =>
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
 
+/** The real timer functions, taken before a test puts `setTimeout` on its mock clock. */
+const { setTimeout: realSetTimeout, clearTimeout: realClearTimeout } = globalThis;
+
+/**
+ * The source of `wake`, a wait on the mock clock. A timer that is due after the last tick never
+ * fires, and the wait's watcher would keep the test file open: after 10 s of real time, SIGUSR2
+ * ends the wait, and the test fails on the source `signal`.
+ * @param {Promise<string>} wake
+ */
+async function limited(wake) {
+  const limit = realSetTimeout(sendUsr2, 10_000);
+  try {
+    return await wake;
+  } finally {
+    realClearTimeout(limit);
+  }
+}
+
 /** The source that `wake` resolved with by the next turn of the event loop, or undefined. */
 async function settled(/** @type {Promise<string>} */ wake) {
   /** @type {string | undefined} */
@@ -296,7 +314,7 @@ test('gate_recheck_minutes wakes it with no commit and no signal', async (t) => 
   t.mock.timers.tick(299);
   assert.equal(await settled(wake), undefined, 'no wake before the timer');
   t.mock.timers.tick(1);
-  assert.equal(await wake, 'timer');
+  assert.equal(await limited(wake), 'timer');
 });
 
 test('wake_timer_since: the timer is due gate_recheck_minutes after since, and at once when that time has passed', async (t) => {
@@ -306,19 +324,19 @@ test('wake_timer_since: the timer is due gate_recheck_minutes after since, and a
   // A since that the wait used up before it started: the timer wakes it at once.
   const used = waitForWake(ctx, { failing: PLAIN, since: Date.now() - timerMs(ctx) - 1000 });
   t.mock.timers.tick(0);
-  assert.equal(await used, 'timer');
+  assert.equal(await limited(used), 'timer');
   // A since that is partly used up: the timer wakes it at the rest of the time, not a whole one.
   const partly = waitForWake(ctx, { failing: PLAIN, since: Date.now() - timerMs(ctx) + 1000 });
   t.mock.timers.tick(999);
   assert.equal(await settled(partly), undefined, 'no wake before the rest of the time');
   t.mock.timers.tick(1);
-  assert.equal(await partly, 'timer');
+  assert.equal(await limited(partly), 'timer');
   // With no since, the timer counts from the start of the wait (run_children).
   const none = waitForWake(short, { failing: PLAIN });
   t.mock.timers.tick(299);
   assert.equal(await settled(none), undefined, 'no wake before the timer');
   t.mock.timers.tick(1);
-  assert.equal(await none, 'timer');
+  assert.equal(await limited(none), 'timer');
 });
 
 test("a failing has_capacity() entry wakes it at the earliest resets_at of the box's profiles with no capacity", async (t) => {
@@ -338,7 +356,7 @@ test("a failing has_capacity() entry wakes it at the earliest resets_at of the b
   t.mock.timers.tick(SOON_MS - 1);
   assert.equal(await settled(earliest), undefined, "no wake before soon's reset");
   t.mock.timers.tick(1);
-  assert.equal(await earliest, 'capacity');
+  assert.equal(await limited(earliest), 'capacity');
 
   // resets_at: null adds no timer, and an entry with no has_capacity() call adds none either: the
   // timer (1.2 s) wins though soon resets 1 s from the start.
@@ -350,7 +368,7 @@ test("a failing has_capacity() entry wakes it at the earliest resets_at of the b
     const w = wake(failing, agents, 0.02);
     await settled(w);
     t.mock.timers.tick(0.02 * 60_000);
-    assert.equal(await w, 'timer', agents.join(', '));
+    assert.equal(await limited(w), 'timer', agents.join(', '));
   }
 });
 
