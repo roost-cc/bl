@@ -13,7 +13,7 @@ import BACKLOG_SCHEMA from './schemas/backlog.schema.json' with { type: 'json' }
 import STATE_SCHEMA from './schemas/state.schema.json' with { type: 'json' };
 import { BACKLOG_STAGES, TOP_LEVEL_KEYS } from '../test/helpers/config-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
-import { faultFacts } from '../test/helpers/faults.js';
+import { assertFaults, faultFacts } from '../test/helpers/faults.js';
 
 const SHOP = '/b/backlog.yaml';
 const OPERATOR = '/home/o/.config/bl/config.yaml';
@@ -187,23 +187,12 @@ function celFaultsOf(value, file = '/b/config/x.yaml') {
   return compileCel(cel, celEnvironment({ predicates: {} }));
 }
 
-/**
- * Asserts that the CEL faults of `value` are one fault at `fact`, whose message matches `named`.
- * @param {object} value
- * @param {string} fact
- * @param {RegExp} [named]
- */
-function assertCelFault(value, fact, named) {
-  const faults = celFaultsOf(value);
-  assert.deepEqual(faultFacts(faults), [fact]);
-  if (named !== undefined) assert.match(faults[0].message, named);
-}
-
 test('the cel keyword: a string that does not compile, and one whose type is not bool, are faults', () => {
-  assertCelFault({ when: 'status ==' }, '/b/config/x.yaml: /when: cel');
+  const fact = '/b/config/x.yaml: /when: cel';
+  assertFaults(celFaultsOf({ when: 'status ==' }), [[fact]]);
   // bl's own message names the type and the type the schema wants.
-  assertCelFault({ when: 'title' }, '/b/config/x.yaml: /when: cel', /\bstring\b.*\bbool\b/);
-  assertCelFault({ when: 'nope' }, '/b/config/x.yaml: /when: cel', /\bnope\b/);
+  assertFaults(celFaultsOf({ when: 'title' }), [[fact, 'string', 'bool']]);
+  assertFaults(celFaultsOf({ when: 'nope' }), [[fact, 'nope']]);
   assert.deepEqual(celFaultsOf({ when: 'status == "review" && size(findings) > 0' }), []);
 });
 

@@ -139,14 +139,11 @@ test('overrideFaults checks the combined with of each box', () => {
       overrides,
     );
     // Each fault: its path, then the keys that the message names and the schema path and rule it breaks.
-    assert.deepEqual(
-      got.map((f) => `${f.path}: ${f.rule}`),
-      faults.map(([path]) => `${path}: override`),
+    assertFaults(
+      got,
+      faults.map(([path, ...names]) => [`f: ${path}: override`, ...names]),
       name,
     );
-    got.forEach(({ message }, i) => {
-      for (const fact of faults[i].slice(1)) assert.ok(message.includes(fact), `${name}: ${message}`);
-    });
   }
   // The profiles checked are those of the final agents list.
   const { ctx } = story();

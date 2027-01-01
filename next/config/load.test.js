@@ -1136,29 +1136,26 @@ test("the fixture backlog has each wait box session's prompt, with its gate sect
 test('a schema that is not JSON, does not compile, or does not limit a required outcome is a fault that names its file', () => {
   const at = (name, text) => ({ ...SHOP_ONLY, [`backlog/config/schemas/${name}`]: text });
   const outcome = (properties, required = ['outcome']) => JSON.stringify({ type: 'object', required, properties });
-  // Each row: the files, the one fault's `<file>: <path>: <rule>`, and a name its message holds.
+  // Each row: the files, then the one fault's `<file>: <path>: <rule>` and the names its message holds.
   const rows = [
-    [at('a.json', '{ "type": '), /^config\/schemas\/a\.json: : json$/],
-    [at('b.json', '{ "type": "objekt" }'), /^config\/schemas\/b\.json: : schema$/],
-    [at('c.json', '{ "required": ["outcome"], "nope": 1 }'), /^config\/schemas\/c\.json: : schema$/, 'nope'],
-    [at('d.json', outcome({ outcome: { enum: ['success'] } }, [])), /^config\/schemas\/d\.json: \/required: outcome$/],
+    [at('a.json', '{ "type": '), ['config/schemas/a.json: : json']],
+    [at('b.json', '{ "type": "objekt" }'), ['config/schemas/b.json: : schema']],
+    [at('c.json', '{ "required": ["outcome"], "nope": 1 }'), ['config/schemas/c.json: : schema', 'nope']],
+    [at('d.json', outcome({ outcome: { enum: ['success'] } }, [])), ['config/schemas/d.json: /required: outcome']],
     [
       at('e.json', outcome({ outcome: { type: 'string' } })),
-      /^config\/schemas\/e\.json: \/properties\/outcome\/enum: outcome$/,
+      ['config/schemas/e.json: /properties/outcome/enum: outcome'],
     ],
     [
       at('f.json', outcome({ outcome: { enum: ['success', 'blocked'] } })),
-      /^config\/schemas\/f\.json: \/properties\/outcome\/enum: outcome$/,
+      ['config/schemas/f.json: /properties/outcome/enum: outcome'],
     ],
-    [at('g.json', outcome({ outcome: { enum: [] } })), /^config\/schemas\/g\.json: /],
   ];
-  for (const [files, fact, name] of rows) {
-    const faults = faultsOf(fixture(files));
-    const facts = faultFacts(faults);
-    assert.equal(facts.length, 1, facts.join('\n'));
-    assert.match(facts[0], fact);
-    if (name !== undefined) assert.ok(faults[0].message.includes(name), faults[0].message);
-  }
+  for (const [files, expected] of rows) assertFaults(faultsOf(fixture(files)), [expected]);
+  // An empty enum: one fault in its file.
+  const facts = faultFacts(faultsOf(fixture(at('g.json', outcome({ outcome: { enum: [] } })))));
+  assert.equal(facts.length, 1, facts.join('\n'));
+  assert.match(facts[0], /^config\/schemas\/g\.json: /);
   // An outcome limited to one of the two values loads, and a file that is not .json is not read.
   assert.deepEqual(
     load(fixture(at('h.json', outcome({ outcome: { enum: ['failure'] } })))).schema('h.json')?.schema.required,
