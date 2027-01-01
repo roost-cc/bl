@@ -14,9 +14,16 @@ import { ALLOWED_SIGNERS } from '../lib/ssh-signature.js';
 import { itemDir } from '../store/items.js';
 import { STEPS } from '../steps/index.js';
 import { StoreCheckError, storeWrite } from '../store/write.js';
-import { WITH_RANK, createItems, definedSteps, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
+import {
+  WITH_RANK,
+  copyBacklog,
+  createItems,
+  definedSteps,
+  engineBacklog,
+  setGraph,
+} from '../test/helpers/engine-backlog.js';
 import { startFlowChild } from '../test/helpers/flow-child-run.js';
-import { commitStoryDefinition, startedBacklog as started } from '../test/helpers/utop-backlog.js';
+import { commitStoryDefinition, startedBacklog as started, utopBacklog } from '../test/helpers/utop-backlog.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
 import {
@@ -2333,6 +2340,38 @@ test('an invocation decides by one definition, the one that the files hold after
   }
 });
 
+/** @type {ReturnType<typeof utopBacklog>|undefined} */
+let closeBase;
+
+/**
+ * Resume a story at close on a copy of one committed backlog, which this file builds once, with a
+ * `current` that reads the configuration again and a close step that runs `change` on the copy.
+ * Check that the flow crashes, that the last line of the crash matches `lastLine`, and that the
+ * stored run state stays at close; give the crash.
+ * @param {string} what  the case, for the messages of the checks
+ * @param {(ctx: any) => void} change
+ * @param {RegExp} lastLine
+ * @returns {Promise<FlowCrash>}
+ */
+async function crashAtClose(what, change, lastLine) {
+  /** @type {any} */
+  let ctx;
+  const { catalogue } = fakeSteps({
+    close: () => {
+      change(ctx);
+      return 'success';
+    },
+  });
+  closeBase ??= utopBacklog();
+  ctx = started(catalogue, undefined, copyBacklog(closeBase));
+  const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
+  const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
+  assert.ok(crash instanceof FlowCrash, `${what}: ${crash}`);
+  assert.match(crash.message.split('\n').at(-1) ?? '', lastLine, what);
+  assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'active: close', host: hostname() }, what);
+  return crash;
+}
+
 test('a definition that a start refuses ends a running flow: the box commit that would close the item is refused', async () => {
   for (const [what, edit] of /** @type {const} */ ([
     ['implemented in both lists', (/** @type {any} */ d) => d.statuses.closed.push('implemented')],
@@ -2344,51 +2383,31 @@ test('a definition that a start refuses ends a running flow: the box commit that
       },
     ],
   ])) {
-    /** @type {any} */
-    let ctx;
-    const { catalogue } = fakeSteps({
-      close: () => {
+    // The crash says that the configuration changed under the process, and names the way on.
+    const crash = await crashAtClose(
+      what,
+      (ctx) =>
         commitStoryDefinition(ctx, (d) => {
           d.sections.push({ name: 'Risk', required: true });
           edit(d);
-        });
-        return 'success';
-      },
-    });
-    ctx = started(catalogue);
-    const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
-    const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
-    assert.ok(crash instanceof FlowCrash && crash.cause instanceof ConfigurationFaults, `${what}: ${crash}`);
-    // The crash says that the configuration changed under the process, and names the way on.
-    assert.match(crash.message, /^close: config\//, what);
-    assert.match(
-      crash.message.split('\n').at(-1) ?? '',
+        }),
       /configuration changed while this process ran.*bl resume/,
-      what,
     );
-    assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'active: close', host: hostname() }, what);
+    assert.ok(crash.cause instanceof ConfigurationFaults, what);
+    assert.match(crash.message, /^close: config\//, what);
   }
 });
 
 test('a configuration file that a running flow cannot scan ends the flow with the way on, and no claim of a change', async () => {
-  /** @type {any} */
-  let ctx;
-  const { catalogue } = fakeSteps({
-    close: () => {
-      // A link to itself: reading its metadata fails with ELOOP.
-      symlinkSync('views.yaml', join(ctx.backlogDir, 'config', 'views.yaml'));
-      return 'success';
-    },
-  });
-  ctx = started(catalogue);
-  const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
-  const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
-  assert.ok(crash instanceof FlowCrash, String(crash));
+  const crash = await crashAtClose(
+    'a link loop',
+    // A link to itself: reading its metadata fails with ELOOP.
+    (ctx) => symlinkSync('views.yaml', join(ctx.backlogDir, 'config', 'views.yaml')),
+    /could not scan the configuration files.*bl resume/,
+  );
   assert.match(crash.message, /ELOOP/);
   // A scan that did not finish does not know whether the files changed, so it does not say so.
   assert.doesNotMatch(crash.message, /configuration changed/);
-  assert.match(crash.message.split('\n').at(-1) ?? '', /could not scan the configuration files.*bl resume/);
-  assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'active: close', host: hostname() });
 });
 
 test('a state.json that is missing or does not parse wakes a suspended process, and its next invocation ends it with the faults that bl-validate gives', async (t) => {

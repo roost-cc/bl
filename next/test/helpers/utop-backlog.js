@@ -146,9 +146,10 @@ export function utopBacklog({ flows = {}, commands, catalogue = UTOP_STEPS, file
  * in `bl-next` and `bl-child`.
  * @param {Readonly<Record<string, any>>} catalogue
  * @param {string} [commands]  the text of `config/commands.yaml` (`startFiles`)
+ * @param {ReturnType<typeof utopBacklog>} [ctx]  the backlog, for example a `copyBacklog` of one
+ *   that a test file built once; by default a new `utopBacklog` with `commands`
  */
-export function startedBacklog(catalogue, commands) {
-  const ctx = utopBacklog({ commands });
+export function startedBacklog(catalogue, commands, ctx = utopBacklog({ commands })) {
   const operator = ctx.dirs.operatorDir;
   return {
     ...ctx,
