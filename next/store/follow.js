@@ -252,10 +252,13 @@ function warnHeld(root, path, commit) {
  * commit is not an ancestor of `HEAD` never reached `main`, and goes with no
  * file touched; any other entry is followed, its held paths go to `held`, and
  * it goes. Then each held path whose file holds what `HEAD` holds is cleared.
- * Each path that is held anew gives one warning.
+ * Each path that is held anew gives one warning. When the main sync lock stays
+ * taken past `lockTimeoutMs` (`withMainSyncLock`'s default when not given), it
+ * throws an error that names the journal.
  * @param {string} root
+ * @param {{ lockTimeoutMs?: number }} [options]
  */
-export async function finishJournal(root) {
+export async function finishJournal(root, { lockTimeoutMs } = {}) {
   assertHeld(join(root, LOCK_FILE), 'the backlog lock', 'finishing the journal');
   const journal = readJournal(root);
   if (isEmpty(journal)) return;
@@ -275,7 +278,7 @@ export async function finishJournal(root) {
     writeJournal(root, { entries: [], held });
   };
   if (journal.entries.length === 0) return finish();
-  const result = await withMainSyncLock(root, finish);
+  const result = await withMainSyncLock(root, finish, { lockTimeoutMs });
   if (result !== undefined && 'state' in result) {
     throw new Error(
       `cannot finish the journal ${join(root, JOURNAL)}: timed out waiting for ${result.lockPath} (PID ${result.holder})`,

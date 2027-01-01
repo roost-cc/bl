@@ -3,7 +3,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { _hooks } from '../lib/atomic-write.js';
+import { mainSyncLockPath } from '../lib/main-sync.js';
 import { git, initRepo } from '../test/helpers/git.js';
+import { holdLock } from '../test/helpers/hold-lock.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { finishJournal, follow, JOURNAL, readJournal, underBacklogLock, writeJournal } from './follow.js';
@@ -133,6 +136,17 @@ test('follow: an entry of the commit that is not a regular file is held', () => 
   assert.equal(existsSync(join(root, 'link.md')), false);
 });
 
+test('follow: a hand save between the compare and the rename is kept, and the path is held', () => {
+  const { root, commit } = backlog();
+  _hooks.beforeRename = () => writeFileSync(join(root, 'a.md'), 'hand\n');
+  try {
+    assert.deepEqual(follow(root, commit, { 'a.md': NOTED['a.md'] }), ['a.md']);
+  } finally {
+    _hooks.beforeRename = null;
+  }
+  assert.equal(text(root, 'a.md'), 'hand\n');
+});
+
 test('follow: run again after it was cut short, it gives the end state of one run', () => {
   const once = backlog();
   const twice = backlog();
@@ -180,6 +194,30 @@ test('finishing the journal drops an entry whose commit never reached main, and 
   await underBacklogLock(root, () => {});
   assert.equal(text(root, 'a.md'), 'a1\n');
   assert.equal(existsSync(join(root, JOURNAL)), false);
+});
+
+test('finishing the journal does nothing while HEAD is detached', async () => {
+  const { root, commit } = backlog();
+  git(root, 'update-ref', '--no-deref', 'HEAD', commit);
+  const journal = { entries: [{ commit, files: { 'a.md': NOTED['a.md'] } }], held: {} };
+  writeJournal(root, journal);
+  await underBacklogLock(root, () => {});
+  assert.equal(text(root, 'a.md'), 'a1\n');
+  assert.deepEqual(readJournal(root), journal);
+});
+
+test('finishing the journal throws an error that names the journal when the main sync lock stays taken', async () => {
+  const { root, commit } = backlog();
+  const holder = holdLock(mainSyncLockPath(root));
+  try {
+    await underBacklogLock(root, async () => {
+      writeJournal(root, { entries: [{ commit, files: { 'a.md': NOTED['a.md'] } }], held: {} });
+      await assert.rejects(finishJournal(root, { lockTimeoutMs: 50 }), (e) => e.message.includes(join(root, JOURNAL)));
+    });
+  } finally {
+    holder.release();
+  }
+  assert.equal(text(root, 'a.md'), 'a1\n');
 });
 
 test('finishing the journal follows an entry of main before the callback, holds an edited file and warns once', async () => {
