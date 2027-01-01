@@ -100,6 +100,17 @@ test('atomicWriteFile stages in <backlog>/.bl/tmp and replaces the target', () =
   }
 });
 
+test('atomicWriteFile writes a file whose name is as long as a file name can be', () => {
+  const { root } = backlog();
+  const target = join(root, 'story', `${'é'.repeat(125)}.md`);
+  try {
+    atomicWriteFile(root, target, 'long\n');
+    assert.equal(readFileSync(target, 'utf8'), 'long\n');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // The covering-lock check is `store/`'s, so the file primitive
 // writes a tracked backlog file with no lock held.
 test('atomicWriteFile writes a tracked file under a backlog root with no lock held', () => {
