@@ -714,8 +714,8 @@ export async function storeWrite(ctx, commit, fn) {
  * the base of each staged file through `ctx`, so the notes cover the staged
  * files too. A store write that gets the view then fails with `ECHANGED` when
  * another writer changed one of them since, and the caller decides what a
- * change means (the runner's box commit makes a new view and checks its
- * conditions again).
+ * change means (the runner's box commit makes a new view and decides again
+ * on it).
  *
  * @template {StoreContext} C
  * @param {C} ctx

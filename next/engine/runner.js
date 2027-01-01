@@ -35,8 +35,9 @@
  * `box_start` gives one with the outcome `crash` and the crash's message. A
  * box that runs no step (a wait box, a failing step gate, a resumed start
  * with an outcome, an interactive step with no terminal) gets no box records.
- * Its first commit holds the `flow_start` and `active: <start>`, and refuses with no
- * write when the item's status or run state is no longer the one the checks read (a
+ * Its first commit holds the `flow_start` and `active: <start>`. The checks read the item's
+ * state through a read view (`readView`), and the commit gets that view, so it fails with
+ * `ECHANGED` and writes nothing when another writer changed the item's `state.json` since (a
  * `set_status` box of another item's flow changes it without the item lock); a
  * resumed invocation keeps there the agent `session` of its start box
  * and the step result `applied` that the box kept. A
@@ -72,22 +73,19 @@
  *      at a later wait box of the invocation holds the notes of the newest
  *      box that had any, whatever that box's outcome;
  *      a step that gives `{ outcome: null, note }` ended with no outcome (an
- *      interactive agent session that the operator ended): unless
- *      `bl outcome` logged an outcome for the box (5), the invocation ends as
- *      in 3, in one commit with the step's staged writes, and the box's
- *      `box_end` has the outcome `none` and the note; that commit reads the
- *      log again under the backlog lock, so an outcome that `bl outcome`
- *      commits after the read of 5 still wins;
- *   5. when the item's newest state entry is an `outcome` for the box that
+ *      interactive agent session that the operator ended);
+ *   5. the box's decision (`decide`), on one read view (`readView`): a staged
+ *      view of the box's writes (`stagedView`) when it has any, the item as
+ *      the box's commit will leave it, with the stored status and run state.
+ *      When the item's newest state entry is an `outcome` for the box that
  *      `bl outcome` wrote while the step ran, that outcome wins over the
  *      step's, with no post-conditions; the box's commit then logs a
  *      `flow_start` with `resume` after it, as a resume that follows a logged
- *      outcome does, so the run state may leave the box.
- *      Else, after `success`, the post-conditions, with the step's
- *      `ctx.snapshot`: a failing entry makes the outcome `failure`.
- *      The post-conditions read the box's read view (`readView`), a staged
- *      view of the box's writes (`stagedView`) when it has any: the item as
- *      the box's commit will leave it, with the stored status and run state;
+ *      outcome does, so the run state may leave the box. Else a step with no
+ *      outcome ends the invocation as in 3, in one commit with the step's
+ *      staged writes, and the box's `box_end` has the outcome `none` and the
+ *      note. Else, after `success`, the post-conditions, with the step's
+ *      `ctx.snapshot`: a failing entry makes the outcome `failure`;
  *   6. the arrow of the outcome, through any return nodes: a
  *      missing arrow commits an `outcome` entry and crashes; an arrow with a
  *      `status` makes the transition, unless the status is not in the arrow's
@@ -96,8 +94,11 @@
  *      The status gate reads the same view, so the wake, which reads the
  *      committed record, reads what the first check read;
  *   7. one commit for the box, whose store write gets the view and fails
- *      when a file that the view read changed since; then the box makes a new
- *      view and checks its conditions again (`boxCommit`). The commit holds
+ *      when a file that the view read changed since (`boxCommit`). Then the
+ *      box makes a new view, makes its whole decision (5 and 6) again on it,
+ *      and commits what the new decision gives; the step does not run again.
+ *      So an outcome that `bl outcome` commits after the first decision read
+ *      the log still wins. The commit holds
  *      the step's staged writes, the status and the run state that follows,
  *      `active: <next node>` with `host`, or at the end the end run state and a
  *      `flow_end`. It holds no `session`, so a session id lasts only while its
@@ -209,6 +210,20 @@ import { checkAgainstFlow, keptFields, lockedRunState, parseRun } from './run-st
  */
 
 /**
+ * @typedef {object} Decision  what a box decides after its step, on one read view
+ * @property {string|null} outcome  the outcome that the box follows; `null` when the step ended
+ *   with no outcome and none was logged: the invocation ends `idle` at the box
+ * @property {string|undefined} note  the notes of the box's commit; at a `null` outcome, the step's note
+ * @property {boolean} resumed  a logged outcome won over the step's
+ * @property {string} status  the status that the walk of the arrows reached
+ * @property {{ ended: string, held?: { box: string, outcome: string }, gated?: FailingEntry[] } | null} end
+ *   how the invocation ends at this box, or null when it goes on to `next`
+ * @property {string} next  the next node
+ * @property {string} from  the node of the last arrow of the walk
+ * @property {string} [missing]  the outcome that has no arrow at `from`: the box crashes after its commit
+ */
+
+/**
  * A crash of a flow invocation: a step that threw, a gate or post-condition
  * whose evaluation threw, an outcome with no arrow, or the visit limit. The
  * invocation wrote no `flow_end`, and the stored run state is `active: <box>`.
@@ -226,9 +241,6 @@ export class FlowCrash extends Error {
 
 /** The texts of failing gate entries, as one note. */
 const texts = (/** @type {FailingEntry[]} */ failing) => failing.map(({ text }) => text).join(', ');
-
-/** Which entries fail, without the children that their texts name: the result of a condition check. */
-const entriesOf = (/** @type {FailingEntry[]} */ failing) => JSON.stringify(failing.map(({ entry }) => entry));
 
 /** The class of a failing entry, or undefined for a plain or a dependency entry. */
 const classOf = (/** @type {FailingEntry} */ { entry }) =>
@@ -676,11 +688,6 @@ async function invoke(
    */
   const current = (view = ctx, reached = status) => engineRecord(view, { ...readRecord(view, id), status: reached });
   /**
-   * The outcome that `bl outcome` logged for `box`, when it is the item's newest state entry.
-   * @param {string} box
-   */
-  const loggedFor = (box) => outcomeFor(lastState(readJsonl(ctx, item, LOG)), box);
-  /**
    * `{ session }` when `state.json` keeps an agent session of `box`, else `{}`: an end before the
    * box's step gives a result keeps it, so `bl resume` continues it.
    * @param {string} box
@@ -722,7 +729,11 @@ async function invoke(
     });
     info(`${id}: reset: ${reset.entry.note}`);
   }
-  const stored = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
+  // A `set_status` box of another item's flow changes this item's status without its item lock.
+  // The start's commit gets the read view of the state that the checks below decide on, so it
+  // refuses when another writer changed the state since, and never writes back the status they read.
+  const started = readView(ctx);
+  const stored = /** @type {import('./run-state.js').State} */ (readState(started, item));
   /** @type {string|undefined} the outcome a resumed start follows with no step */
   let given;
   /** @type {string} */
@@ -777,17 +788,15 @@ async function invoke(
   // no step gate, which it passed when it ran, and no terminal: an end there would drop `applied`.
   let keptResult = given === undefined && kept.applied !== undefined;
   if (given === undefined) {
-    await flowCommit(resume ? `${id}: resumed at ${start}` : `${id}: ${entry} started`, start, (w) => {
-      // A `set_status` box of another item's flow changes this item's status without its item lock.
-      // If it did so after the checks above read the state, the start would write back
-      // the status they read; under the backlog lock, it refuses instead.
-      const latest = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
-      if (latest.status !== stored.status || latest.run !== stored.run) {
-        throw new Error(`${id}: another writer changed its status or run state while the flow started; run it again`);
-      }
-      setState(w, status, `active: ${start}`, { host, ...kept });
-      w.log(id, flowStart);
-    });
+    await flowCommit(
+      resume ? `${id}: resumed at ${start}` : `${id}: ${entry} started`,
+      start,
+      (w) => {
+        setState(w, status, `active: ${start}`, { host, ...kept });
+        w.log(id, flowStart);
+      },
+      started,
+    );
   } else logStart = (w) => w.log(id, flowStart);
 
   /** @type {Array<{ repo: string, sha: string }>} */
@@ -805,8 +814,17 @@ async function invoke(
    * @param {string} ended
    * @param {string|undefined} outcome
    * @param {string|undefined} note
+   * @param {string} [reached]  the status at the end (by default the one the invocation holds now)
    */
-  const flowEnd = (ended, outcome, note) => ({ at: now(), event: 'flow_end', ended, outcome, status, commits, note });
+  const flowEnd = (ended, outcome, note, reached = status) => ({
+    at: now(),
+    event: 'flow_end',
+    ended,
+    outcome,
+    status: reached,
+    commits,
+    note,
+  });
   /**
    * The result of an invocation that ends `ended` before the step of its box
    * runs, or after it ran and gave no outcome: the outcome is the last
@@ -886,30 +904,25 @@ async function invoke(
       historyRecord({ kind: 'box_end', run: historyRun, item: id, box, outcome, ms, ...(note && { note }) });
     };
     /**
-     * End the invocation `idle` with this box `next`, so a later `bl resume` runs it: an
-     * interactive step with no terminal, or a step that ended with no outcome. The commit
-     * holds the step's staged writes and the agent session that `state.json` keeps for the box, so
-     * the resume continues it. A box whose step ran ends with the outcome `none`.
-     * @param {string} message  the commit subject after `<id>: <box> `
-     * @param {string} note  printed as `<box>: <note>`, and the `flow_end`'s note
+     * Stage the end of the invocation `idle` with this box `next`, so a later `bl resume` runs it:
+     * an interactive step with no terminal, or a step that ended with no outcome. The commit holds
+     * the step's staged writes and the agent session that `state.json` keeps for the box, so the
+     * resume continues it.
+     * @param {Writer} w
+     * @param {string} note  the `flow_end`'s note
      * @param {Array<(w: Writer) => void>} [staged]
-     * @param {boolean} [unlessLogged]  when true, the end checks under the backlog lock that `bl
-     *   outcome` logged no outcome for the box, and gives `null` with no write when it did
-     * @returns {Promise<{ result: FlowResult } | null>}
      */
-    const endIdle = async (message, note, staged = [], unlessLogged = false) => {
-      /** @type {Error|undefined} */
-      let refused;
-      try {
-        await flowCommit(`${id}: ${box} ${message}`, box, (w) => {
-          if (unlessLogged && loggedFor(box) !== undefined) throw (refused = new Error(`${box} has an outcome`));
-          setState(w, status, 'idle', { next: box, ...sessionOf(box) }, staged);
-          w.log(id, flowEnd(STOP, last, note));
-        });
-      } catch (error) {
-        if (refused !== undefined && error === refused) return null;
-        throw error;
-      }
+    const idleEnd = (w, note, staged = []) => {
+      setState(w, status, 'idle', { next: box, ...sessionOf(box) }, staged);
+      w.log(id, flowEnd(STOP, last, note));
+    };
+    /**
+     * After the commit of an `idle` end (`idleEnd`): a box whose step ran ends with the outcome
+     * `none`, and the note and how to resume are printed.
+     * @param {string} note  printed as `<box>: <note>`
+     * @returns {Promise<{ result: FlowResult }>}
+     */
+    const endedIdle = async (note) => {
       boxEnd('none', note);
       info(`${box}: ${note}`);
       info(`run \`bl resume ${id}\` to continue`);
@@ -926,28 +939,14 @@ async function invoke(
       const repos = repoContexts({ ...ctx, id });
       const before = takeSnapshot(repos);
       step = stepContext(box, record, staged, repos, before);
-      // The read view, built once, at the first read after the step.
-      /** @type {EngineContext|undefined} */
-      let staging;
-      const view = () => (staging ??= viewOf(staged));
-      /**
-       * Each condition check that read the view, with its result, so that the box's commit can
-       * run it again on a new view (`boxCommit`).
-       * @type {Array<{ again: (v: EngineContext) => Promise<FailingEntry[]>, result: string }>}
-       */
-      const checks = [];
-      /** @param {(v: EngineContext) => Promise<FailingEntry[]>} again */
-      const checked = async (again) => {
-        const failing = await again(view());
-        checks.push({ again, result: entriesOf(failing) });
-        return failing;
-      };
-      /** @type {string|null} `null` only for a step that ended with no outcome, which ends at its box */
+      /** @type {string|null} the step's outcome; `null` for a step that ended with no outcome */
       let outcome;
-      /** @type {string[]} */
-      const notes = [];
-      /** @type {string|undefined} */
+      /** @type {string|undefined} the note of the step */
+      let noted;
+      /** @type {string|undefined} the note of a step that gave an outcome */
       let stepNote;
+      /** Whether the box's step ran: a resumed start with an outcome runs none. */
+      let ran = false;
       if (given !== undefined) {
         // A resumed start with an outcome: no step gate, no step, no post-conditions.
         outcome = given;
@@ -987,9 +986,9 @@ async function invoke(
         }
         if (!again && code.interactive?.(withArgs) && !hasTerminal(tty)) {
           // The step needs the operator, so it does not start: a later `bl resume` runs it.
-          return /** @type {{ result: FlowResult }} */ (
-            await endIdle('no terminal', `no terminal for the interactive step ${box}`)
-          );
+          const note = `no terminal for the interactive step ${box}`;
+          await flowCommit(`${id}: ${box} no terminal`, box, (w) => idleEnd(w, note));
+          return await endedIdle(note);
         }
         // The box's records frame the step, and each command that the step starts names the box.
         const inside = { run: historyRun, item: id, box };
@@ -999,135 +998,139 @@ async function invoke(
         const result = await inBox(inside, async () => await run(/** @type {StepContext} */ (step), withArgs));
         // A step gives a bare outcome or { outcome, note }.
         outcome = typeof result === 'string' ? result : result.outcome;
-        const noted = typeof result === 'string' ? undefined : result.note;
+        noted = typeof result === 'string' ? undefined : result.note;
         // The note of a step with no outcome belongs only to the no-outcome end.
         stepNote = outcome === null ? undefined : noted;
-        if (stepNote !== undefined) notes.push(stepNote);
-        // An outcome that `bl outcome` logged for the box while the step ran wins. A step with
-        // no outcome ends at its box, unless `bl outcome` logs one before that end commits.
-        let logged = loggedFor(box);
-        if (logged === undefined && outcome === null) {
-          const ended = await endIdle('no outcome', /** @type {string} */ (noted), staged, true);
-          if (ended !== null) return ended;
-          logged = loggedFor(box);
-        }
-        if (logged !== undefined) {
-          outcome = logged;
-          // The commit of its arrow logs a flow_start after it, as a resume that follows a logged
-          // outcome does, so the outcome is no longer the newest state entry.
-          const resumed = { at: now(), event: 'flow_start', resume: true, status, by };
-          logStart = (w) => w.log(id, resumed);
-        } else if (outcome === 'success') {
+        ran = true;
+      }
+      const stepOutcome = outcome;
+
+      /**
+       * The box's decision on the read view `view`. It changes no variable of the invocation, so a
+       * decision made again on a new view starts from the same state as the first.
+       *
+       * 1. An outcome that `bl outcome` logged for the box while its step ran, when it is the
+       *    item's newest state entry, wins over the step's, with no post-conditions.
+       * 2. Else a step that ended with no outcome ends the invocation at its box (`idleEnd`).
+       * 3. Else, after `success` of a step, the post-conditions, with the step's `ctx.snapshot`:
+       *    a failing entry makes the outcome `failure`.
+       * 4. The walk of the outcome's arrow, and through each return node the arrow of the caller (a
+       *    return node is never `active`), with the status gate of each status that an arrow sets.
+       * @param {EngineContext} view
+       * @returns {Promise<Decision>}
+       */
+      const decide = async (view) => {
+        const notes = stepNote === undefined ? [] : [stepNote];
+        const logged = ran ? outcomeFor(lastState(readJsonl(view, item, LOG)), box) : undefined;
+        let decided = logged ?? stepOutcome;
+        const base = { resumed: logged !== undefined, status, end: null, next: STOP, from: box };
+        if (decided === null) return { ...base, outcome: null, note: noted };
+        if (logged === undefined && ran && decided === 'success') {
           // The step's snapshot: an agent step takes a new one after repo.pre-agent.
-          const reached = status;
-          const failed = await checked(
-            async (v) => await postConditions(v, current(v, reached), node, { repos, snapshot: step.snapshot }),
-          );
+          const { snapshot } = /** @type {StepContext} */ (step);
+          const failed = await postConditions(view, current(view, status), node, { repos, snapshot });
           if (failed.length > 0) {
-            outcome = 'failure';
+            decided = 'failure';
             notes.push(`the post-conditions of ${box} failed: ${texts(failed)}`);
           }
         }
-      }
-      // The note is printed, and the box ends in the history, once the box's writes are committed: a
-      // failed write prints none, and a watch shows no result that the commit refused.
-      /** @param {string|undefined} note  the note of the box's commit */
-      const committed = (note) => {
-        if (stepNote !== undefined) info(`${box}: ${stepNote}`);
-        boxEnd(outcome, note);
+        let reached = status;
+        let from = box;
+        /** @type {Decision['end']} */
+        let end = null;
+        let next = STOP;
+        for (const walked of arrowsFrom(flow, box, decided)) {
+          const { arrow, outcome: followed } = walked;
+          ({ from } = walked);
+          if (arrow === undefined) {
+            const note = notes.join('; ') || undefined;
+            return { ...base, outcome: decided, note, status: reached, from, missing: followed };
+          }
+          if (arrow.status !== undefined) {
+            if (!arrow.from.includes(reached)) {
+              notes.push(`the ${followed} arrow of ${from} sets ${arrow.status} only from ${arrow.from.join(', ')}`);
+              end = { ended: STOP };
+              break;
+            }
+            const failing = await statusGate(view, current(view, reached), arrow.status);
+            if (failing.length > 0) {
+              notes.push(`the status gate of ${arrow.status} failed: ${texts(failing)}`);
+              end = { ended: `gated: ${arrow.status}`, held: { box: from, outcome: followed }, gated: failing };
+              break;
+            }
+            reached = arrow.status;
+          }
+          // The walk ends after an arrow to `stop` or to a step node; an arrow to a return node goes on.
+          if (arrow.next === STOP) end = { ended: STOP };
+          else next = arrow.next;
+        }
+        return { ...base, outcome: decided, note: notes.join('; ') || undefined, status: reached, end, next, from };
       };
       /**
-       * The box's one commit: its `flow_start` first when it has no commit of its own (`logStart`).
-       * The store write gets the box's read view, when a condition check made one. When the store
-       * write refuses the commit with `ECHANGED` because another writer changed a file that the
-       * view read (a file that a condition read, or one that the step staged), the box makes a
-       * new view and runs its condition checks again on it. That refusal comes before the store
-       * write commits. Every other error of the store write crashes the box. If each check gives
-       * the result it gave before, the box commits from the new view; else it crashes. A staged
-       * function that throws on the new view crashes the box too. So the box never commits a
-       * value that its conditions would judge differently. The staged texts that no condition
-       * reads may differ from the ones the first view held: an agent's usage entry, for example,
-       * gets a new `at` (`boxSession`, `next/steps/agent.js`).
-       * @param {string} message
-       * @param {(w: Writer) => void} fn
+       * Stage what the decision `d` commits: the box's `flow_start` first when it has no commit of
+       * its own (`logStart`), or, after a logged outcome, a `flow_start` with `resume`, as a resume
+       * that follows a logged outcome logs, so the outcome is no longer the newest state entry.
+       * Then the step's staged writes, and the state and the log entry of the decision.
+       * @param {Decision} d
+       * @returns {(w: Writer) => void}
        */
-      const boxCommit = async (message, fn) => {
+      const commitOf = (d) => (w) => {
+        logStart?.(w);
+        if (d.resumed) w.log(id, { at: now(), event: 'flow_start', resume: true, status, by });
+        if (d.outcome === null) idleEnd(w, /** @type {string} */ (d.note), staged);
+        else if (d.missing !== undefined) {
+          setState(w, d.status, `active: ${box}`, { host }, staged);
+          w.log(id, { at: now(), event: 'outcome', box, outcome: d.outcome, note: d.note, by });
+        } else if (d.end === null) setState(w, d.status, `active: ${d.next}`, { host }, staged);
+        else {
+          const { ended, held } = d.end;
+          setState(w, d.status, ended === STOP ? 'idle' : ended, held === undefined ? {} : { held }, staged);
+          w.log(id, flowEnd(ended, d.outcome, d.note, d.status));
+        }
+      };
+      /**
+       * The box's one commit. The box makes a read view (`viewOf`) of its staged writes, decides
+       * on it (`decide`), and gives the view to the store write. When the store write refuses the
+       * commit with `ECHANGED`, because another writer changed a file that the view read (the log,
+       * a file that a condition read, or one that the step staged), the box makes a new view and
+       * decides again on it, and commits what the new decision gives. That refusal comes before
+       * the store write commits. The step does not run again. Every other error of the store
+       * write crashes the box, and so does a staged function that throws on a view. The staged
+       * texts may differ from the ones that the first view held: an agent's usage entry, for
+       * example, gets a new `at` (`boxSession`, `next/steps/agent.js`).
+       * @returns {Promise<Decision>}
+       */
+      const boxCommit = async () => {
         for (;;) {
+          const view = viewOf(staged);
+          const d = await decide(view);
+          const subject =
+            d.outcome === null
+              ? 'no outcome'
+              : `${d.outcome}${d.missing !== undefined || d.note === undefined ? '' : `\n\n${d.note}`}`;
           try {
-            await flowCommit(
-              message,
-              box,
-              (w) => {
-                logStart?.(w);
-                fn(w);
-              },
-              staging,
-            );
-            break;
+            await flowCommit(`${id}: ${box} ${subject}`, box, commitOf(d), view);
+            logStart = null;
+            return d;
           } catch (error) {
-            if (staging === undefined || /** @type {NodeJS.ErrnoException} */ (error).code !== 'ECHANGED') throw error;
-            staging = viewOf(staged);
-            for (const { again, result } of checks) if (entriesOf(await again(staging)) !== result) throw error;
+            if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ECHANGED') throw error;
           }
         }
-        logStart = null;
       };
 
-      // Follow the outcome's arrow, and through each return node the arrow of
-      // the caller: a return node is never `active`.
-      let from = box;
-      /** @type {{ ended: string, held?: { box: string, outcome: string }, gated?: FailingEntry[] } | null} */
-      let end = null;
-      /** @type {string} */
-      let next = STOP;
-      for (const walked of arrowsFrom(flow, box, outcome)) {
-        const { arrow, outcome: followed } = walked;
-        ({ from } = walked);
-        if (arrow === undefined) {
-          await boxCommit(`${id}: ${box} ${outcome}`, (w) => {
-            setState(w, status, `active: ${box}`, { host }, staged);
-            w.log(id, { at: now(), event: 'outcome', box, outcome, note: notes.join('; ') || undefined, by });
-          });
-          committed(notes.join('; ') || undefined);
-          const file = relative(ctx.backlogDir, flow.nodes[from].source.file);
-          throw new FlowCrash(`${from}: no arrow for the outcome ${followed} in ${file}`);
-        }
-        if (arrow.status !== undefined) {
-          if (!arrow.from.includes(status)) {
-            notes.push(`the ${followed} arrow of ${from} sets ${arrow.status} only from ${arrow.from.join(', ')}`);
-            end = { ended: STOP };
-            break;
-          }
-          const reached = status;
-          const to = arrow.status;
-          const failing = await checked(async (v) => await statusGate(v, current(v, reached), to));
-          if (failing.length > 0) {
-            notes.push(`the status gate of ${arrow.status} failed: ${texts(failing)}`);
-            end = { ended: `gated: ${arrow.status}`, held: { box: from, outcome: followed }, gated: failing };
-            break;
-          }
-          status = arrow.status;
-        }
-        // The walk ends after an arrow to `stop` or to a step node; an arrow to a return node goes on.
-        if (arrow.next === STOP) end = { ended: STOP };
-        else next = arrow.next;
+      const decision = await boxCommit();
+      if (decision.outcome === null) return await endedIdle(/** @type {string} */ (decision.note));
+      const { note, end, next, from } = decision;
+      outcome = decision.outcome;
+      status = decision.status;
+      // The note is printed, and the box ends in the history, once the box's writes are committed: a
+      // failed write prints none, and a watch shows no result that the commit refused.
+      if (stepNote !== undefined) info(`${box}: ${stepNote}`);
+      boxEnd(outcome, note);
+      if (decision.missing !== undefined) {
+        const file = relative(ctx.backlogDir, flow.nodes[from].source.file);
+        throw new FlowCrash(`${from}: no arrow for the outcome ${decision.missing} in ${file}`);
       }
-
-      const note = notes.join('; ') || undefined;
-      await boxCommit(`${id}: ${box} ${outcome}${note === undefined ? '' : `\n\n${note}`}`, (w) => {
-        if (end === null) setState(w, status, `active: ${next}`, { host }, staged);
-        else {
-          setState(
-            w,
-            status,
-            end.ended === STOP ? 'idle' : end.ended,
-            end.held === undefined ? {} : { held: end.held },
-            staged,
-          );
-          w.log(id, flowEnd(end.ended, outcome, note));
-        }
-      });
-      committed(note);
       if (end !== null) {
         // A status gate has no box; a stop is the normal end.
         const { ended, gated } = end;

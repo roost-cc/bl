@@ -6,6 +6,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileS
 import { hostname } from 'os';
 import { join } from 'path';
 import { parse, stringify } from 'yaml';
+import { outcome } from '../commands/ops/outcome.js';
 import { ConfigurationFaults } from '../config/check.js';
 import { runChild } from '../lib/child.js';
 import { holderOf } from '../lib/kernel-lock.js';
@@ -531,7 +532,7 @@ test('runFlow_invalid_staged_files_reach_store_check: a staged file that breaks 
   }
 });
 
-test('staged_view_gate_rechecked_after_concurrent_graph_write: when another writer changes a staged graph after the status gate read the staged view, the box makes no commit, so it never commits a rank that its gate did not check', async () => {
+test('staged_view_gate_rechecked_after_concurrent_graph_write: when another writer changes a staged graph after the status gate read the staged view, the box decides again, and commits the rank that its gate checked on the new view', async () => {
   const ctx = engineBacklog(
     {
       'defined-steps.yaml': definedSteps(),
@@ -559,11 +560,11 @@ test('staged_view_gate_rechecked_after_concurrent_graph_write: when another writ
       return 'success';
     },
   });
-  const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
-  assert.ok(crash instanceof FlowCrash, String(crash));
-  assert.equal(crash.cause?.code, 'ECHANGED');
-  assert.equal(readFileSync(rank, 'utf8'), others);
-  assert.equal(stateOf(ctx, id).status, 'implemented');
+  // On the new view the story ranks third, so the gate `rank == 2` fails.
+  const result = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue });
+  assert.deepEqual(result, { ended: 'gated: done', status: 'implemented', outcome: 'success' });
+  assert.deepEqual(JSON.parse(readFileSync(rank, 'utf8')), [first, third, id]);
+  assert.equal(stateOf(ctx, id).run, 'gated: done');
 });
 
 test('box_commits_when_another_writer_ranks_another_item: when another writer changes a staged file after the staged view read it, and no condition gives another result on a new view, the box commits from the new view', async () => {
@@ -656,7 +657,7 @@ test('box_commits_when_another_writer_closes_one_failing_child: when another wri
   assert.ok(readFileSync(change, 'utf8').includes('Staged block.'));
 });
 
-test("box_rechecks_when_a_read_file_changed: a box that stages nothing does not commit when another item's state.json changed after its post-condition read it; it checks again on a new view", async () => {
+test("box_rechecks_when_a_read_file_changed: when another item's state.json changed after a box's post-condition read it, the box decides again on a new view, and a post-condition that now fails gives failure, with one run of the step", async () => {
   // The second post-condition runs a command, which reads outside the view: it closes T-1 after the
   // first one read T-1 open, and gives the same text when it runs again. It adds a line to `runs` at
   // each run, so the test sees that the box checked its conditions again.
@@ -667,19 +668,23 @@ test("box_rechecks_when_a_read_file_changed: a box that stages nothing does not 
       'defined-steps.yaml': definedSteps(
         (steps) => (steps.close.after = ['children("task").all(c, !c.closed)', 'predicates.close_task()']),
       ),
-      'story.yaml': storyFlow((flow) => delete flow.statuses.done.gate),
+      'story.yaml': storyFlow((flow) => {
+        delete flow.statuses.done.gate;
+        flow.steps.close.failure = { next: 'stop' };
+      }),
     },
     predicates,
   );
   writeFileSync(join(ctx.backlogDir, '..', 'done.json'), `${JSON.stringify({ status: 'done', run: 'idle' })}\n`);
   const { id } = await storyWithTask(ctx);
-  const { catalogue } = fakeSteps();
-  const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
-  // The first post-condition gives another result on the new view, so the box crashes.
-  assert.ok(crash instanceof FlowCrash, String(crash));
-  assert.equal(crash.cause?.code, 'ECHANGED');
-  assert.match(crash.cause.message, /T1-[^/]*\/state\.json/);
-  assert.equal(stateOf(ctx, id).status, 'implemented');
+  const { catalogue, ran } = fakeSteps();
+  const base = head(ctx);
+  const result = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue });
+  // The first post-condition fails on the new view, so the box follows its failure arrow.
+  assert.deepEqual(result, { ended: 'stop', status: 'implemented', outcome: 'failure' });
+  assert.equal(ran.filter((box) => box === 'close').length, 1);
+  const commit = commitsSince(ctx, base).find(({ subject }) => subject === `${id}: close failure`);
+  assert.ok(commit !== undefined, 'the commit of close names the failure');
   // The predicate ran on the first view and again on the new view.
   assert.equal(readFileSync(join(ctx.backlogDir, '..', 'runs'), 'utf8'), 'run\nrun\n');
 });
@@ -2718,6 +2723,29 @@ test("an outcome entry for the box that another writer commits while the step ru
     `${path}/state.json`,
   ]);
   assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'idle' });
+});
+
+test("an outcome that bl outcome commits after the step returned, before the box's commit, wins: the box decides again and follows its arrow", async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const base = head(ctx);
+  /** @type {Promise<unknown>|undefined} */
+  let written;
+  const { catalogue, ran } = fakeSteps({
+    implement: (/** @type {any} */ step) => {
+      // `bl outcome` queues its store write now; it commits after the runner read the log.
+      written ??= outcome.run({ id: step.id, outcome: 'failure' }, ctx);
+      return 'success';
+    },
+  });
+  await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue });
+  assert.equal(/** @type {any} */ (await written).outcome, 'failure');
+  // implement's failure arrow goes to notify_implement; the step's success would go on to in_unit.
+  assert.deepEqual(ran.slice(0, 3), ['prepare', 'implement', 'notify_implement']);
+  const subjects = commitsSince(ctx, base).map(({ subject }) => subject);
+  assert.ok(subjects.includes(`${id}: implement failure`), subjects.join('\n'));
+  const logged = logOf(ctx, id).find((e) => e.event === 'outcome');
+  assert.deepEqual([logged?.box, logged?.outcome, logged?.by], ['implement', 'failure', 'operator']);
 });
 
 // ---- a step that ends with no outcome ----

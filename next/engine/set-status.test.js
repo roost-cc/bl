@@ -462,7 +462,8 @@ test("a story's flow refuses to start when a set_status changed it after its che
   };
   await assert.rejects(
     runFlow(ctx, { id: 'S-1', by: 'operator', entry: 'refine', catalogue: CATALOGUE, tty: null, repoContexts }),
-    /S-1: another writer changed its status or run state while the flow started/,
+    (/** @type {any} */ error) =>
+      error.code === 'ECHANGED' && /S1-[^/]*\/state\.json\b.*run it again/.test(error.message),
   );
   assert.deepEqual(readState(ctx, existingItem(ctx, 'S-1')), { status: 'refined', run: 'idle' });
   assert.deepEqual(entries(ctx, 'S-1', 'flow_start'), []);
