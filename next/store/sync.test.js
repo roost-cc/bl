@@ -248,6 +248,14 @@ test('a pull that would change a file with an uncommitted edit, or add one where
       STORY,
       (/** @type {string} */ dir) => git(dir, 'rm', '-q', '--cached', STORY),
     ],
+    [
+      'an edit that git status does not list',
+      STORY,
+      (/** @type {string} */ dir) => {
+        git(dir, 'update-index', '--assume-unchanged', STORY);
+        writeFileSync(join(dir, STORY), 'alice, hidden\n');
+      },
+    ],
   ]) {
     const { alice, bob } = clones({ [STORY]: 'a\n' });
     pushes(bob, { [STORY]: 'bob\n', 'new.md': 'bob\n' });

@@ -57,8 +57,16 @@ import {
 import { recorderKeepDays } from '../lib/command-history.js';
 import { holderOf, lockedStdio } from '../lib/kernel-lock.js';
 import { LOCK_DIR, LOCK_FILE } from '../lib/lock.js';
-import { checkedOutBranch, moveBranch } from './commit.js';
-import { FOLLOWS_LATER, checkoutBytes, followEntry, journalAdd, journalSettle, underBacklogLock } from './follow.js';
+import { checkedOutBranch, committedBytes, modesOf, moveBranch } from './commit.js';
+import {
+  FOLLOWS_LATER,
+  checkoutBytes,
+  followEntry,
+  journalAdd,
+  journalSettle,
+  same,
+  underBacklogLock,
+} from './follow.js';
 import { gitList, gitPaths, parsePorcelainZ, within } from './paths.js';
 import { digest } from './signatures.js';
 import { LockWaitTimeout, withFileLock } from '../lib/lock-wait.js';
@@ -335,7 +343,11 @@ function pullUndoable(root) {
  * state that ends the pull. A path is edited when `git status` lists it, a
  * path inside it or a directory that holds it: a change in the index or the
  * work tree, of the bytes, the mode or the kind of entry, or an untracked
- * file. Throws when a git child or a file read fails; `main` has not moved.
+ * file. A path is edited too when the regular file at it holds other bytes
+ * than `main` holds there, or `main` has none: an edit that git status does
+ * not list, such as one that git ignores. The journal notes the hash of the
+ * bytes that this compare read. Throws when a git child or a file read
+ * fails; `main` has not moved.
  * @param {string} root
  * @returns {BacklogPull | { before: string, head: string, files: Record<string, string|null> }}
  */
@@ -351,19 +363,26 @@ function pullReady(root) {
   const { head } = rebase;
   const changed = gitPaths(root, ['diff', '--name-only', '-z', '--no-renames', before, head]);
   const listed = parsePorcelainZ(gitList(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']));
-  const edited = changed.filter((path) => listed.some((p) => within(p, path) || within(path, p)));
+  const modes = modesOf(root, before, changed);
+  /** @type {Record<string, string|null>} */
+  const files = {};
+  const edited = changed.filter((path) => {
+    // The bytes that the journal notes are the bytes compared with `main`: an edit that git status does
+    // not list counts, and one saved after this read makes the follow hold the file.
+    const now = checkoutBytes(root, path);
+    files[path] = now ? digest(now) : null;
+    if (listed.some((p) => within(p, path) || within(path, p))) return true;
+    // A directory, a link or a file under a file: the follow compares it when it reaches it.
+    if (now === undefined) return false;
+    if (!modes.has(path)) return now !== null;
+    return modes.get(path) === undefined || !same(now, committedBytes(root, path, before));
+  });
   if (edited.length > 0) {
     return {
       state: 'conflict',
       paths: edited,
       message: 'your uncommitted backlog edits conflict with what was pulled',
     };
-  }
-  /** @type {Record<string, string|null>} */
-  const files = {};
-  for (const path of changed) {
-    const now = checkoutBytes(root, path);
-    files[path] = now ? digest(now) : null;
   }
   // An interrupt ended a step of the rebase or of the compare: `main` does not move.
   if (interruptKept()) return { state: 'failed', message: 'interrupted before main moved' };
