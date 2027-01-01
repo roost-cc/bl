@@ -35,7 +35,7 @@ import { withMainSyncLock } from '../lib/main-sync.js';
 import { shellWord } from '../lib/shell-word.js';
 import { warn } from '../lib/stderr.js';
 import { checkValue } from '../config/check.js';
-import { checkedOutBranch, committedBytes, isAncestor } from './commit.js';
+import { checkedOutBranch, committedBytes, isAncestor, modesOf } from './commit.js';
 import { jsonFile, jsonText, throwFaults } from './item-json.js';
 import { checkInside } from './items.js';
 import { literal } from './paths.js';
@@ -107,13 +107,8 @@ export function writeJournal(root, journal) {
  * @returns {number|null|undefined}
  */
 function modeOf(root, commit, path) {
-  // `<mode> <type> <oid>`, a tab and the path (`git help ls-tree`).
-  const line = gitOut(root, ['ls-tree', commit, '--', ...literal([path])]);
-  if (line === '') return null;
-  const mode = line.split(' ')[0];
-  if (mode === '100644') return 0o644;
-  if (mode === '100755') return 0o755;
-  return undefined;
+  const modes = modesOf(root, commit, [path]);
+  return modes.has(path) ? modes.get(path) : null;
 }
 
 /**

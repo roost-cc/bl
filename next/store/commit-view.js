@@ -10,7 +10,7 @@
 
 import { describeExit, git } from '../lib/child.js';
 import { underBacklogLock } from './follow.js';
-import { headOf } from './commit.js';
+import { headOf, recordsOf } from './commit.js';
 import { itemDefinition, itemTypes, keptRead, namedListing } from './items.js';
 import { keptParses } from './parse-cache.js';
 
@@ -62,13 +62,10 @@ export async function commitView(ctx) {
   if (ctx.commit !== undefined) return ctx;
   const commit = await underBacklogLock(ctx.backlogDir, () => headOf(ctx.backlogDir));
   // Each entry is `<mode> <type> <oid>`, a tab and the path (`git help ls-tree`, `-z`).
-  const files = String(gitOutput(ctx, ['ls-tree', '-r', '-z', commit]))
-    .split('\0')
-    .filter((entry) => entry !== '')
-    .map((entry) => {
-      const tab = entry.indexOf('\t');
-      return { oid: entry.slice(0, tab).split(' ')[2], path: entry.slice(tab + 1) };
-    });
+  const files = recordsOf(String(gitOutput(ctx, ['ls-tree', '-r', '-z', commit]))).map(({ info, path }) => ({
+    oid: info.split(' ')[2],
+    path,
+  }));
   const blobs = new Set(files.map(({ path }) => path));
   // Each directory of the commit: every path above a file.
   const trees = new Set(files.flatMap(({ path }) => pathsAbove(path)));

@@ -118,7 +118,7 @@ export async function commitPaths(root, paths, message, trailers, checked = new 
 export async function commitTexts(root, texts, message, trailers, beforeMove) {
   return withCommitLock(root, () => {
     const parent = headOf(root);
-    const made = commitBuilt(root, parent, (index) => treeOfTexts(root, texts, index), {
+    const made = commitBuilt(root, parent, (index) => treeOfTexts(root, parent, texts, index), {
       message,
       trailers,
       beforeMove,
@@ -213,27 +213,23 @@ function commitBuilt(root, parent, build, { message, trailers, beforeMove, settl
 
 /**
  * Build the tree of `texts` in the temporary index that `index.env` names,
- * which holds `HEAD`, and give it. No checkout file of `texts` is read.
+ * which holds `parent`, and give it. No checkout file of `texts` is read.
  * @param {string} root
+ * @param {string} parent  the commit `HEAD` named before, or `''` before the first commit
  * @param {ReadonlyMap<string, string>} texts
  * @param {{ env: NodeJS.ProcessEnv }} index
  * @returns {string}
  */
-function treeOfTexts(root, texts, index) {
+function treeOfTexts(root, parent, texts, index) {
   const paths = [...texts.keys()];
-  const executable = new Set(
-    gitList(root, ['ls-files', '-s', '-z', '--', ...literal(paths)], index)
-      .split('\0')
-      .filter((entry) => entry.startsWith('100755 '))
-      .map((entry) => entry.slice(entry.indexOf('\t') + 1)),
-  );
+  const modes = modesOf(root, parent, paths);
   const entries = paths.flatMap((path) => {
     const blob = gitOut(
       root,
       ['hash-object', '-w', `--path=${path}`, '--stdin'],
       stdin(/** @type {string} */ (texts.get(path))),
     );
-    return ['--cacheinfo', `${executable.has(path) ? '100755' : '100644'},${blob},${path}`];
+    return ['--cacheinfo', `${modes.get(path) === 0o755 ? '100755' : '100644'},${blob},${path}`];
   });
   gitOut(root, ['update-index', '--add', ...entries], index);
   return gitOut(root, ['write-tree'], index);
@@ -441,16 +437,46 @@ export const isAncestor = (root, ancestor, head) =>
   git(root, ['merge-base', '--is-ancestor', ancestor, head]).status === 0;
 
 /**
- * The paths of `git ls-files -u -z` output: each record is `<info>\t<path>`,
- * so the path is all that follows the first tab, and a path may hold tabs too.
+ * The records of the `-z` output of `git ls-files -s`, `git ls-files -u` or
+ * `git ls-tree`: each record is `<info>\t<path>`, where `info` starts with
+ * `<mode> `, so the path is all that follows the first tab, and a path may
+ * hold tabs too.
  * @param {string} out
- * @returns {string[]}
+ * @returns {{ info: string, path: string }[]}
  */
-const entriesOf = (out) =>
+export const recordsOf = (out) =>
   out
     .split('\0')
     .filter(Boolean)
-    .map((entry) => entry.slice(entry.indexOf('\t') + 1));
+    .map((entry) => {
+      const tab = entry.indexOf('\t');
+      return { info: entry.slice(0, tab), path: entry.slice(tab + 1) };
+    });
+
+/** The paths of the `-z` output of `git ls-files -u`. */
+const entriesOf = (/** @type {string} */ out) => recordsOf(out).map(({ path }) => path);
+
+/** The permission bits of the git modes of a regular file. */
+const FILE_MODES = new Map([
+  ['100644', 0o644],
+  ['100755', 0o755],
+]);
+
+/**
+ * The mode of each entry that `commit` has at one of `paths` (`git ls-tree`):
+ * the permission bits of a regular file, or undefined for an entry of another
+ * kind (a link, a submodule or a directory). A path where `commit` has no
+ * entry is not in the map; `''`, before the first commit, has no entry.
+ * @param {string} root
+ * @param {string} commit
+ * @param {readonly string[]} paths  backlog-relative
+ * @returns {Map<string, number|undefined>}
+ */
+export function modesOf(root, commit, paths) {
+  if (commit === '') return new Map();
+  const out = gitList(root, ['ls-tree', '-z', commit, '--', ...literal(paths)]);
+  return new Map(recordsOf(out).map(({ info, path }) => [path, FILE_MODES.get(info.split(' ')[0])]));
+}
 
 /**
  * The files of `checked` whose object in `tree` is not the object git makes
