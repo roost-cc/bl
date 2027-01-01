@@ -210,17 +210,33 @@ export function follow(root, commit, files) {
 }
 
 /**
- * Warn that the file `path` of `root` holds an edit and did not follow `commit`,
- * with the two commands that settle it.
+ * Warn that the path `path` of `root` did not follow `commit`, with why, and
+ * the two commands that settle it: one that drops what the checkout holds
+ * there and gives it what `HEAD` holds, and one that commits it.
  * @param {string} root
  * @param {string} path
  * @param {string} commit
  */
 function warnHeld(root, path, commit) {
+  const abs = join(root, path);
+  const st = lstatSync(abs, { throwIfNoEntry: false });
+  const why =
+    modeOf(root, commit, path) === undefined
+      ? `is not a regular file in commit ${commit}`
+      : st?.isDirectory()
+        ? 'is a directory in the checkout'
+        : st?.isSymbolicLink()
+          ? 'is a link in the checkout'
+          : 'holds an edit that bl did not make';
+  const remove = st === undefined ? [] : [`rm ${st.isDirectory() ? '-r ' : ''}-- ${shellWord(abs)}`];
+  const inRoot = `git -C ${shellWord(root)}`;
+  const drop =
+    modeOf(root, 'HEAD', path) === null
+      ? [`${inRoot} reset -q -- ${shellWord(path)}`, ...remove]
+      : [...(st?.isDirectory() ? remove : []), `${inRoot} checkout HEAD -- ${shellWord(path)}`];
   warn(
-    `${path} holds an edit that bl did not make, so it did not follow commit ${commit}, and bl ` +
-      `writes no change to it until it holds what HEAD holds; to drop the edit: ` +
-      `git -C ${shellWord(root)} checkout HEAD -- ${shellWord(path)}; to keep it: ` +
+    `${path} ${why}, so it did not follow commit ${commit}, and bl writes no change to it until ` +
+      `it holds what HEAD holds; to drop it: ${drop.join(' && ')}; to keep it: ` +
       `bl sync --commit -m <message> with the --item or --path that names the file`,
   );
 }

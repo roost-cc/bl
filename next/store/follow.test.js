@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'fs';
@@ -195,6 +196,29 @@ test('finishing the journal follows an entry of main before the callback, holds 
   // A later take of the lock warns no more for the path that stays held.
   const again = await stderrOfAsync(() => underBacklogLock(root, () => {}));
   assert.deepEqual(again.chunks, []);
+});
+
+test('the warning of each kind of held path names why, and a drop command that settles it', async () => {
+  const { root, commit } = backlog();
+  writeFileSync(join(root, 'gone/deep/x.md'), 'hand\n');
+  mkdirSync(join(root, 'new.png'));
+  const files = { 'gone/deep/x.md': NOTED['gone/deep/x.md'], 'new.png': null, 'link.md': null };
+  writeJournal(root, { entries: [{ commit, files }], held: {} });
+  const { chunks } = await stderrOfAsync(() => underBacklogLock(root, () => {}));
+  const warnings = chunks.join('').split('\n').filter(Boolean);
+  assert.deepEqual(Object.keys(readJournal(root).held).sort(), Object.keys(files).sort());
+  const why = { 'gone/deep/x.md': 'holds an edit', 'new.png': 'is a directory', 'link.md': 'not a regular file' };
+  for (const [path, words] of Object.entries(why)) {
+    const warning = warnings.find((w) => w.startsWith(`warning: ${path} `));
+    assert.ok(warning?.includes(words), path);
+    execFileSync('sh', ['-c', /; to drop it: (.*); to keep it:/.exec(warning)[1]]);
+  }
+  await underBacklogLock(root, () => {});
+  assert.equal(existsSync(join(root, JOURNAL)), false);
+  assert.deepEqual(
+    staged(root).filter((path) => path in files),
+    [],
+  );
 });
 
 test('finishing the journal clears a held path that holds what HEAD holds, and keeps one that does not', async () => {
