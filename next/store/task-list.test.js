@@ -126,7 +126,7 @@ test('task_list_rejects_an_item_with_no_code: an empty or blank code block or in
   assert.deepEqual(faults(['```sh', '```', '', '- [ ] `a`']), []);
 });
 
-test('task_list_rejects_shapes_outside_D90_syntax: a list marker other than "-" and a code block without a fence', () => {
+test('task_list_rejects_shapes_outside_the_task_list_syntax: a list marker other than "-" and a code block without a fence', () => {
   const CASES = [
     // [what, the section's lines, the fault messages]
     ['an ordered list', ['1. [ ] `echo yes`'], ['item 1: starts with a number, not "-"']],
