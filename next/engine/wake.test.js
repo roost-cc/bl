@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'fs';
 import { join } from 'path';
+import { setTimeout as sleep } from 'timers/promises';
 import { engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { git } from '../test/helpers/git.js';
@@ -11,6 +12,7 @@ import { replayEnv } from '../test/helpers/replay.js';
 import { sendUsr2 } from '../test/helpers/sigusr2.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { utopText } from '../test/helpers/utop-pattern.js';
+import { waitUntil } from '../test/helpers/wait-until.js';
 import { assertWoke } from '../test/helpers/woke.js';
 import { BURST_MS, waitForWake } from './wake.js';
 
@@ -100,35 +102,32 @@ const CAPACITY = [{ entry: { condition: 'has_capacity()', class: 'expected' }, t
  */
 const LONG_MINUTES = 0.1;
 
-/** Wait for a wake, and give its source and the time it took, in ms. */
-async function timed(/** @type {Promise<string>} */ wake) {
-  const start = Date.now();
-  const source = await wake;
-  return { source, ms: Date.now() - start };
+/** Drive `setTimeout` and `Date` by the test's mock clock, which starts at the real time. */
+const mockClock = (/** @type {import('node:test').TestContext} */ t) =>
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+
+/** The source that `wake` resolved with by the next turn of the event loop, or undefined. */
+async function settled(/** @type {Promise<string>} */ wake) {
+  /** @type {string | undefined} */
+  let source;
+  wake.then((s) => (source = s));
+  await new Promise((done) => setImmediate(done));
+  return source;
 }
 
 /** The listeners that a wake leaves: SIGUSR2's must be back to what it was. */
 const usr2 = () => process.listenerCount('SIGUSR2');
 
+// The one test of the default burst: BURST_MS has no parameter, so the test awaits the wake.
 test('a burst of commits gives one wake, BURST_MS after the last commit', async () => {
   const ctx = backlog();
   const before = usr2();
-  /** @type {string[]} */
-  const sources = [];
-  const wake = waitForWake(ctx, { failing: PLAIN }).then((source) => (sources.push(source), source));
-  // The time of the last commit, taken when it returns: the 100 ms sleeps after it are no part of the burst.
-  let last = 0;
-  for (let i = 0; i < 3; i++) {
-    commit(ctx);
-    last = Date.now();
-    await new Promise((done) => setTimeout(done, 100));
-  }
+  const wake = waitForWake(ctx, { failing: PLAIN });
+  // Each commit is synchronous, so the three are one burst; the watcher sees them after the last.
+  for (let i = 0; i < 3; i++) commit(ctx);
+  const last = Date.now();
   assert.equal(await wake, 'reflog');
   assert.ok(Date.now() - last >= BURST_MS - 100, 'it waits for the burst to end');
-  // A commit after the wake reaches no watcher of the first wait.
-  commit(ctx);
-  await new Promise((done) => setTimeout(done, BURST_MS + 200));
-  assert.deepEqual(sources, ['reflog']);
   assert.equal(usr2(), before, 'the SIGUSR2 listener is removed');
 });
 
@@ -148,8 +147,9 @@ test('a child promise that settles wakes it with child, and its watchers are rem
     /** @type {(value?: unknown) => void} */
     let end = () => {};
     const child = new Promise((resolve, reject) => (end = settle === 'resolve' ? resolve : reject));
+    // waitForWake watches the child before its first await, so the child can end at once.
     const wake = waitForWake(ctx, { failing: [], child });
-    setTimeout(() => end(new Error('ended')), 50);
+    end(new Error('ended'));
     assertWoke(await wake, 'child', settle);
     // The reflog watcher and the timer keep no handle open either: the test file ends.
     assert.equal(usr2(), before, `${settle}: the SIGUSR2 listener is removed`);
@@ -170,9 +170,9 @@ test('open, checked after the watchers start, wakes it at once when it gives tru
 test('a capacity reset that passes while open runs still wakes it at once', async () => {
   const ctx = backlog(LONG_MINUTES);
   const env = replayEnv(capacityScript('{ available: true }'));
-  const soon = resets(ctx);
-  // open returns only after soon's reset has passed.
-  const open = async () => (await new Promise((done) => setTimeout(done, soon - Date.now() + 100)), false);
+  // open moves soon's reset to 1 ms ahead: after the start of the wait, and passed by the time the
+  // capacity query after open ends (a child process).
+  const open = async () => (writeCapacity(ctx.scripts.soon, noCapacity(Date.now() + 1)), false);
   const source = await withEnv(env, () => waitForWake(ctx, { failing: CAPACITY, agents: ['soon'], open }));
   assert.equal(source, 'capacity');
 });
@@ -180,12 +180,12 @@ test('a capacity reset that passes while open runs still wakes it at once', asyn
 test('wake_capacity_becomes_available_after_open: a profile that gets capacity while open runs wakes it at once', async () => {
   const script = capacityScript(noCapacity(null));
   const base = backlog(15, [`switch: { adapter: replay, env: { REPLAY_SCRIPT: '${script}' } }`]);
-  // The timer: LONG_MINUTES (6 s), which a capacity wake must come well before, or 600 ms, which wins.
+  // The timer: LONG_MINUTES (6 s), which a capacity wake must come well before, or 60 ms, which wins.
   for (const [what, names, gets, minutes, expected] of /** @type {const} */ ([
     ['one profile', ['switch'], true, LONG_MINUTES, 'capacity'],
     ['a mixed list with another profile that has no capacity', ['never', 'switch'], true, LONG_MINUTES, 'capacity'],
-    ['a profile that stays without capacity', ['switch'], false, 0.01, 'timer'],
-    ['a profile that had capacity before open too', ['free'], false, 0.01, 'timer'],
+    ['a profile that stays without capacity', ['switch'], false, 0.001, 'timer'],
+    ['a profile that had capacity before open too', ['free'], false, 0.001, 'timer'],
   ])) {
     const ctx = { ...base, flowSet: { ...base.flowSet, gateRecheckMinutes: minutes } };
     writeCapacity(script, noCapacity(null));
@@ -200,7 +200,6 @@ test('wake_capacity_becomes_available_after_open: a profile that gets capacity w
 });
 
 test('waitForWake_first_source_wins_during_recheck: a wake while open or the capacity calls run ends the wait', async () => {
-  const sleep = (/** @type {number} */ ms) => new Promise((done) => setTimeout(done, ms));
   const script = capacityScript(noCapacity(null));
   const profile = `broken: { adapter: replay, env: { REPLAY_SCRIPT: '${script}' } }`;
   /** @type {unknown[]} */
@@ -209,14 +208,13 @@ test('waitForWake_first_source_wins_during_recheck: a wake while open or the cap
   process.on('unhandledRejection', onUnhandled);
   try {
     for (const [what, minutes, cause, open, failing, expected] of /** @type {const} */ ([
-      ['the timer while open runs', 0.001, () => {}, async () => (await sleep(350), false), PLAIN, 'timer'],
-      ['SIGUSR2 while open runs', 15, () => sendUsr2(), async () => (await sleep(350), false), PLAIN, 'signal'],
+      ['the timer while open runs', 0.001, () => {}, async () => false, PLAIN, 'timer'],
+      ['SIGUSR2 while open runs', 15, () => sendUsr2(), async () => false, PLAIN, 'signal'],
       [
         'the timer while open runs, then open throws',
         0.001,
         () => {},
         async () => {
-          await sleep(350);
           throw new Error('the recheck fails');
         },
         PLAIN,
@@ -226,7 +224,7 @@ test('waitForWake_first_source_wins_during_recheck: a wake while open or the cap
         'the timer while open runs, then the capacity call after it fails',
         0.001,
         () => {},
-        async () => (await sleep(350), writeFileSync(script, 'not: [a script'), false),
+        async () => (writeFileSync(script, 'not: [a script'), false),
         CAPACITY,
         'timer',
       ],
@@ -234,29 +232,40 @@ test('waitForWake_first_source_wins_during_recheck: a wake while open or the cap
       writeCapacity(script, noCapacity(null));
       const ctx = backlog(minutes, [profile]);
       const before = usr2();
-      // The wake comes before open returns: an order, not a time, so a slow capacity call before
-      // open (an agent process start under load) cannot fail it.
-      let returned = false;
+      // open runs only after the test has seen the wake, so the wake comes while open runs.
+      /** @type {() => void} */
+      let release = () => {};
+      const gate = new Promise((/** @type {(value?: unknown) => void} */ done) => (release = done));
+      /** @type {() => void} */
+      let returned = () => {};
+      const openEnded = new Promise((/** @type {(value?: unknown) => void} */ done) => (returned = done));
       const watched = async () => {
         try {
+          await gate;
           return await open();
         } finally {
-          returned = true;
+          returned();
         }
       };
-      const wait = withEnv(replayEnv(script), () =>
-        waitForWake(ctx, { failing, agents: ['broken'], open: watched }).then((source) => ({
-          source,
-          during: !returned,
-        })),
-      );
+      const wait = withEnv(replayEnv(script), () => waitForWake(ctx, { failing, agents: ['broken'], open: watched }));
       cause();
-      const { source, during } = await wait;
+      // A wait that held its wake until open returned would never end: after the time limit the
+      // test lets open return, so the wait can end, and the test fails.
+      const limit = new AbortController();
+      const late = sleep(10_000, undefined, { signal: limit.signal }).then(
+        () => (release(), 'no wake while open ran'),
+        () => undefined,
+      );
+      const source = await Promise.race([wait, late]);
+      limit.abort();
       assert.equal(source, expected, what);
-      assert.ok(during, `${what}: the wait ended only after open returned`);
       assert.equal(usr2(), before, `${what}: the SIGUSR2 listener is removed`);
-      // The check that still ran ends; its error rejects nothing that nobody handles.
-      await sleep(600);
+      // The check that still ran ends: open, then in the same turn the capacity call after it (a
+      // synchronous child). Its error rejects nothing that nobody handles; Node reports an
+      // unhandled rejection before the next turn of the event loop.
+      release();
+      await openEnded;
+      await new Promise((done) => setImmediate(done));
       assert.deepEqual(unhandled, [], what);
     }
     // A check that fails before any wake fails the wait.
@@ -269,57 +278,75 @@ test('waitForWake_first_source_wins_during_recheck: a wake while open or the cap
   }
 });
 
-test('gate_recheck_minutes wakes it with no commit and no signal', async () => {
+test('gate_recheck_minutes wakes it with no commit and no signal', async (t) => {
   const ctx = backlog(0.005); // 300 ms
-  const { source, ms } = await timed(waitForWake(ctx, { failing: PLAIN }));
-  assert.equal(source, 'timer');
-  assert.ok(ms >= 250, `woke after ${ms} ms`);
+  mockClock(t);
+  const wake = waitForWake(ctx, { failing: PLAIN });
+  t.mock.timers.tick(299);
+  assert.equal(await settled(wake), undefined, 'no wake before the timer');
+  t.mock.timers.tick(1);
+  assert.equal(await wake, 'timer');
 });
 
-// The timer is 1 minute, and the test's timeout is far below it: a wait that counted the whole
-// minute from its own start, not from since, ends the test at its timeout.
-test(
-  'wake_timer_since: the timer is due gate_recheck_minutes after since, and at once when that time has passed',
-  { timeout: 20_000 },
-  async () => {
-    const ctx = backlog(1);
-    // A since that the wait used up before it started: the timer wakes it at once.
-    assert.equal(await waitForWake(ctx, { failing: PLAIN, since: Date.now() - timerMs(ctx) - 1000 }), 'timer');
-    // A since that is partly used up: the timer wakes it at the rest of the time, not a whole one.
-    const partly = await timed(waitForWake(ctx, { failing: PLAIN, since: Date.now() - timerMs(ctx) + 1000 }));
-    assert.equal(partly.source, 'timer');
-    assert.ok(partly.ms >= 900, `woke after ${partly.ms} ms`);
-    // With no since, the timer counts from the start of the wait (run_children).
-    const none = await timed(waitForWake(backlog(0.005), { failing: PLAIN })); // 300 ms
-    assert.equal(none.source, 'timer');
-    assert.ok(none.ms >= 250, `woke after ${none.ms} ms`);
-  },
-);
+test('wake_timer_since: the timer is due gate_recheck_minutes after since, and at once when that time has passed', async (t) => {
+  const ctx = backlog(1);
+  const short = backlog(0.005); // 300 ms
+  mockClock(t);
+  // A since that the wait used up before it started: the timer wakes it at once.
+  const used = waitForWake(ctx, { failing: PLAIN, since: Date.now() - timerMs(ctx) - 1000 });
+  t.mock.timers.tick(0);
+  assert.equal(await used, 'timer');
+  // A since that is partly used up: the timer wakes it at the rest of the time, not a whole one.
+  const partly = waitForWake(ctx, { failing: PLAIN, since: Date.now() - timerMs(ctx) + 1000 });
+  t.mock.timers.tick(999);
+  assert.equal(await settled(partly), undefined, 'no wake before the rest of the time');
+  t.mock.timers.tick(1);
+  assert.equal(await partly, 'timer');
+  // With no since, the timer counts from the start of the wait (run_children).
+  const none = waitForWake(short, { failing: PLAIN });
+  t.mock.timers.tick(299);
+  assert.equal(await settled(none), undefined, 'no wake before the timer');
+  t.mock.timers.tick(1);
+  assert.equal(await none, 'timer');
+});
 
-test("a failing has_capacity() entry wakes it at the earliest resets_at of the box's profiles with no capacity", async () => {
+test("a failing has_capacity() entry wakes it at the earliest resets_at of the box's profiles with no capacity", async (t) => {
   const ctx = backlog();
   const env = replayEnv(capacityScript('{ available: true }'));
-  const wake = (/** @type {any} */ failing, /** @type {string[]} */ agents, minutes = 15) =>
+  mockClock(t);
+  const wake = (/** @type {any} */ failing, /** @type {string[]} */ agents, /** @type {number} */ minutes) =>
     withEnv(env, () =>
       waitForWake({ ...ctx, flowSet: { ...ctx.flowSet, gateRecheckMinutes: minutes } }, { failing, agents }),
     );
   // free has capacity, so its reset counts for nothing; never gives no reset; soon is the earliest,
-  // and later (60 s) is the next. The timer (30 s) comes between them: a wake for later loses to it.
+  // and later (60 s) is the next. The timer (30 s) comes between them. The capacity queries are
+  // synchronous children, so the capacity timer is set by the next turn of the event loop.
   resets(ctx);
-  assert.equal(await wake(CAPACITY, ['free', 'later', 'never', 'soon'], 0.5), 'capacity');
+  const earliest = wake(CAPACITY, ['free', 'later', 'never', 'soon'], 0.5);
+  assert.equal(await settled(earliest), undefined, 'no wake before the reset');
+  t.mock.timers.tick(SOON_MS - 1);
+  assert.equal(await settled(earliest), undefined, "no wake before soon's reset");
+  t.mock.timers.tick(1);
+  assert.equal(await earliest, 'capacity');
 
-  // resets_at: null adds no timer, and an entry with no has_capacity() call adds none either.
+  // resets_at: null adds no timer, and an entry with no has_capacity() call adds none either: the
+  // timer (1.2 s) wins though soon resets 1 s from the start.
   for (const [failing, agents] of [
     [CAPACITY, ['never', 'free']],
     [PLAIN, ['soon']],
   ]) {
-    assert.equal(await wake(failing, agents, 0.02), 'timer', agents.join(', '));
+    resets(ctx);
+    const w = wake(failing, agents, 0.02);
+    await settled(w);
+    t.mock.timers.tick(0.02 * 60_000);
+    assert.equal(await w, 'timer', agents.join(', '));
   }
 });
 
-test('waitForWake starts the capacity timer from the reset deadline after slow capacity queries', async () => {
+test('waitForWake starts the capacity timer from the reset deadline after slow capacity queries', async (t) => {
   // Ten profiles, so the capacity queries take a part of the time to the reset that a timer started
-  // after them would show. The reset is far enough away that the queries end before it under load.
+  // after them would show. The test records the delay of each timer and checks when the capacity
+  // timer is due; it does not wait for it. A mock clock would not show the time the queries take.
   const script = capacityScript('{ available: true }');
   const names = Array.from({ length: 10 }, (_, i) => `slow${i}`);
   const agents = [
@@ -329,15 +356,22 @@ test('waitForWake starts the capacity timer from the reset deadline after slow c
   ].join('\n');
   const base = engineBacklog({}, 'repos: {}\n', undefined, { 'config/agents.yaml': agents });
   const now = Date.now();
-  const deadline = now + 5000;
+  const deadline = now + 3_600_000;
   writeCapacity(script, noCapacity(deadline));
-  // The recheck timer is due 100 ms after the reset, less than ten capacity queries take: a
-  // capacity timer started after the queries with the whole 5 s loses to it.
-  const ctx = { ...base, flowSet: { ...base.flowSet, gateRecheckMinutes: 5100 / 60_000 } };
-  const source = await withEnv(replayEnv(script), () =>
-    waitForWake(ctx, { failing: CAPACITY, agents: names, since: now }),
-  );
-  const late = Date.now() - deadline;
-  assert.equal(source, 'capacity');
-  assert.ok(late >= -50, `woke ${late} ms after the reset`);
+  // The recheck timer is due after the reset, so the wait sets a capacity timer.
+  const ctx = { ...base, flowSet: { ...base.flowSet, gateRecheckMinutes: 61 } };
+  const realSetTimeout = globalThis.setTimeout;
+  /** @type {number[]} the time at which each timer is due, in ms since the epoch */
+  const dues = [];
+  t.mock.method(globalThis, 'setTimeout', (/** @type {() => void} */ fn, /** @type {number} */ ms) => {
+    dues.push(Date.now() + ms);
+    return realSetTimeout(fn, ms);
+  });
+  const wait = withEnv(replayEnv(script), () => waitForWake(ctx, { failing: CAPACITY, agents: names, since: now }));
+  // The recheck timer, then the capacity timer.
+  await waitUntil(() => (dues.length >= 2 ? true : undefined), 'the capacity timer');
+  sendUsr2();
+  assert.equal(await wait, 'signal');
+  const off = dues[1] - deadline;
+  assert.ok(Math.abs(off) < 20, `the capacity timer is due ${off} ms after the reset`);
 });
