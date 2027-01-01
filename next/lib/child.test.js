@@ -581,20 +581,24 @@ test('runLongChild ends its child with SIGTERM when opts.signal fires', async ()
   assert.equal(r.error?.name, 'AbortError');
 });
 
-// SIGKILL_AFTER_MS is the real 10 s, so this row takes about 10 s.
-test('run_long_child_sigkills_a_child_that_ignores_sigterm', async () => {
-  assert.equal(SIGKILL_AFTER_MS, 10_000);
+// The one test of the default delay. It records each timer's delay and runs a timer of
+// SIGKILL_AFTER_MS at once, so the test does not wait the real delay.
+test('run_long_child_sigkills_a_child_that_ignores_sigterm', async (t) => {
+  const realSetTimeout = globalThis.setTimeout;
+  const delays = [];
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
+    delays.push(ms);
+    return realSetTimeout(fn, ms === SIGKILL_AFTER_MS ? 0 : ms, ...args);
+  });
   const child = ignoresSigterm(mkTempDir('bl-child-long-'));
   const controller = new AbortController();
   const wait = runLongChild(child.command, child.args, { signal: controller.signal });
   await child.ready();
-  const aborted = Date.now();
   controller.abort();
   const r = await wait;
-  const ms = Date.now() - aborted;
   assert.equal(r.signal, 'SIGKILL');
   assert.equal(r.error?.name, 'AbortError');
-  assert.ok(ms >= SIGKILL_AFTER_MS, `the wait took ${ms} ms after the abort`);
+  assert.ok(delays.includes(SIGKILL_AFTER_MS), `the delays of the timers: ${delays}`);
 });
 
 test('a long child that exits on SIGTERM gets no SIGKILL, and no SIGKILL timer holds bl', () => {

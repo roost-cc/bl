@@ -175,10 +175,10 @@ process.on('exit', () => {
  * @param {string} command
  * @param {readonly string[]} [args]
  * @param {import('child_process').SpawnOptions & { encoding?: BufferEncoding | 'buffer', record?: boolean,
- *   recordArgv?: readonly string[] }} [opts]
+ *   recordArgv?: readonly string[], sigkillAfter?: number }} [opts]
  *   `opts.recordArgv` is the argv the command history records, when a wrapper execs it;
  *   `opts.signal` sends SIGTERM to the child when it fires, then SIGKILL if
- *   the child still runs `SIGKILL_AFTER_MS` later
+ *   the child still runs `opts.sigkillAfter` ms later (default `SIGKILL_AFTER_MS`)
  * @returns {Promise<ChildResult>}
  */
 export async function runLongChild(command, args = [], opts = {}) {
@@ -187,7 +187,7 @@ export async function runLongChild(command, args = [], opts = {}) {
   longChildren.add(controller);
   try {
     return await spawnRecorded([command, ...args], opts, async (rest, keep) =>
-      spawnFiles(command, args, { ...rest, shell: false, signal, sigkillAfter: SIGKILL_AFTER_MS, keep }),
+      spawnFiles(command, args, { sigkillAfter: SIGKILL_AFTER_MS, ...rest, shell: false, signal, keep }),
     );
   } finally {
     longChildren.delete(controller);

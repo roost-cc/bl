@@ -19,7 +19,7 @@ import fs, { chmodSync, writeFileSync } from 'fs';
 import { syncBuiltinESMExports } from 'module';
 import { delimiter, join } from 'path';
 import { pathToFileURL } from 'url';
-import { SIGKILL_AFTER_MS, runChild } from './child.js';
+import { runChild } from './child.js';
 import { inBox } from './command-history.js';
 import {
   isPidAlive,
@@ -151,28 +151,30 @@ test('a scoped command gets its arguments as given: systemd-run expands no $ in 
   }
 });
 
-// SIGKILL_AFTER_MS is the real 10 s, so this row takes about 10 s.
-test('a scoped long child that ignores SIGTERM gets SIGKILL 10 s after the stop signal', { skip }, async () => {
-  const unit = scopeUnitName(UNIT, 8);
-  const child = ignoresSigterm(mkTempDir('bl-scope-kill-'));
-  const controller = new AbortController();
-  try {
-    const wait = scopedSpawn(unit)(child.command, child.args, {
-      cwd: mkTempDir('bl-scope-kill-cwd-'),
-      signal: controller.signal,
-    });
-    await child.ready();
-    const aborted = Date.now();
-    controller.abort();
-    const r = await wait;
-    const ms = Date.now() - aborted;
-    assert.ok(ms >= SIGKILL_AFTER_MS, `the wait took ${ms} ms after the abort`);
-    assert.equal(r.signal, 'SIGKILL');
-    assert.equal(r.error?.message, 'The operation was aborted');
-  } finally {
-    stopScope(unit);
-  }
-});
+// The option passes through the scope to `runLongChild`; `child.test.js` checks the default delay.
+test(
+  'a scoped long child that ignores SIGTERM gets SIGKILL sigkillAfter ms after the stop signal',
+  { skip },
+  async () => {
+    const unit = scopeUnitName(UNIT, 8);
+    const child = ignoresSigterm(mkTempDir('bl-scope-kill-'));
+    const controller = new AbortController();
+    try {
+      const wait = scopedSpawn(unit)(child.command, child.args, {
+        cwd: mkTempDir('bl-scope-kill-cwd-'),
+        signal: controller.signal,
+        sigkillAfter: 300,
+      });
+      await child.ready();
+      controller.abort();
+      const r = await wait;
+      assert.equal(r.signal, 'SIGKILL');
+      assert.equal(r.error?.message, 'The operation was aborted');
+    } finally {
+      stopScope(unit);
+    }
+  },
+);
 
 test('a scope whose command left nothing is gone at once and lists nothing', { skip }, async () => {
   const unit = scopeUnitName(UNIT, 2);
