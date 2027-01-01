@@ -2370,7 +2370,7 @@ test('a definition that a start refuses ends a running flow: the box commit that
   }
 });
 
-test('a configuration file that a running flow cannot read ends the flow with the way on', async () => {
+test('a configuration file that a running flow cannot scan ends the flow with the way on, and no claim of a change', async () => {
   /** @type {any} */
   let ctx;
   const { catalogue } = fakeSteps({
@@ -2385,7 +2385,9 @@ test('a configuration file that a running flow cannot read ends the flow with th
   const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
   assert.ok(crash instanceof FlowCrash, String(crash));
   assert.match(crash.message, /ELOOP/);
-  assert.match(crash.message.split('\n').at(-1) ?? '', /configuration changed while this process ran.*bl resume/);
+  // A scan that did not finish does not know whether the files changed, so it does not say so.
+  assert.doesNotMatch(crash.message, /configuration changed/);
+  assert.match(crash.message.split('\n').at(-1) ?? '', /could not scan the configuration files.*bl resume/);
   assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'active: close', host: hostname() });
 });
 
