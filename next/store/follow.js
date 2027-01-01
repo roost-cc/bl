@@ -119,7 +119,7 @@ function modeOf(root, commit, path) {
  * @param {string} path
  * @returns {Buffer|null|undefined}
  */
-function checkoutBytes(root, path) {
+export function checkoutBytes(root, path) {
   const abs = join(root, path);
   const st = lstatSync(abs, { throwIfNoEntry: false });
   if (st === undefined) return null;
@@ -129,7 +129,7 @@ function checkoutBytes(root, path) {
 }
 
 /** Whether two contents are the same: the same bytes, or both absent. */
-const same = (/** @type {Buffer|null} */ a, /** @type {Buffer|null} */ b) =>
+export const same = (/** @type {Buffer|null} */ a, /** @type {Buffer|null} */ b) =>
   a !== null && b !== null ? a.equals(b) : a === b;
 
 /**
@@ -305,6 +305,30 @@ export function journalSettle(root, commit, held) {
   const paths = { ...journal.held };
   hold(root, paths, held, commit);
   writeJournal(root, { entries: journal.entries.filter((entry) => entry.commit !== commit), held: paths });
+}
+
+/**
+ * The end of a writer that moved `main` of `root` to `commit` after it noted
+ * `files` in the journal (`journalAdd`): the checkout follows (`follow`, with
+ * `given`), and the entry goes with its held paths noted (`journalSettle`).
+ * The caller holds the backlog lock. A follow that fails, such as on a full
+ * disk, throws an error that says that `main` holds `commit` and that the next
+ * bl command finishes the checkout; the entry stays for it.
+ * @param {string} root
+ * @param {string} commit
+ * @param {Record<string, string|null>} files
+ * @param {ReadonlyMap<string, Given>} [given]
+ */
+export function followEntry(root, commit, files, given) {
+  try {
+    journalSettle(root, commit, follow(root, commit, files, given));
+  } catch (e) {
+    throw new Error(
+      `main holds commit ${commit}, but bl could not finish its checkout: ` +
+        `${/** @type {Error} */ (e).message}; the next bl command finishes the checkout`,
+      { cause: e },
+    );
+  }
 }
 
 /**

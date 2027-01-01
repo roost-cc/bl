@@ -89,7 +89,7 @@ import { isMapping } from '../config/files.js';
 import { notStatus } from '../config/item-statuses.js';
 import { repoNames } from '../config/load.js';
 import { canonical } from '../lib/lock.js';
-import { follow, journalAdd, journalSettle, readJournal, settleCommands, underBacklogLock } from './follow.js';
+import { followEntry, journalAdd, journalSettle, readJournal, settleCommands, underBacklogLock } from './follow.js';
 import { commitTexts, TRAILER } from './commit.js';
 import { DOCUMENT, checkDocument, parseDocument } from './document.js';
 import {
@@ -890,16 +890,7 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
       if (journaled !== null) journalSettle(root, journaled, []);
       throw e;
     }
-    const commit = /** @type {string} */ (journaled);
-    try {
-      journalSettle(root, commit, follow(root, commit, files, given));
-    } catch (e) {
-      throw new Error(
-        `main holds commit ${commit} of this store write, but bl could not finish its checkout: ` +
-          `${/** @type {Error} */ (e).message}; the next bl command finishes the checkout`,
-        { cause: e },
-      );
-    }
+    followEntry(root, /** @type {string} */ (journaled), files, given);
     return { result, made };
   });
 }
