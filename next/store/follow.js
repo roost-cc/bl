@@ -26,7 +26,7 @@
  * another writer is alive.
  */
 
-import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, unlinkSync, mkdirSync } from 'fs';
+import { chmodSync, lstatSync, readdirSync, readFileSync, rmdirSync, unlinkSync, mkdirSync } from 'fs';
 import { dirname, join } from 'path';
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { describeExit, git, gitOut } from '../lib/child.js';
@@ -123,8 +123,12 @@ function modeOf(root, commit, path) {
   if (!modes.has(path)) return null;
   const mode = modes.get(path);
   if (mode !== undefined) return mode;
-  return git(root, ['cat-file', '-t', `${commit}:${path}`]).stdout.trim() === 'tree' ? null : undefined;
+  return isTree(root, commit, path) ? null : undefined;
 }
+
+/** Whether `commit` has a directory at `path`. */
+const isTree = (/** @type {string} */ root, /** @type {string} */ commit, /** @type {string} */ path) =>
+  git(root, ['cat-file', '-t', `${commit}:${path}`]).stdout.trim() === 'tree';
 
 /**
  * What the checkout of `root` holds at `path`: the bytes of a regular file,
@@ -191,7 +195,7 @@ function syncMode(abs, mode) {
 /** Remove the directory `dir` and each parent below `root` that this leaves empty. */
 function removeEmptyDirs(root, dir) {
   for (let d = dir; d !== root && d.startsWith(root); d = dirname(d)) {
-    if (!existsSync(d) || readdirSync(d).length > 0) return;
+    if (!entryAt(d)?.isDirectory() || readdirSync(d).length > 0) return;
     rmdirSync(d);
   }
 }
@@ -228,7 +232,14 @@ export function follow(root, commit, files, given = new Map()) {
   // and a directory that the commit empties where an added file goes.
   planned.sort((a, b) => Number(a.mode !== null) - Number(b.mode !== null));
   for (const { path, noted, known, mode } of planned) {
-    const now = checkoutBytes(root, path);
+    const abs = join(root, path);
+    let now = checkoutBytes(root, path);
+    // A file that the commit removes is gone also when a file stands where its directory went, or when
+    // the commit's own directory stands at its path: an earlier run of this follow got that far.
+    if (now === undefined && known === undefined && mode === null) {
+      const st = entryAt(abs);
+      if (st === null || (st?.isDirectory() && isTree(root, commit, path))) now = null;
+    }
     // An entry of another kind, in the commit or in the checkout, is held.
     if ((known === undefined && mode === undefined) || now === undefined) {
       held.push(path);
@@ -238,7 +249,9 @@ export function follow(root, commit, files, given = new Map()) {
       known !== undefined ? Buffer.from(known.text, 'utf8') : mode === null ? null : committedBytes(root, path, commit);
     if (same(now, target)) {
       // The same bytes: the file gets the commit's mode, as a write would give it.
-      if (now !== null && mode) syncMode(join(root, path), mode);
+      if (now !== null && mode) syncMode(abs, mode);
+      // A removal that an earlier run cut short before its directories went.
+      if (target === null) removeEmptyDirs(root, dirname(abs));
       done.push(path);
       continue;
     }
@@ -247,7 +260,6 @@ export function follow(root, commit, files, given = new Map()) {
       held.push(path);
       continue;
     }
-    const abs = join(root, path);
     if (target === null) {
       unlinkSync(abs);
       removeEmptyDirs(root, dirname(abs));

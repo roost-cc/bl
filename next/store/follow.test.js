@@ -1,7 +1,17 @@
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'fs';
 import { join } from 'path';
 import { _hooks } from '../lib/atomic-write.js';
 import { mainSyncLockPath } from '../lib/main-sync.js';
@@ -29,6 +39,8 @@ const OLD = {
   'b.md': 'b1\n',
   'gone/deep/x.md': 'x\n',
   'pic.png': Buffer.from('89504e470d0a1a0afffe01', 'hex'),
+  'was/x.md': 'x\n',
+  'flat.md': 'f\n',
 };
 const NEW = {
   'same.md': 's\n',
@@ -38,6 +50,9 @@ const NEW = {
   'link.md': { link: 'a.md' },
   'pic.png': Buffer.from('89504e470d0a1a0ac32802', 'hex'),
   'new.png': Buffer.from('89504e470d0a1a0ac32802', 'hex'),
+  // A directory that becomes a file, and a file that becomes a directory.
+  was: 'w\n',
+  'flat.md/x.md': 'f\n',
 };
 
 /** Each path of the new commit's change, with the hash of the old text or null, as a writer notes it. */
@@ -68,7 +83,7 @@ const FIXTURE = (() => {
   git(root, 'add', '-A');
   git(root, 'commit', '-q', '-m', 'old');
   const old = git(root, 'rev-parse', 'HEAD');
-  git(root, 'rm', '-q', '-r', 'gone');
+  git(root, 'rm', '-q', '-r', 'gone', 'was', 'flat.md');
   put(NEW);
   git(root, 'add', '-A');
   git(root, 'update-index', '--chmod=+x', 'new/dir/c.sh');
@@ -89,8 +104,12 @@ function backlog() {
 /** The paths whose index entries differ from `HEAD`'s. */
 const staged = (root) => git(root, 'diff', '--cached', '--name-only').split('\n').filter(Boolean).sort();
 
-/** The text of the backlog file `path`, or null when it is not there. */
-const text = (root, path) => (existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8') : null);
+/** The text of the backlog file `path`, `'<dir>'` for a directory, or null when nothing is there. */
+const text = (root, path) => {
+  const abs = join(root, path);
+  if (!existsSync(abs)) return null;
+  return statSync(abs).isDirectory() ? '<dir>' : readFileSync(abs, 'utf8');
+};
 
 test('follow: a file that holds what the commit holds is done', () => {
   const { root, commit } = backlog();
@@ -169,6 +188,37 @@ test('follow: run again after it was cut short, it gives the end state of one ru
   for (const path of Object.keys(NOTED)) assert.equal(text(twice.root, path), text(once.root, path), path);
   assert.equal(existsSync(join(twice.root, 'gone')), existsSync(join(once.root, 'gone')));
   assert.deepEqual(staged(twice.root), staged(once.root));
+});
+
+test('follow: run again after a kill cut short a file that becomes a directory, or back, it reaches the end of one run', async (t) => {
+  const files = {
+    'was/x.md': NOTED['was/x.md'],
+    was: null,
+    'flat.md': NOTED['flat.md'],
+    'flat.md/x.md': null,
+  };
+  /** The checkout as a kill left it in the first run. */
+  const CUTS = {
+    'after was/x.md went, before its directory': (/** @type {string} */ root) => unlinkSync(join(root, 'was/x.md')),
+    'after was was written': (/** @type {string} */ root) => {
+      rmSync(join(root, 'was'), { recursive: true });
+      writeFileSync(join(root, 'was'), NEW.was);
+    },
+    'after flat.md/x.md was written': (/** @type {string} */ root) => {
+      rmSync(join(root, 'flat.md'));
+      mkdirSync(join(root, 'flat.md'));
+      writeFileSync(join(root, 'flat.md/x.md'), NEW['flat.md/x.md']);
+    },
+  };
+  for (const [name, cut] of Object.entries(CUTS)) {
+    await t.test(name, () => {
+      const { root, commit } = backlog();
+      cut(root);
+      assert.deepEqual(follow(root, commit, files), []);
+      assert.equal(text(root, 'was'), 'w\n');
+      assert.equal(text(root, 'flat.md/x.md'), 'f\n');
+    });
+  }
 });
 
 test('follow: a path of given gets its text and its mode, with no read of the commit; no mode gives the mode of a new file', () => {
