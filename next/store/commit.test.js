@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs, { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import fs, { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { syncBuiltinESMExports } from 'module';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -18,13 +18,20 @@ import { commitPaths, commitTexts } from './commit.js';
  */
 function backlog() {
   const root = mkTempDir('bl-commit-');
+  cpSync(BUILT, root, { recursive: true });
+  return root;
+}
+
+/** The repo that `backlog` copies, built once. */
+const BUILT = (() => {
+  const root = mkTempDir('bl-commit-built-');
   initRepo(root);
   writeFileSync(join(root, 'a.md'), 'a\n');
   writeFileSync(join(root, 'b.md'), 'b\n');
   git(root, 'add', '.');
   git(root, 'commit', '-q', '-m', 'init');
   return root;
-}
+})();
 
 /**
  * The repo's `git status --porcelain` lines, sorted. The branch line goes

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'fs';
+import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { execFileSync, spawn } from 'child_process';
 import { once } from 'events';
@@ -27,6 +27,7 @@ import { waitUntil } from '../test/helpers/wait-until.js';
 import { inBox } from '../lib/command-history.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
 import { LOCK_FILE } from '../lib/lock.js';
 import { parseDocument } from './document.js';
 import { taskList } from './task-list.js';
@@ -72,9 +73,12 @@ const storyFiles = (dir, title) => ({
   [`${dir}/log.jsonl`]: '{"at":"2026-11-14T13:08:57Z","event":"created","by":"operator"}\n',
 });
 
+/** The home of each backlog that `backlog` built, by its files: each call works on a copy. */
+const BUILT = new Map();
+
 /**
  * A backlog git repo with the type story, the items S-1 and S-2, and `files`,
- * all committed.
+ * all committed. Each set of files is built once; each call gets a copy of its own.
  * @param {Record<string, string|null>} [files]  path under the backlog → text; null leaves the file out
  */
 function backlog(files = {}) {
@@ -88,17 +92,23 @@ function backlog(files = {}) {
     'notes.md': 'notes\n',
     ...files,
   };
-  const dirs = fixture(
-    Object.fromEntries(
-      Object.entries(all)
-        .filter(([, text]) => text !== null)
-        .map(([path, text]) => [`backlog/${path}`, text]),
-    ),
-  );
-  initRepo(dirs.backlogDir);
-  git(dirs.backlogDir, 'add', '.');
-  git(dirs.backlogDir, 'commit', '-q', '-m', 'init');
-  return storeContext(dirs);
+  const key = JSON.stringify(all);
+  if (!BUILT.has(key)) {
+    const dirs = fixture(
+      Object.fromEntries(
+        Object.entries(all)
+          .filter(([, text]) => text !== null)
+          .map(([path, text]) => [`backlog/${path}`, text]),
+      ),
+    );
+    initRepo(dirs.backlogDir);
+    git(dirs.backlogDir, 'add', '.');
+    git(dirs.backlogDir, 'commit', '-q', '-m', 'init');
+    BUILT.set(key, dirs.home);
+  }
+  const home = mkTempDir('bl-write-');
+  cpSync(BUILT.get(key), home, { recursive: true, verbatimSymlinks: true });
+  return storeContext({ home, backlogDir: join(home, 'backlog'), operatorDir: join(home, '.config', 'bl') });
 }
 
 const read = (ctx, path) => readFileSync(join(ctx.backlogDir, path), 'utf8');
