@@ -340,14 +340,13 @@ test('a read process that meets the listing view of another read process waits w
 });
 
 for (const outcome of ['commit', 'fail']) {
-  test(`a listing view that is made in the middle of a store write of another session waits for the backlog lock: its graph files and directories are of one state, ${outcome === 'commit' ? 'after the commit' : 'before a write that fails and puts its files back'}`, async (t) => {
+  test(`a listing view that is made in the middle of a store write of another session waits for the backlog lock: its graph files and directories are of one state, ${outcome === 'commit' ? 'after the commit' : 'after a write whose follow fails, which the view finishes'}`, async (t) => {
     const ctx = engineBacklog();
     await createItems(ctx, [
       { type: 'feature', state: OPEN },
       { type: 'story', state: OPEN },
     ]);
     const state = joined;
-    const before = state(ctx);
     const head = git(ctx.backlogDir, 'rev-parse', 'HEAD');
     const paused = join(ctx.backlogDir, '.bl', 'write-paused');
     const resume = join(ctx.backlogDir, '.bl', 'write-resume');
@@ -363,7 +362,8 @@ for (const outcome of ['commit', 'fail']) {
       if (existsSync(paused)) return true;
       if (ended) throw new Error(`the store write ended before its pause: ${write.read().stderr}`);
     }, 'the store write to pause');
-    // The write holds the lock, with S-2's directory and one of its two graph files written.
+    // The write holds the lock: main holds its commit, and the checkout S-2's directory and one of its
+    // two graph files.
     const waits = t.mock.method(console, 'error', () => {});
     const making = listingView(ctx);
     writeFileSync(resume, '');
@@ -374,14 +374,10 @@ for (const outcome of ['commit', 'fail']) {
     assert.match(waits.mock.calls[0].arguments[0], new RegExp(`${write.child.pid}`));
     // The view freed the lock before a caller reads any file of an item.
     assert.equal(holderOf(join(ctx.backlogDir, LOCK_FILE)), null);
+    // A follow that failed is finished by the view's take of the lock.
     assert.deepEqual(state(view), state(ctx));
-    if (outcome === 'commit') {
-      assert.deepEqual(state(view).items, ['F-1', 'S-1', 'S-2']);
-      assert.notEqual(git(ctx.backlogDir, 'rev-parse', 'HEAD'), head);
-    } else {
-      assert.deepEqual(state(view), before);
-      assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD'), head);
-    }
+    assert.deepEqual(state(view).items, ['F-1', 'S-1', 'S-2']);
+    assert.notEqual(git(ctx.backlogDir, 'rev-parse', 'HEAD'), head);
     assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
   });
 }
@@ -389,10 +385,10 @@ for (const outcome of ['commit', 'fail']) {
 /**
  * A backlog with F-1 and S-1, and a store write of this process (`lateStory`) that cannot make its
  * commit yet: the test holds the main sync lock as another process would, so the write waits for
- * it after it wrote its files. With `fail`, git's lock of `main` is there too, so the commit fails
- * when the write gets the main sync lock, and the write puts its files back. `start()` starts
- * the write and gives its end: `committed`, or the message of its error. `free()` frees the main
- * sync lock.
+ * it after its `fn` staged the write, and before it writes a file. With `fail`, git's lock of
+ * `main` is there too, so the commit fails when the write gets the main sync lock, and the write
+ * changes no file. `start()` starts the write and gives its end: `committed`, or the message of
+ * its error. `staged()` resolves when the write's `fn` has run. `free()` frees the main sync lock.
  */
 async function stalledWrite(/** @type {import('node:test').TestContext} */ t, /** @type {string} */ outcome) {
   const ctx = engineBacklog();
@@ -405,20 +401,24 @@ async function stalledWrite(/** @type {import('node:test').TestContext} */ t, /*
   const mainLock = join(ctx.backlogDir, '.git', 'refs', 'heads', 'main.lock');
   if (outcome === 'fail') writeFileSync(mainLock, '');
   t.after(() => rmSync(mainLock, { force: true }));
+  const ran = Promise.withResolvers();
   const start = () =>
-    storeWrite(ctx, { message: 'new: late' }, (w) => lateStory(ctx, w)).then(
+    storeWrite(ctx, { message: 'new: late' }, (w) => {
+      lateStory(ctx, w);
+      ran.resolve(undefined);
+    }).then(
       () => 'committed',
       (error) => String(error.message),
     );
-  /** Resolves when the write wrote its files: it then waits for the main sync lock. */
-  const written = () => waitUntil(() => itemDir(ctx, 'S-2') !== null, 'the store write to write its files');
-  return { ctx, start, written, free: sync.release, mainLock };
+  /** Resolves when the write's `fn` has run: the write then goes on to wait for the main sync lock. */
+  const staged = () => ran.promise;
+  return { ctx, start, staged, free: sync.release, mainLock };
 }
 
 /**
  * Assert that the view `making` is not made while the store write of `stalled` waits for its
  * commit, and that after the write's end the view holds the state that the write left: with the
- * new story after a commit, the state `before` after a write that put its files back.
+ * new story after a commit, the state `before` after a write whose commit failed.
  */
 async function assertViewAfterWrite(
   /** @type {Awaited<ReturnType<typeof stalledWrite>>} */ stalled,
@@ -449,11 +449,11 @@ async function assertViewAfterWrite(
 }
 
 for (const outcome of ['commit', 'fail']) {
-  test(`a listing view that is made while a store write of its own process waits for its commit waits for the end of that write: its graph files and directories are of one state, ${outcome === 'commit' ? 'after the commit' : 'before a write that fails and puts its files back'}`, async (t) => {
+  test(`a listing view that is made while a store write of its own process waits for its commit waits for the end of that write: its graph files and directories are of one state, ${outcome === 'commit' ? 'after the commit' : 'before a write whose commit fails'}`, async (t) => {
     const stalled = await stalledWrite(t, outcome);
     const before = joined(stalled.ctx);
     const write = stalled.start();
-    await stalled.written();
+    await stalled.staged();
     // The backlog lock lets this process take it again, in the middle of its own store write.
     await assertViewAfterWrite(stalled, outcome, listingView(stalled.ctx), write, before);
   });
@@ -467,7 +467,7 @@ test('a listing view that waits for the backlog lock while a store write of its 
   t.after(lock.release);
   t.mock.method(console, 'error', () => {});
   // Every lock wait of this process sleeps FILE_LOCK_POLL_MS, and each such sleep ends only after the
-  // store write wrote its files: so the view's wait for the backlog lock does.
+  // store write staged its write: so the view's wait for the backlog lock does.
   const written = Promise.withResolvers();
   replaceBuiltin(t, timers, 'setTimeout', (sleep, ms, ...rest) =>
     ms === FILE_LOCK_POLL_MS ? written.promise.then(() => sleep(ms, ...rest)) : sleep(ms, ...rest),
@@ -477,7 +477,7 @@ test('a listing view that waits for the backlog lock while a store write of its 
   // The write starts while the view waits for the lock, and takes the lock before the view does.
   const write = stalled.start();
   lock.release();
-  await stalled.written();
+  await stalled.staged();
   written.resolve(undefined);
   await assertViewAfterWrite(stalled, 'commit', making, write, before);
 });

@@ -6,7 +6,8 @@ import { setTimeout as delay } from 'timers/promises';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
-import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
+import { copyBacklog, createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
+import { spawnSyncFiles } from '../lib/child-stdio.js';
 import { withEnv } from '../test/helpers/env.js';
 import { assertPushHoldsNoBacklogLock } from '../test/helpers/fake-ssh.js';
 import {
@@ -28,7 +29,7 @@ import { LOCK_FILE } from '../lib/lock.js';
 import { parseDocument } from './document.js';
 import { taskList } from './task-list.js';
 import { attachEdge, listingView } from './graphs.js';
-import { backlogText, nextNumber } from './items.js';
+import { backlogText, itemDir, nextNumber } from './items.js';
 import { JOURNAL, readJournal, underBacklogLock } from './follow.js';
 import { pushIfAhead } from './sync.js';
 import { StoreCheckError, checkItem, checkStagedView, stagedView, storeWrite } from './write.js';
@@ -2210,4 +2211,46 @@ test('a write that touches no node of an unchanged graph does not read its file'
     storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Changed.')),
     { message: 'graphs/rank.json: type: must be array' },
   );
+});
+
+/** The child that makes a store write and ends itself with SIGKILL at a point of it. */
+const KILLED_WRITE = fileURLToPath(new URL('../test/helpers/paused-write-child.js', import.meta.url));
+
+test('after a SIGKILL at any point of a store write of two items and one more take of the backlog lock, main and the checkout hold the whole write or none of it', async (t) => {
+  const base = engineBacklog();
+  await createItems(base, [
+    { type: 'feature', state: DRAFT },
+    { type: 'story', state: DRAFT },
+  ]);
+  /** [the point of the kill, whether main holds the write after it] */
+  const POINTS = [
+    ['journal', false],
+    ['update-ref', false],
+    ['first-file', true],
+    ['second-file', true],
+  ];
+  for (const [point, whole] of POINTS) {
+    await t.test(point, async () => {
+      const ctx = copyBacklog(base);
+      const before = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+      const killed = spawnSyncFiles(process.execPath, [KILLED_WRITE, JSON.stringify(ctx.dirs), 'kill', point], {
+        encoding: 'utf8',
+      });
+      assert.equal(killed.signal, 'SIGKILL', killed.stderr);
+      await underBacklogLock(ctx.backlogDir, () => {});
+      assert.equal(git(ctx.backlogDir, 'rev-parse', whole ? 'HEAD~1' : 'HEAD'), before);
+      assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
+      assert.equal(existsSync(join(ctx.backlogDir, JOURNAL)), false);
+      const readNow = (/** @type {string} */ path) => backlogText(ctx, path);
+      for (const id of ['F-1', 'S-1']) {
+        const item = /** @type {any} */ (itemDir(ctx, id));
+        assert.deepEqual(
+          checkItem(ctx, item, readNow, readNow, () => true),
+          [],
+          id,
+        );
+        assert.equal(JSON.parse(read(ctx, `${item.path}/state.json`)).status, whole ? 'refined' : 'draft', id);
+      }
+    });
+  }
 });

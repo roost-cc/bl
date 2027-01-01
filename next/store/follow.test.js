@@ -9,7 +9,16 @@ import { git, initRepo } from '../test/helpers/git.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { finishJournal, follow, JOURNAL, readJournal, underBacklogLock, writeJournal } from './follow.js';
+import {
+  finishJournal,
+  follow,
+  JOURNAL,
+  journalAdd,
+  journalSettle,
+  readJournal,
+  underBacklogLock,
+  writeJournal,
+} from './follow.js';
 import { digest } from './signatures.js';
 
 /** The files of the old commit, and of the new one: `null` for none, `{ link }` for a link. */
@@ -159,6 +168,43 @@ test('follow: run again after it was cut short, it gives the end state of one ru
   for (const path of Object.keys(NOTED)) assert.equal(text(twice.root, path), text(once.root, path), path);
   assert.equal(existsSync(join(twice.root, 'gone')), existsSync(join(once.root, 'gone')));
   assert.deepEqual(staged(twice.root), staged(once.root));
+});
+
+test('follow: a path of given gets its text and its mode, with no read of the commit; no mode gives the mode of a new file', () => {
+  const { root, commit } = backlog();
+  writeFileSync(join(root, 'fresh'), '');
+  // The given texts differ from the commit's: only a follow that reads no text from git writes them.
+  const given = new Map([
+    ['a.md', { text: 'given a\n', mode: 0o600 }],
+    ['new/dir/c.sh', { text: 'given c\n', mode: undefined }],
+  ]);
+  assert.deepEqual(follow(root, commit, { 'a.md': NOTED['a.md'], 'new/dir/c.sh': null }, given), []);
+  assert.equal(text(root, 'a.md'), 'given a\n');
+  assert.equal(statSync(join(root, 'a.md')).mode & 0o777, 0o600);
+  assert.equal(text(root, 'new/dir/c.sh'), 'given c\n');
+  assert.equal(statSync(join(root, 'new/dir/c.sh')).mode & 0o777, statSync(join(root, 'fresh')).mode & 0o777);
+});
+
+test('journalAdd adds an entry at the end; journalSettle drops the entry of its commit and holds its paths with one warning each', async () => {
+  const { root, commit } = backlog();
+  const other = git(root, 'rev-parse', 'HEAD~1');
+  journalAdd(root, { commit: other, files: { 'b.md': null } });
+  journalAdd(root, { commit, files: { 'a.md': NOTED['a.md'] } });
+  assert.deepEqual(
+    readJournal(root).entries.map((entry) => entry.commit),
+    [other, commit],
+  );
+  writeFileSync(join(root, 'a.md'), 'hand\n');
+  const { chunks } = await stderrOfAsync(async () => journalSettle(root, commit, ['a.md']));
+  assert.deepEqual(readJournal(root), {
+    entries: [{ commit: other, files: { 'b.md': null } }],
+    held: { 'a.md': commit },
+  });
+  const warnings = chunks.join('').split('\n').filter(Boolean);
+  assert.equal(warnings.length, 1);
+  assert.ok(warnings[0].includes('a.md') && warnings[0].includes(commit), warnings[0]);
+  journalSettle(root, other, []);
+  assert.deepEqual(readJournal(root), { entries: [], held: { 'a.md': commit } });
 });
 
 test('readJournal reads back what writeJournal wrote, and an empty journal removes the file', () => {
