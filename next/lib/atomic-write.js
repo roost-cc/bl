@@ -128,17 +128,20 @@ function textOrNull(path, encoding = 'utf8') {
  * `<stats>` before the rename, as with `preserve`, but `path` itself is
  * not resolved: the caller took `<stats>` from the file it replaces.
  *
+ * With `{ mode: <number> }` the staging file takes the permission bits
+ * `<mode>` before the rename, whatever the umask gives it.
+ *
  * @param {string} backlogRoot
  * @param {string} path
  * @param {string | Buffer} text
  * @param {{ preserve?: boolean, exclusive?: boolean, unchanged?: string | Buffer,
- *   like?: import('fs').Stats }} [options]
+ *   like?: import('fs').Stats, mode?: number }} [options]
  */
 export function atomicWriteFile(
   backlogRoot,
   path,
   text,
-  { preserve = false, exclusive = false, unchanged = undefined, like = undefined } = {},
+  { preserve = false, exclusive = false, unchanged = undefined, like = undefined, mode = undefined } = {},
 ) {
   let st = like ?? null;
   if (preserve) {
@@ -184,6 +187,7 @@ export function atomicWriteFile(
         chownSync(tmp, st.uid, st.gid);
       }
     }
+    if (mode !== undefined) chmodSync(tmp, mode);
     _hooks.beforeRename?.(tmp);
     if (unchanged !== undefined) {
       const bytes = Buffer.isBuffer(unchanged);

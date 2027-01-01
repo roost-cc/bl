@@ -466,6 +466,18 @@ test('atomicWriteFile with unchanged bytes compares them byte for byte, and like
   }
 });
 
+test('atomicWriteFile with mode gives the staged file those permission bits before the rename', () => {
+  const { root, target } = backlog();
+  try {
+    _hooks.beforeRename = (tmp) => assert.equal(statSync(tmp).mode & 0o7777, 0o755, 'before the rename');
+    atomicWriteFile(root, target, '#!/bin/sh\n', { mode: 0o755 });
+    assert.equal(statSync(target).mode & 0o7777, 0o755);
+  } finally {
+    _hooks.beforeRename = null;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // The option paths over every target state: an existing
 // file, a live symlink, a dangling symlink (one hop and two) and a missing
 // file, each with `preserve`; and `unchanged` with the target as read, edited
