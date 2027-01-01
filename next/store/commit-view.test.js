@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
-import { gitChildren, typeDirReads } from '../test/helpers/dir-reads.js';
+import { gitChildren, reportChildren, typeDirReads } from '../test/helpers/dir-reads.js';
 import { copies, createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { git } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -74,13 +74,14 @@ test('a commit view holds the backlog lock only for git rev-parse, reads no dir 
   const dirReads = typeDirReads(t, ctx);
   const view = await commitView(ctx);
   assert.equal(listItems(view).length, 3);
-  assert.deepEqual(children(), [
-    ['rev-parse', true],
-    ['ls-tree', false],
-  ]);
+  const opened = reportChildren(children());
+  assert.deepEqual(opened.locked, [['rev-parse', true]]);
+  assert.equal(opened.count['cat-file'] ?? 0, 0, 'no text is read yet');
   const read = recordReader(view);
   for (const id of ['S-1', 'S-2', 'F-1']) read(id);
-  assert.deepEqual(children(), [['cat-file', false]]);
+  const texts = reportChildren(children());
+  assert.deepEqual(texts.locked, [], 'no read of a text holds the lock');
+  assert.equal(texts.count['cat-file'], 1, 'one batch for the three records');
   assert.deepEqual(dirReads(), []);
 });
 

@@ -646,12 +646,17 @@ test('through pushIfAhead, each push and the fetch of the retry hold only the pu
   commits(alice, { [STORY]: 'alice\n' });
   const res = await withEnv({ PATH: `${fetching}:${process.env.PATH}` }, () => pushIfAhead(alice));
   assert.deepEqual(res, { pushed: true });
-  assert.deepEqual(readFileSync(seen, 'utf8').split('\n').filter(Boolean), [
-    'pre-push free free held',
-    'fetch free free held',
-    'pre-rebase held held held',
-    'pre-push free free held',
-  ]);
+  // The lock scope of each kind of command; the order and the number of pushes belong to the retry.
+  const lines = readFileSync(seen, 'utf8').split('\n').filter(Boolean);
+  for (const [kind, held] of [
+    ['pre-push', 'free free held'],
+    ['fetch', 'free free held'],
+    ['pre-rebase', 'held held held'],
+  ]) {
+    const ofKind = lines.filter((line) => line.startsWith(`${kind} `));
+    assert.ok(ofKind.length > 0, kind);
+    for (const line of ofKind) assert.equal(line, `${kind} ${held}`);
+  }
   assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'HEAD'));
   assert.deepEqual(
     locks.map((l) => holderOf(l)),

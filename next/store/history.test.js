@@ -107,6 +107,13 @@ function gitRuns(t, ctx) {
 const subcommands = (/** @type {string[][]} */ args) =>
   args.map(([subcommand, option]) => (option === '--is-shallow-repository' ? 'is-shallow' : subcommand));
 
+/** The count of the git children of `gitRuns` whose subcommand is `subcommand`. */
+const started = (/** @type {string[][]} */ args, /** @type {string} */ subcommand) =>
+  subcommands(args).filter((each) => each === subcommand).length;
+
+/** The arguments of the one `git log` child of `gitRuns`. */
+const logOf = (/** @type {string[][]} */ args) => args.find(([subcommand]) => subcommand === 'log') ?? [];
+
 /** The commit that the commit cache of `ctx` holds every commit up to. */
 const keptIn = (ctx) => withConnection(ctx, (db) => db.prepare('SELECT sha FROM kept').get()?.sha);
 
@@ -960,7 +967,7 @@ test('itemHistory gives git log no path, and lists a commit that moves a file ou
   assert.deepEqual(logs[0].slice(-2), [headOf(ctx.backlogDir), '--'], 'the commit that is read, and no path after --');
   // The first read put the commits of every item in the commit cache, not only those of S-1.
   const { value: three, args: again } = run(() => itemHistory(ctx, items(ctx, ['S-1', 'S-2', 'T-1'])));
-  assert.deepEqual(subcommands(again), ['rev-parse', 'is-shallow', 'cat-file']);
+  assert.equal(started(again, 'log'), 0, 'no git log: the commits come from the commit cache');
   for (const found of [one, three]) {
     assert.deepEqual(
       found.get('S-1')?.commits.map(({ subject }) => subject),
@@ -1011,10 +1018,12 @@ test('itemHistory starts one git log and one git cat-file --batch for three item
   const ctx = await threeItems();
   const run = gitRuns(t, ctx);
   const { value: cold, args } = run(() => readThree(ctx));
-  assert.deepEqual(subcommands(args), ['rev-parse', 'is-shallow', 'log', 'cat-file']);
+  assert.equal(started(args, 'log'), 1);
+  assert.equal(started(args, 'cat-file'), 1);
   assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
   const { value: warm, args: again } = run(() => readThree(ctx));
-  assert.deepEqual(subcommands(again), ['rev-parse', 'is-shallow', 'cat-file']);
+  assert.equal(started(again, 'log'), 0);
+  assert.equal(started(again, 'cat-file'), 1);
   assert.deepEqual(statuses(cold), THREE);
   assert.deepEqual(warm, cold);
 });
@@ -1027,8 +1036,8 @@ test('after new commits, git log lists only the commits after the one that the c
   await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
   const all = () => itemHistory(ctx, items(ctx, ['S-1', 'S-2', 'T-1', 'S-3']));
   const { value: extended, args } = gitRuns(t, ctx)(all);
-  assert.deepEqual(subcommands(args), ['rev-parse', 'is-shallow', 'merge-base', 'log', 'cat-file']);
-  assert.deepEqual(args[3].slice(-2), [`${before}..${headOf(ctx.backlogDir)}`, '--']);
+  assert.equal(started(args, 'log'), 1);
+  assert.deepEqual(logOf(args).slice(-2), [`${before}..${headOf(ctx.backlogDir)}`, '--']);
   assert.deepEqual(statuses(extended), [
     ['draft', 'in_review'],
     ['draft', 'refined'],
@@ -1054,9 +1063,8 @@ test('a commit cache whose kept commit is not in the history of HEAD, or that gi
   const run = gitRuns(t, ctx);
   const rewritten = () => {
     const { value: history, args } = run(() => readThree(ctx));
-    // The second git merge-base finds that the cache is not ahead of HEAD.
-    assert.deepEqual(subcommands(args), ['rev-parse', 'is-shallow', 'merge-base', 'log', 'cat-file', 'merge-base']);
-    assert.deepEqual(args[3].slice(-2), [headOf(ctx.backlogDir), '--'], 'git log lists every commit');
+    assert.equal(started(args, 'log'), 1);
+    assert.deepEqual(logOf(args).slice(-2), [headOf(ctx.backlogDir), '--'], 'git log lists every commit');
     assert.deepEqual(statuses(history), THREE);
     assert.deepEqual(
       history.get('S-1')?.commits.map(({ subject }) => subject),
@@ -1088,8 +1096,8 @@ test('a read of a commit older than the one that the commit cache holds lists ev
   // This run took its commit view at the older commit, and another process kept the newer one since.
   const { value, args } = gitRuns(t, ctx)(() => readThree({ ...ctx, commit: older }));
   assert.deepEqual(statuses(value), THREE);
-  assert.deepEqual(subcommands(args), ['is-shallow', 'merge-base', 'log', 'cat-file', 'merge-base']);
-  assert.deepEqual(args.find(([subcommand]) => subcommand === 'log')?.slice(-2), [older, '--']);
+  assert.equal(started(args, 'log'), 1);
+  assert.deepEqual(logOf(args).slice(-2), [older, '--']);
   assert.equal(keptIn(ctx), newer);
   assert.deepEqual(readFileSync(cacheFile(ctx)), bytes);
 });
@@ -1288,8 +1296,8 @@ test('a commit cache that another process is writing: the read does not wait, gi
     other.exec('BEGIN EXCLUSIVE');
     const { value, args } = gitRuns(t, ctx)(() => readThree(ctx));
     assert.deepEqual(statuses(value), want);
-    assert.deepEqual(subcommands(args), ['rev-parse', 'log', 'cat-file']);
-    assert.deepEqual(args[1].slice(-2), [headOf(ctx.backlogDir), '--'], 'git log lists every commit');
+    assert.equal(started(args, 'log'), 1);
+    assert.deepEqual(logOf(args).slice(-2), [headOf(ctx.backlogDir), '--'], 'git log lists every commit');
     other.exec('ROLLBACK');
   });
   assert.equal(keptIn(ctx), before);

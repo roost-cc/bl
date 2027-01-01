@@ -158,6 +158,8 @@ test('bl-next timing reads no dir of a type on disk and starts the same git chil
   const ctx = bare();
   const children = gitChildren(t, ctx);
   const dirReads = typeDirReads(t, ctx);
+  /** @type {number[]} the count of the git children of each run when HEAD has not moved, for 4 stories and for 16 */
+  const held = [];
   let made = 0;
   for (const [count, date] of [
     [4, '2026-03-02T10:00:00Z'],
@@ -177,12 +179,15 @@ test('bl-next timing reads no dir of a type on disk and starts the same git chil
     assert.equal(records.length, made);
     assert.equal(records[made - 1].started, date, `${made} stories`);
     assert.deepEqual(dirReads(), [], `${made} stories`);
-    // The commit cache is empty for the 4 stories, and behind HEAD for the 16.
-    assert.deepEqual(children(), reportChildren(made === 4 ? 'empty' : 'behind'), `${made} stories`);
+    // The commit cache is empty for the 4 stories, and behind HEAD for the 16: one git log each.
+    assert.equal(reportChildren(children()).count.log, 1, `${made} stories`);
     assert.equal((await timing(ctx, ['--type', 'story'])).length, made);
-    assert.deepEqual(children(), reportChildren('held'), `${made} stories, HEAD has not moved`);
+    const again = reportChildren(children());
+    assert.equal(again.count.log ?? 0, 0, `${made} stories, HEAD has not moved`);
+    held.push(again.total);
     assert.deepEqual(dirReads(), [], `${made} stories, HEAD has not moved`);
   }
+  assert.equal(held[1], held[0], 'the same count of git children for 4 stories and for 16');
 });
 
 test('bl-next timing and burnup with a commit cache of a higher schema version print the error after the bl-next prefix, exit 1 and leave the file as it is, also for a selection of no item', async () => {

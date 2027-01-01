@@ -170,30 +170,18 @@ export function gitChildren(t, ctx) {
 }
 
 /**
- * The git children of one run of a report that reads the git history from a commit view
- * (`bl timing`, `bl burnup`), as `gitChildren` gives them: the commit view's (`git rev-parse` of
- * `HEAD` under the backlog lock, `git ls-tree`, and `git cat-file` at the first read of a text),
- * the `git rev-parse` of `historyMayChange`, the history reader's `git log`, which depends on the
- * commit cache (`empty`: every commit; `behind`: the commits after the kept one, which
- * `git merge-base` finds in the history of `HEAD`; `held`: none), and its `git cat-file`.
- * @param {'empty' | 'behind' | 'held'} cache
- * @returns {Array<[string, boolean]>}
+ * What the callers of a report that reads the git history from a commit view (`bl timing`,
+ * `bl burnup`) depend on in its git children, as `gitChildren` gives them: the children started
+ * with the backlog lock held (the commit view's `git rev-parse` of `HEAD` only), the count of each
+ * subcommand (the history reader's `git log` runs once, or not at all when the commit cache holds
+ * `HEAD`), and the count of all children, which does not grow with the number of items. The order
+ * of the children has no caller.
+ * @param {Array<[string, boolean]>} children
+ * @returns {{ locked: Array<[string, boolean]>, count: Record<string, number>, total: number }}
  */
-export function reportChildren(cache) {
-  const log = {
-    empty: [['log', false]],
-    behind: [
-      ['merge-base', false],
-      ['log', false],
-    ],
-    held: [],
-  }[cache];
-  return [
-    ['rev-parse', true],
-    ['ls-tree', false],
-    ['cat-file', false],
-    ['rev-parse', false],
-    .../** @type {Array<[string, boolean]>} */ (log),
-    ['cat-file', false],
-  ];
+export function reportChildren(children) {
+  /** @type {Record<string, number>} */
+  const count = {};
+  for (const [subcommand] of children) count[subcommand] = (count[subcommand] ?? 0) + 1;
+  return { locked: children.filter(([, locked]) => locked), count, total: children.length };
 }

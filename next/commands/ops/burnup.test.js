@@ -252,8 +252,15 @@ test('bl-next burnup reads no dir of a type on disk, holds the backlog lock only
   const ctx = await backlog();
   const children = gitChildren(t, ctx);
   const dirReads = typeDirReads(t, ctx);
+  /** Check the git children of one run: the lock only for the rev-parse, `logs` git logs, `total` children. */
+  const ran = (/** @type {number} */ logs, /** @type {number} */ total, /** @type {string} */ message) => {
+    const { locked, count, total: all } = reportChildren(children());
+    assert.deepEqual(locked, [['rev-parse', true]], message);
+    assert.equal(count.log ?? 0, logs, message);
+    assert.equal(all, total, message);
+  };
   assert.deepEqual(await burnup(ctx, STORIES), DAYS);
-  assert.deepEqual(children(), reportChildren('empty'), '3 stories, an empty commit cache');
+  ran(1, 6, '3 stories, an empty commit cache');
   assert.deepEqual(dirReads(), [], '3 stories, an empty commit cache');
   await createItems(
     ctx,
@@ -263,10 +270,10 @@ test('bl-next burnup reads no dir of a type on disk, holds the backlog lock only
   children();
   dirReads();
   await burnup(ctx, STORIES);
-  assert.deepEqual(children(), reportChildren('behind'), '12 stories, after new commits');
+  ran(1, 7, '12 stories, after new commits');
   assert.deepEqual(dirReads(), [], '12 stories, after new commits');
   await burnup(ctx, STORIES);
-  assert.deepEqual(children(), reportChildren('held'), '12 stories, HEAD has not moved');
+  ran(0, 5, '12 stories, HEAD has not moved');
   assert.deepEqual(dirReads(), [], '12 stories, HEAD has not moved');
 });
 

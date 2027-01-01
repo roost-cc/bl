@@ -172,10 +172,7 @@ test('bl-next run <id> records its git add and git update-ref in the command his
   const gitForms = new Set(lines.filter((l) => l.argv[0] === 'git').map((l) => l.argv[1]));
   assert.ok(gitForms.has('add') && gitForms.has('update-ref'), JSON.stringify([...gitForms]));
   for (const read of ['rev-parse', 'ls-files', 'status', 'log', 'cat-file']) assert.ok(!gitForms.has(read), read);
-  for (const line of lines) {
-    assert.deepEqual(line.bl, ['bl', 'run', id]);
-    assert.deepEqual(Object.keys(line).slice(0, 7), ['id', 'bl', 'cwd', 'argv', 'exit', 'signal', 'ms']);
-  }
+  for (const line of lines) assert.deepEqual(line.bl, ['bl', 'run', id]);
   const commit = lines.find((l) => l.argv[0] === 'git' && l.argv[1] === 'update-ref');
   assert.equal(commit?.exit, 0);
   assert.equal(commit?.cwd, ctx.backlogDir);

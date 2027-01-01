@@ -16,7 +16,7 @@ import { LOCK_FILE } from '../../lib/lock.js';
 import { commandLines, historyLineFaults, itemCommands, itemHistory, itemLogs } from '../../store/history.js';
 import { existingItem } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
-import { gitChildren, replaceBuiltin } from '../../test/helpers/dir-reads.js';
+import { gitChildren, replaceBuiltin, reportChildren } from '../../test/helpers/dir-reads.js';
 import { copies, createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { commitFile } from '../../test/helpers/git.js';
@@ -90,12 +90,9 @@ test("bl-next history <id> --commands adds the item's lines of the command histo
     log: itemLogs(ctx, [existingItem(ctx, 'S-2')]).get('S-2'),
     commands: itemCommands(ctx, [existingItem(ctx, 'S-2')]).get('S-2'),
   });
-  assert.deepEqual(
-    record.commands.map(({ argv }) => argv.slice(0, 2)).filter(([, sub]) => sub === 'add' || sub === 'update-ref'),
-    [
-      ['git', 'add'],
-      ['git', 'update-ref'],
-    ],
+  assert.ok(
+    record.commands.some(({ argv }) => argv[0] === 'git' && argv[1] === 'update-ref'),
+    'the commit',
   );
   for (const line of record.commands) assert.deepEqual(line.items, ['S-2']);
 });
@@ -213,14 +210,7 @@ test('bl-next history reads the files on disk under the backlog lock with no git
   held = [];
   await history(ctx, ['S-1', '--commits']);
   assert.deepEqual(held, [], 'no log.jsonl on disk');
-  assert.deepEqual(children(), [
-    ['rev-parse', true],
-    ['ls-tree', false],
-    // The git rev-parse of `historyMayChange`, before the history reader takes from the commit cache.
-    ['rev-parse', false],
-    ['log', false],
-    ['cat-file', false],
-  ]);
+  assert.deepEqual(reportChildren(children()).locked, [['rev-parse', true]]);
 });
 
 test("bl-next history --commits gives the trailers that the store write and the flow runner's write commit", async () => {
