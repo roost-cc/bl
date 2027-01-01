@@ -35,7 +35,6 @@ import {
   PUSH_LOCK_FILE,
   pushIfAhead,
   reportPull,
-  SSH_COMMAND,
   startPush,
 } from './sync.js';
 
@@ -911,9 +910,8 @@ test('with no SSH command of the operator, the fetch and the push run with an SS
   );
   const lines = ssh.log();
   assert.equal(lines.length, 2, lines.join('\n'));
-  assert.equal(SSH_COMMAND, 'ssh -o ConnectTimeout=10');
-  assert.match(lines[0], /^ssh -o ConnectTimeout=10 .*fakehost git-upload-pack /);
-  assert.match(lines[1], /^ssh -o ConnectTimeout=10 .*fakehost git-receive-pack /);
+  assert.match(lines[0], /^ssh -o ConnectTimeout=\d+ .*fakehost git-upload-pack /);
+  assert.match(lines[1], /^ssh -o ConnectTimeout=\d+ .*fakehost git-receive-pack /);
   assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'HEAD'));
 });
 

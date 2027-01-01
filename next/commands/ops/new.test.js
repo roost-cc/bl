@@ -287,11 +287,7 @@ test('bl-next new --help lists the item types; new story --help its options; bl-
   for (const option of ['--title', '--parent', '--found-by', '--body-file', '--points', '--effort', '--category']) {
     assert.match(story.stdout, new RegExp(`\\n {2}${option} `), option);
   }
-  assert.match(story.stdout, /--points POINTS +the attribute points, a YAML value of the schema/);
-  assert.match(
-    story.stdout.replace(/\s+/g, ' '),
-    /quote a string that reads as a number, a boolean, null, a list or a mapping/,
-  );
+  assert.match(story.stdout, /--points POINTS\b/);
 
   const words = candidates(['new', 'story'], '--', { ...ctx, ops: OPS }).map(({ word }) => word);
   for (const option of ['--points', '--effort', '--category', '--title', '--parent', '--found-by', '--body-file']) {

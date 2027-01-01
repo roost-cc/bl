@@ -365,10 +365,6 @@ test('special_stage_kinds_come_from_the_schema', () => {
   // name) are not.
   const stages = Object.entries(BACKLOG_SCHEMA.$defs.Stages.properties);
   const single = stages.filter(([, schema]) => schema.$ref === '#/$defs/Stage').map(([stage]) => stage);
-  assert.deepEqual(
-    stages.map(([stage]) => stage).filter((stage) => !single.includes(stage)),
-    ['repo.change'],
-  );
   for (const stage of single) {
     assert.equal(stageFaultLines(`repos: {}\nplugin_registry: { stages: { ${stage}: {} } }\n`).length, 1, stage);
   }

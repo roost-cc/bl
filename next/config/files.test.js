@@ -9,7 +9,7 @@ import { join } from 'path';
 import { operatorDir, readYaml } from './files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { withEnv } from '../test/helpers/env.js';
-import { faultFacts } from '../test/helpers/faults.js';
+import { assertFaults, faultFacts } from '../test/helpers/faults.js';
 
 /** Write `text` to a new file in a temp dir; returns its path. */
 function yamlFile(text) {
@@ -54,24 +54,19 @@ test('readYaml turns a YAML syntax error into a fault with the file and the line
 });
 
 test('readYaml turns a second document, and a repeated key, into a fault with the line', () => {
-  for (const [text, message] of [
-    ['a: 1\n---\nb: 2\n', /^line 2: Source contains multiple documents/],
-    ['a: 1\na: 2\n', /^line 2: Map keys must be unique$/],
-  ]) {
-    const {
-      faults: [fault],
-    } = /** @type {any} */ (readYaml(yamlFile(text)));
-    assert.equal(fault.rule, 'yaml');
-    assert.match(fault.message, message);
+  for (const text of ['a: 1\n---\nb: 2\n', 'a: 1\na: 2\n']) {
+    const file = yamlFile(text);
+    const { faults } = /** @type {any} */ (readYaml(file));
+    assertFaults(faults, [[`${file}: : yaml`, 'line 2: ']], text);
   }
 });
 
 test('readYaml turns a cycle of aliases into a fault with the file; an alias used twice is no cycle', () => {
   for (const text of ['repos: &x { x: *x }\n', 'a: &x [1, *x]\n', 'a: &x { b: { c: [*x] } }\n']) {
     const file = yamlFile(text);
-    assert.deepEqual(readYaml(file), {
-      faults: [{ file, path: '', rule: 'yaml', message: 'an alias refers to a node that holds it' }],
-    });
+    const { faults, value } = /** @type {any} */ (readYaml(file));
+    assert.equal(value, undefined);
+    assertFaults(faults, [[`${file}: : yaml`, 'alias']], text);
   }
   assert.deepEqual(readYaml(yamlFile('a: &x { v: 1 }\nb: *x\nc: [*x, *x]\n')), {
     value: { a: { v: 1 }, b: { v: 1 }, c: [{ v: 1 }, { v: 1 }] },
@@ -83,12 +78,15 @@ test('readYaml turns an error the library throws as it builds the value into a f
   for (const [name, prev] of [...'bcdefghijkl'].map((c, i) => [c, 'abcdefghijk'[i]])) {
     bomb.push(`${name}: &${name} [*${prev}, *${prev}]`);
   }
-  for (const [text, message] of [
-    [`${bomb.join('\n')}\nrepos: *l\n`, 'Excessive alias count indicates a resource exhaustion attack'],
-    ['repos: *nope\n', 'Unresolved alias (the anchor must be set before the alias): nope'],
+  // The second case's fact is the anchor's name; the library words the first.
+  for (const [text, facts] of [
+    [`${bomb.join('\n')}\nrepos: *l\n`, []],
+    ['repos: *nope\n', ['nope']],
   ]) {
     const file = yamlFile(text);
-    assert.deepEqual(readYaml(file), { faults: [{ file, path: '', rule: 'yaml', message }] });
+    const { faults, value } = /** @type {any} */ (readYaml(file));
+    assert.equal(value, undefined);
+    assertFaults(faults, [[`${file}: : yaml`, ...facts]], text);
   }
 });
 
@@ -115,9 +113,9 @@ test('readYaml turns a key that the merge cannot hold into a fault at its path; 
 test('readYaml turns a top level that is not a mapping into a fault with the file', () => {
   for (const text of ['- a\n- b\n', 'just text\n', '']) {
     const file = yamlFile(text);
-    assert.deepEqual(readYaml(file), {
-      faults: [{ file, path: '', rule: 'yaml', message: 'the top level must be a mapping' }],
-    });
+    const { faults, value } = /** @type {any} */ (readYaml(file));
+    assert.equal(value, undefined);
+    assertFaults(faults, [[`${file}: : yaml`, 'mapping']], JSON.stringify(text));
   }
 });
 

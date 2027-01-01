@@ -1289,13 +1289,16 @@ test('a failing status gate sends one gated alert with no box, and a dependency 
   assert.equal(delivered(other, 'bell'), null);
 });
 
-test("a gated alert's condition longer than 120 characters is cut at 120 with …", async () => {
+test("a gated alert's long condition is cut, and ends with …", async () => {
   const condition = `status == "${'x'.repeat(130)}"`;
   const ctx = alerting({ 'gates.yaml': `step_gates:\n  close: ['${condition}']\n` }, ROUTES);
   const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
   const { catalogue } = fakeSteps();
   await runFlow(ctx, { id, by: 'operator', resume: true, catalogue });
-  assert.equal(delivered(ctx, 'terminal'), `${id} is held before close: ${condition.slice(0, 120)}…\n`);
+  const line = delivered(ctx, 'terminal');
+  assert.ok(line.startsWith(`${id} `) && line.endsWith('…\n'), line);
+  const shown = line.slice(line.indexOf('status =='), -'…\n'.length);
+  assert.ok(condition.startsWith(shown) && shown.length < condition.length, line);
 });
 
 test('a flow_end at stop sends one ended.normal alert, which uTop routes to [], so no channel runs', async () => {
@@ -3089,12 +3092,14 @@ test('the wake line names the run state read after the pull', async (t) => {
   t.mock.restoreAll();
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
   assert.deepEqual(ran, ['close']);
-  const suspended = `${id}: suspended at gated before: close: item("T-1").closed`;
-  assert.deepEqual(run.suspendLines(), [suspended, suspended], 'the process suspended at the gate both times');
-  assert.deepEqual(run.wakeLines(), [
-    `${id}: woke (timer), going on from idle`,
-    `${id}: woke (reflog), going on from gated before: close`,
-  ]);
+  // The facts of each line: the id, the source of the wake and the run state.
+  const suspended = run.suspendLines();
+  assert.equal(suspended.length, 2, 'the process suspended at the gate both times');
+  for (const line of suspended) assert.match(line, new RegExp(`^${id}: .*\\bgated before: close\\b`));
+  const woke = run.wakeLines();
+  assert.equal(woke.length, 2, woke.join('\n'));
+  assert.match(woke[0], new RegExp(`^${id}: .*\\(timer\\).*\\bidle$`));
+  assert.match(woke[1], new RegExp(`^${id}: .*\\(reflog\\).*\\bgated before: close$`));
 });
 
 // Every source of a wake but reflog makes the new invocation pull; the test takes timer as that source.

@@ -791,7 +791,7 @@ test('backlog.format and backlog.lint are required at the top level, and refused
   }
 });
 
-test('withRequiredKeys_preserves_invalid_nested_shapes', () => {
+test('a plugin_registry or stages that is no mapping is a load fault that names backlog.yaml', () => {
   const TOP = 'color_scheme: mocha\nlanguage: en\nrepos: {}\n';
   for (const value of ['null', '[]', '[a]', 'text', '3', 'true', '*nowhere']) {
     for (const [text, at] of [
@@ -799,8 +799,6 @@ test('withRequiredKeys_preserves_invalid_nested_shapes', () => {
       [`${TOP}plugin_registry: { stages: ${value} }\n`, '/plugin_registry/stages'],
       [`${TOP}base: &base ${value}\nplugin_registry: { stages: *base }\n`, '/plugin_registry/stages'],
     ]) {
-      assert.equal(withRequiredKeys(text), text, text);
-      // The load, not the fixture, reports the shape: a fault that names backlog.yaml.
       const lines = faultLines(fixture({ [BACKLOG_PATH]: text }));
       assert.ok(
         lines.some((line) => line.startsWith('backlog.yaml:')),

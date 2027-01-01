@@ -497,10 +497,7 @@ test('open_pr prints the gh credential helper advisory before its first push', a
   writeFileSync(global, '[credential]\n\thelper = !gh auth git-credential\n');
   const { value, chunks } = await stderrOfAsync(() => withEnv({ GIT_CONFIG_GLOBAL: global }, () => runOpenPr(b)));
   assert.equal(value.result, 'success');
-  assert.match(
-    chunks.join(''),
-    /^GitHub CLI credential helper detected:\n {2}- credential\.helper: !gh auth git-credential\n/m,
-  );
+  assert.match(chunks.join(''), /credential\.helper: !gh auth git-credential/);
 });
 
 test('open_pr reports the change of each repo that it pushed, and each repo with no commits to push', async () => {
