@@ -85,17 +85,16 @@ const SEED_REPOS = [
 
 /**
  * A backlog of the uTop flow set whose `config/` holds the seed's files, but
- * those of `omit` (paths under `config/`) and those of the seed's flow set,
- * and whose `repos` map is `repos`.
+ * those of the seed's flow set, and whose `repos` map is `repos`.
  */
-const seedBacklog = (/** @type {string[]} */ omit = [], repos = SEED_REPOS) =>
+const seedBacklog = (repos = SEED_REPOS) =>
   engineBacklog(
     {},
     repos,
     { ...UTOP_STEPS, agent },
     Object.fromEntries(
       Object.entries(SEED_FILES)
-        .filter(([path]) => !omit.includes(path) && !ofSeedFlowSet(path))
+        .filter(([path]) => !ofSeedFlowSet(path))
         .map(([path, text]) => [`config/${path}`, text]),
     ),
   );
@@ -218,8 +217,13 @@ test('checkAgentBoxes gives no fault on the uTop flow set over the seed, and eac
   );
 });
 
-/** The prompts that `bl session` renders with an empty record and no session. */
-const SESSION_PROMPTS = ['agent.md', 'retro.md'];
+/**
+ * The prompts that `bl session` renders with an empty record and no session: the first arg of
+ * each `op: session` line of the seed's `commands.yaml`.
+ */
+const SESSION_PROMPTS = Object.values(parseYaml(SEED_FILES['commands.yaml']))
+  .filter((/** @type {any} */ command) => command.op === 'session' && command.args)
+  .map((/** @type {any} */ command) => command.args[0]);
 
 /** The open findings of the fixture record: one with a file, and one with none. */
 const OPEN_FINDINGS = [
@@ -700,7 +704,7 @@ function includedBy(/** @type {string} */ name) {
 // The rule for code names each repo of the work as public or private, by the `public` key of its
 // entry, and with no repo context names none.
 test('a seed prompt names each repo of its work as public or private, and with no repo names none', async () => {
-  const { config } = seedBacklog([], 'repos:\n  web: { public: true }\n  api: { public: false }\n');
+  const { config } = seedBacklog('repos:\n  web: { public: true }\n  api: { public: false }\n');
   const context = (/** @type {string} */ repo) => ({
     repo,
     repo_path: `/w/${repo}`,
