@@ -1,8 +1,9 @@
 // The mock of the `burnup` op: two stories, one of which a later commit refines, each counted as 1.
-import { createItems, engineBacklog } from '../helpers/engine-backlog.js';
+import { createItems } from '../helpers/engine-backlog.js';
+import { defaultBacklog } from './default-backlog.js';
 import { storeWrite } from '../../store/write.js';
 
-const ctx = engineBacklog();
+const ctx = defaultBacklog();
 const [id] = await createItems(ctx, [
   { type: 'story', state: { status: 'draft', run: 'idle' } },
   { type: 'story', state: { status: 'draft', run: 'idle' } },

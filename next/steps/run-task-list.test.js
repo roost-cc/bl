@@ -16,7 +16,7 @@ import { DOCUMENT } from '../store/document.js';
 import { existingItem } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
-import { engineBacklog } from '../test/helpers/engine-backlog.js';
+import { copies, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { git } from '../test/helpers/git.js';
 import { recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -30,14 +30,17 @@ const TASK = `dir: tasks\n${itemStatusLines('task')}sections:\n  - name: Task Li
 const script = (/** @type {string} */ label, /** @type {string[]} */ lines, box = ' ') =>
   [`- [${box}] ${label}`, '', `  ${FENCE}sh`, ...lines.map((l) => `  ${l}`), `  ${FENCE}`, ''].join('\n');
 
+/** A copy of its own of a backlog whose task type has the section `Task List`, built once. */
+const backlog = copies(() => engineBacklog({}, undefined, undefined, { 'config/items/task.yaml': TASK }));
+
 /**
  * A task whose `Task List` is `list`, the path of its document, and the step
- * context of its box `run_task`. `commits` holds the message of each
+ * context of its box `run_task`, in a copy of the backlog. `commits` holds the message of each
  * `ctx.commit`.
  * @param {string} list
  */
 async function taskWith(list) {
-  const ctx = engineBacklog({}, undefined, undefined, { 'config/items/task.yaml': TASK });
+  const ctx = backlog();
   const id = await storeWrite(ctx, { message: 'chore: task' }, (w) => {
     const created = w.create('task', 'Deploy', { state: { status: 'draft', run: 'idle' }, by: 'operator' });
     w.set(created, 'Task List', list);

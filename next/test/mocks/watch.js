@@ -4,10 +4,11 @@
 import { appendFileSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import { itemLockPath } from '../../lib/lock.js';
-import { createItems, engineBacklog } from '../helpers/engine-backlog.js';
+import { createItems } from '../helpers/engine-backlog.js';
+import { defaultBacklog } from './default-backlog.js';
 import { holdLock } from '../helpers/hold-lock.js';
 
-const ctx = engineBacklog();
+const ctx = defaultBacklog();
 const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'gated before: merge' } }]);
 const at = '2026-12-16T10:00:00.000Z';
 // The run of the lock holder: the newest record of the item names it.
