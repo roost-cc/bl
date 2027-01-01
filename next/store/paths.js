@@ -19,7 +19,6 @@ import { existsSync, statSync } from 'fs';
 import { join } from 'path';
 import { git } from '../lib/child.js';
 import { checkInside, existingItem, itemIdOfName, itemTypes, typeDir } from './items.js';
-import { parsePorcelainZ } from './sync.js';
 
 /** @typedef {import('./items.js').StoreContext} StoreContext */
 
@@ -27,7 +26,8 @@ import { parsePorcelainZ } from './sync.js';
 export class PathRefused extends Error {}
 
 /** Whether the backlog-relative `path` is `dir` or inside it. */
-const within = (path, dir) => path === dir || path.startsWith(`${dir}/`);
+export const within = (/** @type {string} */ path, /** @type {string} */ dir) =>
+  path === dir || path.startsWith(`${dir}/`);
 
 /**
  * Each of `paths` as a pathspec that git reads as the file or directory it
@@ -154,11 +154,21 @@ export function committablePaths(ctx, paths) {
  * @throws {Error} when git cannot list the files
  */
 export function pathsListed(root, paths, args) {
-  const files = gitList(root, ['ls-files', '-z', ...args, '--', ...literal(paths)])
-    .split('\0')
-    .filter(Boolean);
+  const files = gitPaths(root, ['ls-files', '-z', ...args, '--', ...literal(paths)]);
   return paths.filter((p) => files.some((f) => within(f, p)));
 }
+
+/**
+ * The paths of the `-z` listing of `git …args` in the backlog at `root`, each
+ * as git wrote it (`gitList`).
+ * @param {string} root
+ * @param {readonly string[]} args
+ * @throws {Error} when git fails
+ */
+export const gitPaths = (root, args) =>
+  gitList(root, args)
+    .split('\0')
+    .filter((p) => p.length > 0);
 
 /**
  * The output of `git …args`, a listing of files or a text, in the backlog at
@@ -198,6 +208,30 @@ export function markdownFiles(ctx, paths, { changed }) {
   const listed = changed ? parsePorcelainZ(out) : out.split('\0');
   const files = listed.filter((f) => f.endsWith('.md') && existsSync(join(ctx.backlogDir, f)) && inside(ctx, f));
   return [...new Set(files)].sort();
+}
+
+/**
+ * The paths of `git status --porcelain=v1 -z --untracked-files=all` output. A
+ * rename or a copy, in the index column or in the work-tree column, gives its
+ * source as the next field; both are returned.
+ * @param {string} out
+ * @returns {string[]}
+ */
+export function parsePorcelainZ(out) {
+  const fields = String(out ?? '')
+    .split('\0')
+    .filter((f) => f.length > 0);
+  const paths = [];
+  for (let i = 0; i < fields.length; i++) {
+    const f = fields[i];
+    const code = f.slice(0, 2);
+    paths.push(f.slice(3));
+    if (/[RC]/.test(code)) {
+      i += 1;
+      if (fields[i]) paths.push(fields[i]);
+    }
+  }
+  return paths;
 }
 
 /** Whether the backlog file `path` resolves, through its links, inside the backlog. */

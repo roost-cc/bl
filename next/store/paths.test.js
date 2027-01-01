@@ -11,7 +11,7 @@ import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { git } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { existingItem } from './items.js';
-import { committablePaths, markdownFiles, namedPaths, oldItemDirs } from './paths.js';
+import { committablePaths, markdownFiles, namedPaths, oldItemDirs, parsePorcelainZ } from './paths.js';
 
 /**
  * A committed backlog with a feature and a story, and `docs/` with two
@@ -316,4 +316,22 @@ test('markdownFiles with changed: true gives only the .md files that git status 
   ]);
   assert.deepEqual(markdownFiles(ctx, [featureDir], { changed: true }), [`${featureDir}/index.md`]);
   assert.deepEqual(markdownFiles(ctx, ['docs/c.txt'], { changed: true }), []);
+});
+
+test('parse_porcelain_z_reads_both_status_columns', async () => {
+  // A rename or a copy in either column takes its source from the next field.
+  for (const code of ['R ', ' R', 'C ', ' C', 'RM', 'CD']) {
+    assert.deepEqual(parsePorcelainZ(`${code} new.md\0old.md\0?? x.md\0`), ['new.md', 'old.md', 'x.md'], code);
+  }
+  for (const code of [' M', 'M ', 'A ', ' D', 'AM', '??', 'UU']) {
+    assert.deepEqual(parsePorcelainZ(`${code} a.md\0?? x.md\0`), ['a.md', 'x.md'], code);
+  }
+  // git gives a rename in the work-tree column for a moved file whose new path is intent-to-add.
+  const { ctx } = await backlog();
+  const root = ctx.backlogDir;
+  git(root, 'mv', 'docs/a.md', 'docs/new.md');
+  git(root, 'reset', '-q', '--', 'docs/a.md', 'docs/new.md');
+  git(root, 'add', '-N', 'docs/new.md');
+  assert.match(git(root, 'status', '--porcelain=v2'), /^2 \.R .* docs\/new\.md\tdocs\/a\.md$/m);
+  assert.deepEqual(markdownFiles(ctx, ['docs'], { changed: true }), ['docs/new.md']);
 });

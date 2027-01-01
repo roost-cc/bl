@@ -10,7 +10,8 @@
  * kill ends on the way leaves the entry, and the next take of the backlog lock
  * (`underBacklogLock`) finishes it before it does anything else.
  *
- * The follow of one file: a file that holds what the commit holds is done; a
+ * The follow takes the files that the commit removes first. The follow of one
+ * file: a file that holds what the commit holds gets the commit's mode and is done; a
  * file that holds the noted text (or is absent where the note is null) gets
  * the commit's text, or goes when the commit has no such file; any other file
  * holds an edit that is not bl's, and keeps it. A file is compared and written
@@ -25,7 +26,7 @@
  * another writer is alive.
  */
 
-import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, unlinkSync, mkdirSync } from 'fs';
+import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, unlinkSync, mkdirSync } from 'fs';
 import { dirname, join } from 'path';
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { describeExit, git, gitOut } from '../lib/child.js';
@@ -99,8 +100,9 @@ export function writeJournal(root, journal) {
 
 /**
  * The permission bits of the regular file `path` in `commit`, `null` when
- * `commit` has no entry there, or `undefined` for an entry that is not a
- * regular file (a link, a submodule or a directory).
+ * `commit` has no file there (no entry, or a directory, whose files are
+ * paths of their own), or `undefined` for another entry (a link or a
+ * submodule).
  * @param {string} root
  * @param {string} commit
  * @param {string} path
@@ -108,24 +110,44 @@ export function writeJournal(root, journal) {
  */
 function modeOf(root, commit, path) {
   const modes = modesOf(root, commit, [path]);
-  return modes.has(path) ? modes.get(path) : null;
+  if (!modes.has(path)) return null;
+  const mode = modes.get(path);
+  if (mode !== undefined) return mode;
+  return git(root, ['cat-file', '-t', `${commit}:${path}`]).stdout.trim() === 'tree' ? null : undefined;
 }
 
 /**
  * What the checkout of `root` holds at `path`: the bytes of a regular file,
  * null for nothing, or undefined for an entry of another kind (a directory or
- * a link), which the follow never replaces.
+ * a link, or a file where a directory of `path` goes), which the follow never
+ * replaces.
  * @param {string} root
  * @param {string} path
  * @returns {Buffer|null|undefined}
  */
 export function checkoutBytes(root, path) {
   const abs = join(root, path);
-  const st = lstatSync(abs, { throwIfNoEntry: false });
+  const st = entryAt(abs);
+  if (st === null) return undefined;
   if (st === undefined) return null;
   if (!st.isFile()) return undefined;
   checkInside({ backlogDir: root }, path);
   return readFileSync(abs);
+}
+
+/**
+ * The `lstat` of `abs`: undefined when nothing is there, null when a file
+ * stands where one of its directories goes (`ENOTDIR`).
+ * @param {string} abs
+ * @returns {import('fs').Stats|null|undefined}
+ */
+function entryAt(abs) {
+  try {
+    return lstatSync(abs, { throwIfNoEntry: false });
+  } catch (e) {
+    if (/** @type {NodeJS.ErrnoException} */ (e).code === 'ENOTDIR') return null;
+    throw e;
+  }
 }
 
 /** Whether two contents are the same: the same bytes, or both absent. */
@@ -140,10 +162,20 @@ export const same = (/** @type {Buffer|null} */ a, /** @type {Buffer|null} */ b)
  * @param {string} path
  */
 function settled(root, path) {
-  if (modeOf(root, 'HEAD', path) === null) return lstatSync(join(root, path), { throwIfNoEntry: false }) === undefined;
+  if (modeOf(root, 'HEAD', path) === null) return !entryAt(join(root, path));
   const r = git(root, ['diff', '--quiet', 'HEAD', '--', ...literal([path])]);
   if (r.status === 0 || r.status === 1) return r.status === 0;
   throw new Error(describeExit(r, `git diff --quiet HEAD -- ${path}`));
+}
+
+/**
+ * Give the file `abs` the permission bits `mode` when its executable bit is
+ * not the one of `mode`: git keeps no other bit of a file's mode.
+ * @param {string} abs
+ * @param {number} mode
+ */
+function syncMode(abs, mode) {
+  if (((lstatSync(abs).mode ^ mode) & 0o100) !== 0) chmodSync(abs, mode);
 }
 
 /** Remove the directory `dir` and each parent below `root` that this leaves empty. */
@@ -178,9 +210,14 @@ export function follow(root, commit, files, given = new Map()) {
   const done = [];
   /** @type {string[]} */
   const held = [];
-  for (const [path, noted] of Object.entries(files)) {
+  const planned = Object.entries(files).map(([path, noted]) => {
     const known = given.get(path);
-    const mode = known === undefined ? modeOf(root, commit, path) : known.mode;
+    return { path, noted, known, mode: known === undefined ? modeOf(root, commit, path) : known.mode };
+  });
+  // Removals first: a file that the commit removes may stand where a directory of an added file goes,
+  // and a directory that the commit empties where an added file goes.
+  planned.sort((a, b) => Number(a.mode !== null) - Number(b.mode !== null));
+  for (const { path, noted, known, mode } of planned) {
     const now = checkoutBytes(root, path);
     // An entry of another kind, in the commit or in the checkout, is held.
     if ((known === undefined && mode === undefined) || now === undefined) {
@@ -190,6 +227,8 @@ export function follow(root, commit, files, given = new Map()) {
     const target =
       known !== undefined ? Buffer.from(known.text, 'utf8') : mode === null ? null : committedBytes(root, path, commit);
     if (same(now, target)) {
+      // The same bytes: the file gets the commit's mode, as a write would give it.
+      if (now !== null && mode) syncMode(join(root, path), mode);
       done.push(path);
       continue;
     }
@@ -228,15 +267,17 @@ export function follow(root, commit, files, given = new Map()) {
  * @param {string} commit
  */
 function warnHeld(root, path, commit) {
-  const st = lstatSync(join(root, path), { throwIfNoEntry: false });
+  const st = entryAt(join(root, path));
   const why =
     modeOf(root, commit, path) === undefined
       ? `is not a regular file in commit ${commit}`
-      : st?.isDirectory()
-        ? 'is a directory in the checkout'
-        : st?.isSymbolicLink()
-          ? 'is a link in the checkout'
-          : 'holds an edit that bl did not make';
+      : st === null
+        ? 'is under a file of the checkout'
+        : st?.isDirectory()
+          ? 'is a directory in the checkout'
+          : st?.isSymbolicLink()
+            ? 'is a link in the checkout'
+            : 'holds an edit that bl did not make';
   warn(
     `${path} ${why}, so it did not follow commit ${commit}, and bl writes no change to it until ` +
       `it holds what HEAD holds; ${settleCommands(root, path)}`,
@@ -252,7 +293,7 @@ function warnHeld(root, path, commit) {
  */
 export function settleCommands(root, path) {
   const abs = join(root, path);
-  const st = lstatSync(abs, { throwIfNoEntry: false });
+  const st = entryAt(abs) ?? undefined;
   const remove = st === undefined ? [] : [`rm ${st.isDirectory() ? '-r ' : ''}-- ${shellWord(abs)}`];
   const inRoot = `git -C ${shellWord(root)}`;
   const drop =

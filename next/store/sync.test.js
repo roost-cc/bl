@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { setTimeout as delay } from 'timers/promises';
 import { BL_PUSH_PATH } from '../lib/child.js';
@@ -25,10 +25,8 @@ import { mkTempDir } from '../test/helpers/tempdir.js';
 import { waitUntil } from '../test/helpers/wait-until.js';
 import { commitTexts } from './commit.js';
 import { JOURNAL, underBacklogLock } from './follow.js';
-import { markdownFiles } from './paths.js';
 import {
   isNonFastForwardRejection,
-  parsePorcelainZ,
   pullBacklog,
   pushBacklog,
   PUSH_LOCK_FILE,
@@ -181,7 +179,8 @@ test('pullBacklog gives current when origin/main brings nothing, and touches not
 
 test('pullBacklog rebases local commits onto origin/main, the checkout follows, and an edit of a file that the pull does not change stays', async () => {
   const { alice, bob } = clones({ [STORY]: 'a\n', 'other.md': 'o\n', 'gone.md': 'g\n' });
-  writeFiles(bob, { [STORY]: 'bob\n', 'docs/bob.md': 'bob\n' });
+  // A name that starts with a space is the first path of git's listing.
+  writeFiles(bob, { [STORY]: 'bob\n', 'docs/bob.md': 'bob\n', ' lead.md': 'lead\n' });
   git(bob, 'rm', '-q', 'gone.md');
   pushes(bob, {});
   commits(alice, { 'alice.md': 'alice\n' });
@@ -196,6 +195,7 @@ test('pullBacklog rebases local commits onto origin/main, the checkout follows, 
   assert.equal(git(alice, 'log', '-1', '--format=%s'), 'alice');
   assert.equal(readFileSync(join(alice, STORY), 'utf8'), 'bob\n');
   assert.equal(readFileSync(join(alice, 'docs/bob.md'), 'utf8'), 'bob\n');
+  assert.equal(readFileSync(join(alice, ' lead.md'), 'utf8'), 'lead\n');
   assert.equal(existsSync(join(alice, 'gone.md')), false);
   // Only the edit that the pull did not touch shows, and the temporary worktree is gone.
   assert.deepEqual(checkoutState(alice), {
@@ -240,20 +240,53 @@ test('a pull whose rebase conflicts gives conflict with the paths, changes nothi
 });
 
 test('a pull that would change a file with an uncommitted edit, or add one where an untracked file is, gives conflict and keeps the file', async () => {
-  for (const [name, path] of [
-    ['an edited file', STORY],
-    ['an untracked file', 'new.md'],
+  for (const [name, path, edit] of [
+    ['an edited file', STORY, (/** @type {string} */ dir) => writeFileSync(join(dir, STORY), 'alice, uncommitted\n')],
+    ['an untracked file', 'new.md', (/** @type {string} */ dir) => writeFileSync(join(dir, 'new.md'), 'alice\n')],
+    [
+      'a deletion staged in the index only',
+      STORY,
+      (/** @type {string} */ dir) => git(dir, 'rm', '-q', '--cached', STORY),
+    ],
   ]) {
     const { alice, bob } = clones({ [STORY]: 'a\n' });
     pushes(bob, { [STORY]: 'bob\n', 'new.md': 'bob\n' });
-    writeFileSync(join(alice, path), 'alice, uncommitted\n');
+    /** @type {(dir: string) => void} */ (edit)(alice);
+    const text = readFileSync(join(alice, path), 'utf8');
     const start = checkoutState(alice);
     const { res } = await pull(alice);
     assert.equal(res.state, 'conflict', `${name}: ${res.message}`);
     assert.deepEqual(res.paths, [path], name);
     assert.deepEqual(checkoutState(alice), start, name);
-    assert.equal(readFileSync(join(alice, path), 'utf8'), 'alice, uncommitted\n', name);
+    assert.equal(readFileSync(join(alice, path), 'utf8'), text, name);
   }
+});
+
+test('a pull in which a file becomes a directory, a directory becomes a file, and a file gets only a new mode brings each path to the rebased commit', async () => {
+  const { alice, bob } = clones({ 'notes.md': 'n\n', 'd/x.md': 'x\n', 'run.sh': 'echo\n' });
+  git(bob, 'rm', '-q', '-r', 'notes.md', 'd');
+  writeFiles(bob, { 'notes.md/index.md': 'notes\n', d: 'd\n' });
+  chmodSync(join(bob, 'run.sh'), 0o755);
+  pushes(bob, {});
+  const { res, err } = await pull(alice);
+  assert.equal(res.state, 'pulled', res.message);
+  assert.equal(err, '');
+  assert.equal(readFileSync(join(alice, 'notes.md/index.md'), 'utf8'), 'notes\n');
+  assert.equal(readFileSync(join(alice, 'd'), 'utf8'), 'd\n');
+  assert.equal(statSync(join(alice, 'run.sh')).mode & 0o111, 0o111);
+  assert.equal(git(alice, 'status', '--porcelain', '--untracked-files=all'), '');
+  assert.equal(existsSync(join(alice, JOURNAL)), false);
+});
+
+test('a git child of a pull that fails before main moves gives failed, and changes nothing', async () => {
+  const { alice, bob } = clones({ [STORY]: 'a\n' });
+  pushes(bob, { [STORY]: 'bob\n' });
+  const start = checkoutState(alice);
+  const failing = gitBefore('diff', 'echo "fatal: injected" >&2; exit 128');
+  const { res } = await withEnv({ PATH: `${failing}:${process.env.PATH}` }, () => pull(alice));
+  assert.equal(res.state, 'failed');
+  assert.match(res.message, /injected/);
+  assert.deepEqual(checkoutState(alice), start);
 });
 
 test('SIGKILL of bl and its git children during the rebase of a pull leaves the checkout on main, and the next store write and pull go through', async () => {
@@ -824,23 +857,6 @@ test('pull_never_rebases_a_branch_other_than_main: pullBacklog and the push retr
       assert.equal(git(origin, 'rev-parse', 'main'), base, run.name);
     }
   }
-});
-
-test('parse_porcelain_z_reads_both_status_columns', async () => {
-  // A rename or a copy in either column takes its source from the next field.
-  for (const code of ['R ', ' R', 'C ', ' C', 'RM', 'CD']) {
-    assert.deepEqual(parsePorcelainZ(`${code} new.md\0old.md\0?? x.md\0`), ['new.md', 'old.md', 'x.md'], code);
-  }
-  for (const code of [' M', 'M ', 'A ', ' D', 'AM', '??', 'UU']) {
-    assert.deepEqual(parsePorcelainZ(`${code} a.md\0?? x.md\0`), ['a.md', 'x.md'], code);
-  }
-  // git gives a rename in the work-tree column for a moved file whose new path is intent-to-add.
-  const { alice } = clones({ 'docs/old.md': 'a text that git can match as renamed\n' });
-  git(alice, 'mv', 'docs/old.md', 'docs/new.md');
-  git(alice, 'reset', '-q', '--', 'docs/old.md', 'docs/new.md');
-  git(alice, 'add', '-N', 'docs/new.md');
-  assert.match(git(alice, 'status', '--porcelain=v2'), /^2 \.R .* docs\/new\.md\tdocs\/old\.md$/m);
-  assert.deepEqual(markdownFiles({ backlogDir: alice }, ['docs'], { changed: true }), ['docs/new.md']);
 });
 
 test('isNonFastForwardRejection: fetch first and non-fast-forward only', () => {

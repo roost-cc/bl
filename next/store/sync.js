@@ -57,8 +57,9 @@ import {
 import { recorderKeepDays } from '../lib/command-history.js';
 import { heldDescriptor, holderOf } from '../lib/kernel-lock.js';
 import { LOCK_DIR, LOCK_FILE } from '../lib/lock.js';
-import { checkedOutBranch, committedBytes } from './commit.js';
-import { checkoutBytes, followEntry, journalAdd, journalSettle, same, underBacklogLock } from './follow.js';
+import { checkedOutBranch } from './commit.js';
+import { checkoutBytes, followEntry, journalAdd, journalSettle, underBacklogLock } from './follow.js';
+import { gitList, gitPaths, parsePorcelainZ, within } from './paths.js';
 import { digest } from './signatures.js';
 import { LockWaitTimeout, withFileLock } from '../lib/lock-wait.js';
 import {
@@ -89,7 +90,7 @@ export const SSH_COMMAND = `ssh -o ConnectTimeout=${CONNECT_TIMEOUT_S}`;
 
 /**
  * The environment of every git child of this module: no credential prompt
- * waits, and `git rebase --continue` opens no editor. It is read at each call,
+ * waits, and no git child opens an editor. It is read at each call,
  * so it holds the environment of the moment.
  * @returns {NodeJS.ProcessEnv}
  */
@@ -253,8 +254,9 @@ function originBrings(root) {
  * checkout is on `main` and `origin/main` brings nothing, it gives `current`
  * with no lock. Else it rebases under the backlog lock and the main sync lock
  * (`pullLocked`), which read the branch and the count again. Gives
- * `no-remote` without a fetch. Never throws for a git failure of the pull
- * before `main` moves: each comes back as a state. The follow after `main`
+ * `no-remote` without a fetch. Never throws for a failure of the pull before
+ * `main` moves, of a git child or of a file read: each comes back as a state.
+ * The follow after `main`
  * moved throws when it fails (`followEntry`). The finish of a journal that a
  * killed `bl` left, under the backlog lock (`underBacklogLock`), throws for a
  * git failure of its follow, or when the main sync lock stays taken past its
@@ -280,9 +282,10 @@ export async function pullBacklog(root) {
  *    A rebase that stops gives `conflict` or `failed`, and the checkout, its
  *    index and `main` were never touched.
  * 2. For each path that differs between `main` and the rebased commit, it
- *    compares the checkout with `main`. An uncommitted edit, or a file where
- *    the pull adds one, gives `conflict` with those paths, and `main` does
- *    not move.
+ *    compares the checkout and its index with `main` (`pullReady`). An
+ *    uncommitted edit, or an untracked file where the pull adds one, gives
+ *    `conflict` with those paths, and `main` does not move. A git child or a
+ *    file read that fails up to here gives `failed`.
  * 3. It notes in the journal the rebased commit and, for each such path, the
  *    hash of what the checkout holds (`journalAdd`). Then it moves `main` with
  *    one `git update-ref`, and the checkout follows (`followEntry`).
@@ -306,6 +309,37 @@ function pullLocked(root) {
 
 /** @param {string} root @returns {BacklogPull} */
 function pullUndoable(root) {
+  /** @type {BacklogPull | { before: string, head: string, files: Record<string, string|null> }} */
+  let ready;
+  try {
+    ready = pullReady(root);
+  } catch (e) {
+    // A git child or a file read that fails before `main` moves changes nothing.
+    return { state: 'failed', message: /** @type {Error} */ (e).message };
+  }
+  if ('state' in ready) return ready;
+  const { before, head, files } = ready;
+  const moved = git(root, ['update-ref', '-m', 'bl pull', 'refs/heads/main', head, before]);
+  // An update-ref that failed, or that an interrupt ended, may still have moved `main`.
+  if (moved.status !== 0 && git(root, ['rev-parse', 'refs/heads/main']).stdout.trim() !== head) {
+    journalSettle(root, head, []);
+    return { state: 'failed', message: describeExit(moved, 'git update-ref') };
+  }
+  followEntry(root, head, files);
+  return { state: 'pulled', before, head };
+}
+
+/**
+ * Steps 1 and 2 of `pullLocked`, and the journal entry of step 3: gives
+ * `main` before the pull, the rebased commit and the journal's `files`, or the
+ * state that ends the pull. A path is edited when `git status` lists it, a
+ * path inside it or a directory that holds it: a change in the index or the
+ * work tree, of the bytes, the mode or the kind of entry, or an untracked
+ * file. Throws when a git child or a file read fails; `main` has not moved.
+ * @param {string} root
+ * @returns {BacklogPull | { before: string, head: string, files: Record<string, string|null> }}
+ */
+function pullReady(root) {
   const off = notOnMain(root);
   if (off) return off;
   if (!originBrings(root)) return { state: 'current' };
@@ -315,15 +349,9 @@ function pullUndoable(root) {
   const rebase = rebased(root);
   if (!('head' in rebase)) return rebase;
   const { head } = rebase;
-  /** @type {Record<string, string|null>} */
-  const files = {};
-  /** @type {string[]} */
-  const edited = [];
-  for (const path of changedPaths(root, before, head)) {
-    const now = checkoutBytes(root, path);
-    if (now === undefined || !same(now, committedBytes(root, path, before))) edited.push(path);
-    else files[path] = now === null ? null : digest(now);
-  }
+  const changed = gitPaths(root, ['diff', '--name-only', '-z', '--no-renames', before, head]);
+  const listed = parsePorcelainZ(gitList(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']));
+  const edited = changed.filter((path) => listed.some((p) => within(p, path) || within(path, p)));
   if (edited.length > 0) {
     return {
       state: 'conflict',
@@ -331,17 +359,16 @@ function pullUndoable(root) {
       message: 'your uncommitted backlog edits conflict with what was pulled',
     };
   }
+  /** @type {Record<string, string|null>} */
+  const files = {};
+  for (const path of changed) {
+    const now = checkoutBytes(root, path);
+    files[path] = now ? digest(now) : null;
+  }
   // An interrupt ended a step of the rebase or of the compare: `main` does not move.
   if (interruptKept()) return { state: 'failed', message: 'interrupted before main moved' };
   journalAdd(root, { commit: head, files });
-  const moved = git(root, ['update-ref', '-m', 'bl pull', 'refs/heads/main', head, before]);
-  // An update-ref that failed, or that an interrupt ended, may still have moved `main`.
-  if (moved.status !== 0 && git(root, ['rev-parse', 'refs/heads/main']).stdout.trim() !== head) {
-    journalSettle(root, head, []);
-    return { state: 'failed', message: describeExit(moved, 'git update-ref') };
-  }
-  followEntry(root, head, files);
-  return { state: 'pulled', before, head };
+  return { before, head, files };
 }
 
 /**
@@ -376,7 +403,7 @@ function rebased(root) {
     // `--no-update-refs`: no branch but the detached `HEAD` moves in the rebase.
     const r = git(dir, ['rebase', '--no-update-refs', 'origin/main']);
     if (r.status !== 0) {
-      const paths = conflictedPaths(dir);
+      const paths = gitPaths(dir, ['diff', '--name-only', '-z', '--diff-filter=U']);
       const message = describeExit(r, 'git rebase');
       return paths.length === 0 ? { state: 'failed', message } : { state: 'conflict', paths, message };
     }
@@ -387,49 +414,6 @@ function rebased(root) {
     rmSync(dir, { recursive: true, force: true });
   }
 }
-
-/**
- * The paths whose entry differs between the commits `a` and `b` of `root`,
- * each rename as a removal and an addition.
- * @param {string} root
- * @param {string} a
- * @param {string} b
- */
-const changedPaths = (root, a, b) => nulPaths(gitOut(root, ['diff', '--name-only', '-z', '--no-renames', a, b]));
-
-/** The paths of git's `-z` output `out`. */
-const nulPaths = (/** @type {unknown} */ out) =>
-  String(out ?? '')
-    .split('\0')
-    .filter((p) => p.length > 0);
-
-/**
- * The paths of `git status --porcelain=v1 -z --untracked-files=all` output. A
- * rename or a copy, in the index column or in the work-tree column, gives its
- * source as the next field; both are returned.
- * @param {string} out
- * @returns {string[]}
- */
-export function parsePorcelainZ(out) {
-  const fields = String(out ?? '')
-    .split('\0')
-    .filter((f) => f.length > 0);
-  const paths = [];
-  for (let i = 0; i < fields.length; i++) {
-    const f = fields[i];
-    const code = f.slice(0, 2);
-    paths.push(f.slice(3));
-    if (/[RC]/.test(code)) {
-      i += 1;
-      if (fields[i]) paths.push(fields[i]);
-    }
-  }
-  return paths;
-}
-
-/** The unmerged paths of the index of the worktree `dir`. */
-const conflictedPaths = (/** @type {string} */ dir) =>
-  nulPaths(git(dir, ['diff', '--name-only', '-z', '--diff-filter=U']).stdout);
 
 /**
  * Whether `git push`'s stderr says that origin's `main` moved past ours
