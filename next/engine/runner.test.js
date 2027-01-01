@@ -656,6 +656,31 @@ test('box_commits_when_another_writer_closes_one_failing_child: when another wri
   assert.ok(readFileSync(change, 'utf8').includes('Staged block.'));
 });
 
+test("box_rechecks_when_a_read_file_changed: a box that stages nothing does not commit when another item's state.json changed after its post-condition read it; it checks again on a new view", async () => {
+  // The second post-condition runs a command, which reads outside the view: it closes T-1 after the
+  // first one read T-1 open, and gives the same text when it runs again.
+  const predicates =
+    "repos: {}\nplugin_registry:\n  predicates:\n    close_task: 'cp ../done.json */T1-*/state.json'\n";
+  const ctx = engineBacklog(
+    {
+      'defined-steps.yaml': definedSteps(
+        (steps) => (steps.close.after = ['children("task").all(c, !c.closed)', 'predicates.close_task()']),
+      ),
+      'story.yaml': storyFlow((flow) => delete flow.statuses.done.gate),
+    },
+    predicates,
+  );
+  writeFileSync(join(ctx.backlogDir, '..', 'done.json'), `${JSON.stringify({ status: 'done', run: 'idle' })}\n`);
+  const { id } = await storyWithTask(ctx);
+  const { catalogue } = fakeSteps();
+  const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
+  // The first post-condition gives another result on the new view, so the box crashes.
+  assert.ok(crash instanceof FlowCrash, String(crash));
+  assert.equal(crash.cause?.code, 'ECHANGED');
+  assert.match(crash.cause.message, /T1-[^/]*\/state\.json/);
+  assert.equal(stateOf(ctx, id).status, 'implemented');
+});
+
 test('changes, bases and counters survive every later box commit, and a staged state replaces only the fields it gives', async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'refined', run: 'idle' });

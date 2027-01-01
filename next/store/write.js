@@ -73,7 +73,8 @@
  * `stagedView(ctx, fn)` runs `fn` on the same writer, runs the same check,
  * and gives a store context whose reads see what `fn` staged, without a lock
  * or a write. The flow runner reads a box's post-conditions and status
- * gates through it.
+ * gates through it, made on a read view (`readView` in `items.js`), and gives
+ * that view to the box's store write.
  *
  * Only this module writes backlog files: `next/test/store-writes.test.js`
  * fails when another module of `next/` imports `lib/atomic-write.js`, except
@@ -118,6 +119,7 @@ import {
 import { definitionFindings } from './definition-rules.js';
 import {
   backlogText,
+  changedReads,
   currentContext,
   idOf,
   idPrefixes,
@@ -596,18 +598,22 @@ export function checkItem(ctx, item, read, base, exists) {
 /**
  * Change backlog files in one store write, under the backlog lock:
  *
- * 1. call `fn(w, locked)`, whose operations stage changes; `locked` is `ctx` with the
- *    configuration that the files hold under the lock (`currentContext`), and
- *    the checks below read it too;
- * 2. check every item whose files changed, and the graph rules of every graph
+ * 1. when `ctx` is a read view (`readView`), compare its notes with the files
+ *    (`changedReads`), and fail with the code `ECHANGED` and the changed
+ *    `paths` before `fn` runs when a file changed since the view read it: the
+ *    caller decided on what it read, so it reads again and decides again;
+ * 2. call `fn(w, locked)`, whose operations stage changes; `locked` is `ctx` with the
+ *    configuration that the files hold under the lock (`currentContext`), with no
+ *    notes and no staged texts, and the checks below read it too;
+ * 3. check every item whose files changed, and the graph rules of every graph
  *    file that changed and of every graph entry that the write touched
  *    (`checkGraphs`), and throw a `StoreCheckError` when a check fails;
- * 3. refuse a changed path that is a link, and one that the journal holds:
+ * 4. refuse a changed path that is a link, and one that the journal holds:
  *    the checkout holds an edit there that did not follow an earlier commit;
- * 4. when a graph file changed, add the missing graph lines to
+ * 5. when a graph file changed, add the missing graph lines to
  *    `.gitattributes` with the other changed files, and name the merge
  *    driver in the clone's git config before the commit;
- * 5. build one commit of the staged texts: `message` (or, for a function,
+ * 6. build one commit of the staged texts: `message` (or, for a function,
  *    what it gives for `fn`'s result: a write that makes an item names the new
  *    id), then `trailers`,
  *    then one `Bl-Item: <id>` trailer for each item whose files changed and
@@ -615,19 +621,20 @@ export function checkItem(ctx, item, read, base, exists) {
  *    command history lines of its git children (`git hash-object`, `git
  *    update-ref`, the follow's `git reset` and the others) name those ids in
  *    `items` (`recordingFor`);
- * 6. add the journal entry of the commit, and move `main` to it;
- * 7. write each changed file (`follow`): a file keeps its mode, and a new
+ * 7. add the journal entry of the commit, and move `main` to it;
+ * 8. write each changed file (`follow`): a file keeps its mode, and a new
  *    file, with its new directories, gets the mode of a new file; then drop
  *    the entry, and warn for each held file;
- * 8. after the backlog lock is released and the write's entry in the
+ * 9. after the backlog lock is released and the write's entry in the
  *    in-process queue is done, start the detached push of the commit
  *    (`startPush`), and return without waiting for the push.
  *    A push that fails warns nobody: the commit stands,
  *    and the next push carries it. A write that made no commit starts no
  *    push.
  *
- * An error before step 6 moves `main` fails the write, and no checkout file
- * changed: an error that `fn` throws, a failed check, a refused path, a git
+ * An error before step 7 moves `main` fails the write, and no checkout file
+ * changed: a file that changed since a read view read it, an error that `fn`
+ * throws, a failed check, a refused path, a git
  * command that fails, and a `main` that another process moved while bl
  * committed. A commit whose outcome bl cannot know (`commitTexts` throws with
  * the code `EUNCERTAIN`: `main` may hold it) fails the write and keeps the
@@ -636,7 +643,7 @@ export function checkItem(ctx, item, read, base, exists) {
  * such as a full disk, throws an error that says that `main` holds the
  * commit and that the next bl command finishes the checkout; the entry stays.
  * A file that another writer changed after the write read it keeps that
- * change, and is held (step 7). A staged file whose text equals what the
+ * change, and is held (step 8). A staged file whose text equals what the
  * write first read is not written. When nothing changed, nothing is written
  * or committed. When the staged files hold what `HEAD` holds (the write undid
  * uncommitted edits), the files are written and nothing is committed.
@@ -670,7 +677,16 @@ export async function storeWrite(ctx, commit, fn) {
     if (outer.includes(root)) throw new Error(`a store write to ${root} cannot start inside another store write to it`);
     const run = (queues.get(root) ?? Promise.resolve()).then(() =>
       running.run([...outer, root], async () =>
-        underBacklogLock(ctx.backlogDir, async () => writeLocked(currentContext(ctx), commit, fn)),
+        underBacklogLock(ctx.backlogDir, async () => {
+          const changed = changedReads(ctx);
+          if (changed.length > 0) {
+            const error = new Error(`${changed.join(', ')} changed while bl ran; run it again`);
+            throw Object.assign(error, { code: 'ECHANGED', paths: changed });
+          }
+          // The write reads the files as they are: the view's notes and staged texts stay out of it.
+          const { reads, staged, ...locked } = currentContext(ctx);
+          return writeLocked(/** @type {C} */ (locked), commit, fn);
+        }),
       ),
     );
     const done = run.then(
@@ -693,10 +709,13 @@ export async function storeWrite(ctx, commit, fn) {
  * store write's check (`checkStaged`), so a staged write that breaks a rule
  * throws the `StoreCheckError` of the commit before a read of the view. It
  * takes no lock and writes nothing. `fn` runs again in the store write that
- * commits it, so it must stage the same changes from the same files: that
- * store write calls `checkStagedView` to find files that changed since, and
- * the caller decides what a change means (the runner's box commit makes a new
- * view and checks its conditions again).
+ * commits it, so it must stage the same changes from the same files. A
+ * staged view of a read view (`readView`) shares its notes: the writer reads
+ * the base of each staged file through `ctx`, so the notes cover the staged
+ * files too. A store write that gets the view then fails with `ECHANGED` when
+ * another writer changed one of them since, and the caller decides what a
+ * change means (the runner's box commit makes a new view and checks its
+ * conditions again).
  *
  * @template {StoreContext} C
  * @param {C} ctx
@@ -714,29 +733,7 @@ export function stagedView(ctx, fn) {
 }
 
 /**
- * Throw an error with code `ECHANGED` when a file that the staged view `view`
- * staged no longer holds the text that the view read from it (its `base`).
- * Then another writer changed the file after the view was made, and the store
- * write could commit other texts than the ones the view gave. Call it
- * in the `fn` of that store write, under the backlog lock. The error fails
- * the store write, which then makes no commit; the caller may make a new view
- * and try again.
- *
- * @param {StoreContext} ctx
- * @param {StoreContext} view
- */
-export function checkStagedView(ctx, view) {
-  const changed = [...(view.staged ?? [])].flatMap(([path, { base }]) =>
-    backlogText(ctx, path) === base ? [] : [path],
-  );
-  if (changed.length > 0) {
-    const error = new Error(`${changed.join(', ')} changed after the staged view read it`);
-    throw Object.assign(error, { code: 'ECHANGED' });
-  }
-}
-
-/**
- * Check the staged files `staged` of a store write as step 2 of `storeWrite`
+ * Check the staged files `staged` of a store write as step 3 of `storeWrite`
  * says, and throw a `StoreCheckError` when a check fails. It gives the
  * staged files that change (`changed`) and the ids that the graph checks
  * touched (`touched`).

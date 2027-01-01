@@ -29,10 +29,11 @@ import { LOCK_FILE } from '../lib/lock.js';
 import { parseDocument } from './document.js';
 import { taskList } from './task-list.js';
 import { attachEdge, listingView } from './graphs.js';
-import { backlogText, itemDir, nextNumber } from './items.js';
+import { backlogText, itemDir, nextNumber, readView } from './items.js';
 import { JOURNAL, readJournal, underBacklogLock } from './follow.js';
+import { digest } from './signatures.js';
 import { pushIfAhead } from './sync.js';
-import { StoreCheckError, checkItem, checkStagedView, stagedView, storeWrite } from './write.js';
+import { StoreCheckError, checkItem, stagedView, storeWrite } from './write.js';
 
 const STORY = [
   'dir: stories',
@@ -162,52 +163,54 @@ test('a staged view reads what its operations stage, and every other file as the
   assert.deepEqual(status(ctx), []);
 });
 
-test('checkStagedView fails a store write when another writer changed a file that the staged view staged, for every kind of staged file, and passes it otherwise', async () => {
-  /** @type {Array<[string, (w: any) => void, (w: any) => void]>} */
-  const cases = [
-    // [what, the view's staged writes, the other writer's write of the same file]
-    [
-      "the item's state.json",
-      (w) => w.state('S-1', { status: 'draft', run: 'idle', counters: { attempts: { value: 1 } } }),
-      (w) => w.state('S-1', { status: 'draft', run: 'idle', counters: { attempts: { value: 2 } } }),
-    ],
-    [
-      "another item's state.json",
-      (w) => w.state('S-2', { status: 'draft', run: 'idle', counters: { attempts: { value: 1 } } }),
-      (w) => w.state('S-2', { status: 'draft', run: 'idle', counters: { attempts: { value: 2 } } }),
-    ],
-    ['a document', (w) => w.set('S-1', 'Summary', 'Staged.'), (w) => w.set('S-1', 'Notes', 'Other.')],
-    [
-      'a log',
-      (w) => w.log('S-1', { at: '2026-12-09T00:00:00Z', event: 'created', by: 'view' }),
-      (w) => w.log('S-1', { at: '2026-12-09T00:00:01Z', event: 'created', by: 'other' }),
-    ],
-  ];
-  for (const [what, staged, other] of cases) {
-    const ctx = backlog();
-    const view = stagedView(ctx, staged);
-    await storeWrite(ctx, { message: 'other writer' }, other);
-    const before = head(ctx);
-    await assert.rejects(
-      storeWrite(ctx, { message: 'box' }, (w) => {
-        checkStagedView(ctx, view);
-        staged(w);
-      }),
-      { code: 'ECHANGED' },
-      what,
-    );
-    assert.equal(head(ctx), before, what);
-    // With no other writer, the same store write commits what the view gave.
-    const quiet = backlog();
-    const unchanged = stagedView(quiet, staged);
-    await storeWrite(quiet, { message: 'box' }, (w) => {
-      checkStagedView(quiet, unchanged);
-      staged(w);
-    });
-    for (const [path, { text }] of /** @type {Map<string, { text: string }>} */ (unchanged.staged)) {
-      assert.equal(read(quiet, path), text, what);
-    }
-  }
+test('a store write on a read view fails with ECHANGED and the paths before its callback runs when a noted file changed, and commits nothing', async () => {
+  const ctx = backlog();
+  const view = readView(ctx);
+  backlogText(view, S2);
+  backlogText(view, 'notes.md');
+  await storeWrite(ctx, { message: 'other writer' }, (w) => w.set('S-2', 'Notes', 'Other.'));
+  const before = head(ctx);
+  let ran = false;
+  await assert.rejects(
+    storeWrite(view, { message: 'box' }, (w) => {
+      ran = true;
+      w.set('S-1', 'Summary', 'Second.');
+    }),
+    (error) => {
+      assert.equal(error.code, 'ECHANGED');
+      assert.deepEqual(error.paths, [S2]);
+      assert.match(error.message, /stories\/S2-two\/index\.md changed while bl ran; run it again/);
+      return true;
+    },
+  );
+  assert.equal(ran, false);
+  assert.equal(head(ctx), before);
+  assert.deepEqual(status(ctx), []);
+});
+
+test('a store write on a read view whose notes hold commits, and its callback gets a context with no notes and no staged texts', async () => {
+  const ctx = backlog();
+  const view = stagedView(readView(ctx), (w) => w.set('S-1', 'Summary', 'Staged.'));
+  backlogText(view, S2);
+  await storeWrite(view, { message: 'box' }, (w, locked) => {
+    assert.equal(locked.reads, undefined);
+    assert.equal(locked.staged, undefined);
+    w.set('S-1', 'Summary', 'Staged.');
+  });
+  assert.deepEqual(changedIn(ctx, 'HEAD'), [S1]);
+  assert.equal(read(ctx, S1), doc('One').replace('First.', 'Staged.'));
+});
+
+test('a staged view of a read view notes the base of each file that it stages', async () => {
+  const ctx = backlog();
+  const view = stagedView(readView(ctx), (w) => w.set('S-1', 'Summary', 'Staged.'));
+  assert.deepEqual(view.reads?.get(S1), { size: Buffer.byteLength(doc('One')), hash: digest(doc('One')) });
+  // Another writer changes the staged file: the store write that gets the view refuses it.
+  await storeWrite(ctx, { message: 'other writer' }, (w) => w.set('S-1', 'Notes', 'Other.'));
+  await assert.rejects(
+    storeWrite(view, { message: 'box' }, (w) => w.set('S-1', 'Summary', 'Staged.')),
+    { code: 'ECHANGED', paths: [S1] },
+  );
 });
 
 test('a file that another writer changes before the follow keeps its text and is held: the write warns and gives its result, and a later write of the file fails until it holds what HEAD holds', async () => {

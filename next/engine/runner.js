@@ -85,17 +85,20 @@
  *      outcome does, so the run state may leave the box.
  *      Else, after `success`, the post-conditions, with the step's
  *      `ctx.snapshot`: a failing entry makes the outcome `failure`.
- *      The post-conditions read the staged view of the box's writes
- *      (`stagedView`): the item as the box's commit will leave it, with
- *      the stored status and run state;
+ *      The post-conditions read the box's read view (`readView`), a staged
+ *      view of the box's writes (`stagedView`) when it has any: the item as
+ *      the box's commit will leave it, with the stored status and run state;
  *   6. the arrow of the outcome, through any return nodes: a
  *      missing arrow commits an `outcome` entry and crashes; an arrow with a
  *      `status` makes the transition, unless the status is not in the arrow's
  *      derived `from` (the invocation stops) or the status gate fails (the
  *      invocation ends at `gated: <to>`, and the process suspends).
- *      The status gate reads the same staged view, so the wake, which
+ *      The status gate reads the same view, so the wake, which
  *      reads the committed record, reads what the first check read;
- *   7. one commit for the box: the step's staged writes, the status and the
+ *   7. one commit for the box, whose store write gets the view and fails
+ *      when a file that the view read changed since; then the box makes a new
+ *      view and checks its conditions again (`boxCommit`). The commit holds
+ *      the step's staged writes, the status and the
  *      run state that follows, `active: <next node>` with `host`, or at the end
  *      the end run state and a `flow_end`. It holds no `session`, so a session
  *      id lasts only while its box runs, or until a resume of an `idle` end at
@@ -174,12 +177,12 @@ import { repoContexts as itemRepoContexts, snapshot as takeSnapshot } from '../s
 import { TRAILER } from '../store/commit.js';
 import { JOURNAL, underBacklogLock } from '../store/follow.js';
 import { readState } from '../store/item-json.js';
-import { currentContext, existingItem } from '../store/items.js';
+import { currentContext, existingItem, readView } from '../store/items.js';
 import { LOG, lastState, readJsonl } from '../store/jsonl.js';
 import { record as readRecord } from '../store/record.js';
 import { pullBacklog, reportPull } from '../store/sync.js';
 import { refuseWork, statusOnDiskOf } from '../store/validate.js';
-import { checkStagedView, now, stagedView, storeWrite } from '../store/write.js';
+import { now, stagedView, storeWrite } from '../store/write.js';
 import { arrowsFrom, previousOf } from './arrows.js';
 import { bindConditions, closedRefusal, engineRecord, hasTerminal } from './conditions.js';
 import { outcomeFor, wayOn } from './continuation.js';
@@ -601,8 +604,10 @@ async function invoke(
    * @param {string} message
    * @param {string|null} box
    * @param {(w: Writer) => void | Promise<void>} fn
+   * @param {EngineContext} [view]  the read view (`readView`) that the commit's decision read,
+   *   whose notes the store write compares
    */
-  const flowCommit = async (message, box, fn) => {
+  const flowCommit = async (message, box, fn, view = ctx) => {
     /** @type {Record<string, unknown>[]} */
     const written = [];
     /** @param {'log'|'usage'} file */
@@ -610,7 +615,7 @@ async function invoke(
       if (other === id) written.push(entry);
       w[file](other, entry);
     };
-    await flowWrite(ctx, type, message, box, (w) => fn({ ...w, log: kept(w, 'log'), usage: kept(w, 'usage') }));
+    await flowWrite(view, type, message, box, (w) => fn({ ...w, log: kept(w, 'log'), usage: kept(w, 'usage') }));
     // The JSON round trip drops the fields that are undefined, as the file does.
     for (const entry of written) emit({ item_id: id, ...JSON.parse(JSON.stringify(entry)) });
   };
@@ -650,16 +655,17 @@ async function invoke(
   const setState = (w, status, run, extra = {}, staged = []) =>
     w.state(id, { status, run, ...extra, ...stageAll(w, staged) });
   /**
-   * The staged view of the step's writes `staged`: `ctx` whose
-   * reads give the files as the box's commit will leave them. Its `state.json`
-   * keeps the stored status, run state and `host`, which the runner owns.
+   * The read view (`readView`) of the step's writes `staged`: `ctx` whose
+   * reads give the files as the box's commit will leave them, and note each file that they read
+   * from disk. Its `state.json` keeps the stored status, run state and `host`, which the runner
+   * owns.
    * @param {Array<(w: Writer) => void>} staged
    * @returns {EngineContext}
    */
   const viewOf = (staged) =>
     staged.length === 0
-      ? ctx
-      : stagedView(ctx, (w) =>
+      ? readView(ctx)
+      : stagedView(readView(ctx), (w) =>
           w.state(id, { .../** @type {Record<string, unknown>} */ (readState(ctx, item)), ...stageAll(w, staged) }),
         );
   /**
@@ -921,7 +927,7 @@ async function invoke(
       const repos = repoContexts({ ...ctx, id });
       const before = takeSnapshot(repos);
       step = stepContext(box, record, staged, repos, before);
-      // The staged view, built once, at the first read after the step.
+      // The read view, built once, at the first read after the step.
       /** @type {EngineContext|undefined} */
       let staging;
       const view = () => (staging ??= viewOf(staged));
@@ -1033,12 +1039,13 @@ async function invoke(
       };
       /**
        * The box's one commit: its `flow_start` first when it has no commit of its own (`logStart`).
-       * When `checkStagedView` refuses the commit because another writer changed a file that the
-       * staged view staged, the box makes a new view and runs its condition checks again on it.
-       * That refusal comes before the store write commits. Every other error of the store write
-       * crashes the box. If each check gives the result it gave before, the box commits from the
-       * new view; else it crashes. A staged function that throws on the new view crashes the box
-       * too. So the box never commits a
+       * The store write gets the box's read view, when a condition check made one. When the store
+       * write refuses the commit with `ECHANGED` because another writer changed a file that the
+       * view read (a file that a condition read, or one that the step staged), the box makes a
+       * new view and runs its condition checks again on it. That refusal comes before the store
+       * write commits. Every other error of the store write crashes the box. If each check gives
+       * the result it gave before, the box commits from the new view; else it crashes. A staged
+       * function that throws on the new view crashes the box too. So the box never commits a
        * value that its conditions would judge differently. The staged texts that no condition
        * reads may differ from the ones the first view held: an agent's usage entry, for example,
        * gets a new `at` (`boxSession`, `next/steps/agent.js`).
@@ -1047,22 +1054,19 @@ async function invoke(
        */
       const boxCommit = async (message, fn) => {
         for (;;) {
-          /** @type {unknown} */
-          let refused;
           try {
-            await flowCommit(message, box, (w) => {
-              try {
-                if (staging !== undefined) checkStagedView(ctx, staging);
-              } catch (error) {
-                refused = error;
-                throw error;
-              }
-              logStart?.(w);
-              fn(w);
-            });
+            await flowCommit(
+              message,
+              box,
+              (w) => {
+                logStart?.(w);
+                fn(w);
+              },
+              staging,
+            );
             break;
           } catch (error) {
-            if (refused === undefined || error !== refused) throw error;
+            if (staging === undefined || /** @type {NodeJS.ErrnoException} */ (error).code !== 'ECHANGED') throw error;
             staging = viewOf(staged);
             for (const { again, result } of checks) if (entriesOf(await again(staging)) !== result) throw error;
           }
