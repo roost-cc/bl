@@ -53,6 +53,10 @@ export const JOURNAL = join('.bl', 'journal.json');
 /** A journal with no entry and no held path: the one that no file stands for. */
 const EMPTY = () => /** @type {Journal} */ ({ entries: [], held: {} });
 
+/** Whether `journal` has no entry and no held path. */
+const isEmpty = (/** @type {Journal} */ journal) =>
+  journal.entries.length === 0 && Object.keys(journal.held).length === 0;
+
 /**
  * The journal of the backlog `root`, empty when its file is not there. A file
  * that is not JSON or fails the journal's schema is an error that names the
@@ -82,7 +86,7 @@ export function readJournal(root) {
  */
 export function writeJournal(root, journal) {
   const path = join(root, JOURNAL);
-  if (journal.entries.length === 0 && Object.keys(journal.held).length === 0) {
+  if (isEmpty(journal)) {
     try {
       unlinkSync(path);
     } catch (e) {
@@ -254,7 +258,7 @@ function warnHeld(root, path, commit) {
 export async function finishJournal(root) {
   assertHeld(join(root, LOCK_FILE), 'the backlog lock', 'finishing the journal');
   const journal = readJournal(root);
-  if (journal.entries.length === 0 && Object.keys(journal.held).length === 0) return;
+  if (isEmpty(journal)) return;
   if (checkedOutBranch(root) === '') return;
   const finish = () => {
     const held = { ...journal.held };
