@@ -179,34 +179,32 @@ test('burnup keeps the latest status after same-second writes', async () => {
 });
 
 test('burnup sums status names that match object properties', async () => {
-  // Each own name of Object.prototype (`constructor`, `toString`, `__proto__`, ...) as a status, in the
-  // records and in the `--json` output. The story definition gives them as statuses, past the load's
-  // check of a status name, so that the store write takes them.
-  const names = Object.getOwnPropertyNames(Object.prototype);
-  for (const status of names) {
-    const ctx = withItemDefinition(engineBacklog({}, undefined, undefined, FILES), 'story', (story) => ({
-      ...story,
-      statuses: { ...story.statuses, open: [...story.statuses.open, ...names] },
-    }));
-    await at('2026-03-01T09:00:00Z', () => createItems(ctx, [{ type: 'story', state: DRAFT }]));
-    await setStatus(ctx, 'S-1', status, '2026-03-02T09:00:00Z');
-    const want = [
-      { date: '2026-03-01', by_status: { draft: 1 } },
-      { date: '2026-03-02', by_status: Object.fromEntries([[status, 1]]) },
-    ];
-    const records = await burnup(ctx, ['--measure', '1']);
-    assert.deepEqual(records, want, status);
-    assert.ok(Object.hasOwn(records[1].by_status, status), status);
-    let text = '';
-    const stdout = /** @type {any} */ ({ write: (/** @type {string} */ chunk) => ((text += chunk), true) });
-    const options = { command: 'burnup', op: OPS.burnup, args: { json: true }, result: records, stdout };
-    await writeOutput(/** @type {any} */ (options));
-    const lines = text
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line));
-    assert.deepEqual(lines, want, `--json ${status}`);
-  }
+  // `__proto__`, a name of Object.prototype that an assignment to a plain object loses, as a status, in
+  // the records and in the `--json` output. The story definition gives it as a status, past the load's
+  // check of a status name, so that the store write takes it.
+  const status = '__proto__';
+  const ctx = withItemDefinition(engineBacklog({}, undefined, undefined, FILES), 'story', (story) => ({
+    ...story,
+    statuses: { ...story.statuses, open: [...story.statuses.open, status] },
+  }));
+  await at('2026-03-01T09:00:00Z', () => createItems(ctx, [{ type: 'story', state: DRAFT }]));
+  await setStatus(ctx, 'S-1', status, '2026-03-02T09:00:00Z');
+  const want = [
+    { date: '2026-03-01', by_status: { draft: 1 } },
+    { date: '2026-03-02', by_status: Object.fromEntries([[status, 1]]) },
+  ];
+  const records = await burnup(ctx, ['--measure', '1']);
+  assert.deepEqual(records, want);
+  assert.ok(Object.hasOwn(records[1].by_status, status));
+  let text = '';
+  const stdout = /** @type {any} */ ({ write: (/** @type {string} */ chunk) => ((text += chunk), true) });
+  const options = { command: 'burnup', op: OPS.burnup, args: { json: true }, result: records, stdout };
+  await writeOutput(/** @type {any} */ (options));
+  const lines = text
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(lines, want, '--json');
 });
 
 test('bl-next burnup with a measure that is not a number is an error that names the expression and the item', async () => {

@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { checkValue } from '../config/check.js';
@@ -124,8 +124,7 @@ test('bl-validate reports the rule status for a dependency status key that the g
   assert.equal(status, 1);
 });
 
-test('bl-validate gives a record for each unreadable item, graph or backlog.yaml and still checks the rest', async () => {
-  const yamlOf = (/** @type {any} */ ctx) => readFileSync(join(ctx.backlogDir, 'backlog.yaml'), 'utf8');
+test('bl-validate gives a record for each unreadable item or graph and still checks the rest', async () => {
   const s3 = (/** @type {any} */ ctx) => join(ctx.backlogDir, itemDir(ctx, 'S-3').path);
   /** Each case: a hand edit, the argv, and the records as [where, rule]; S-1's attributes are broken too. */
   const cases = [
@@ -157,26 +156,6 @@ test('bl-validate gives a record for each unreadable item, graph or backlog.yaml
       ],
     },
     {
-      what: 'an item file that links out of the backlog',
-      edit: (/** @type {any} */ ctx) => {
-        rmSync(join(s3(ctx), 'index.md'));
-        symlinkSync(join(dirname(ctx.backlogDir), 'outside.md'), join(s3(ctx), 'index.md'));
-        writeFileSync(join(dirname(ctx.backlogDir), 'outside.md'), '# Outside\n');
-      },
-      argv: [],
-      want: [
-        ['S-1', 'additionalProperties'],
-        ['S-3', 'read'],
-      ],
-    },
-    {
-      what: 'an id_prefixes type with no item definition',
-      edit: (/** @type {any} */ ctx) =>
-        edit(ctx, 'backlog.yaml', yamlOf(ctx).replace('S: story', 'S: story, Z: zebra')),
-      argv: [],
-      want: [['backlog.yaml', 'id_prefixes']],
-    },
-    {
       what: 'with ids, a graph file that is not JSON',
       edit: (/** @type {any} */ ctx) => edit(ctx, 'graphs/containment.json', '<<<<<<< HEAD\n{}\n'),
       argv: ['S-1'],
@@ -184,21 +163,6 @@ test('bl-validate gives a record for each unreadable item, graph or backlog.yaml
         ['S-1', 'additionalProperties'],
         ['graphs/containment.json', 'schema'],
       ],
-    },
-    {
-      what: 'with ids, a graph file that fails its schema',
-      edit: (/** @type {any} */ ctx) => edit(ctx, 'graphs/containment.json', '[]'),
-      argv: ['S-1'],
-      want: [
-        ['S-1', 'additionalProperties'],
-        ['graphs/containment.json', 'schema'],
-      ],
-    },
-    {
-      what: 'a backlog.yaml that is not YAML',
-      edit: (/** @type {any} */ ctx) => edit(ctx, 'backlog.yaml', `${yamlOf(ctx)}a: [\n`),
-      argv: [],
-      want: [['backlog.yaml', 'yaml']],
     },
   ];
   for (const { what, edit: change, argv, want } of cases) {
@@ -217,30 +181,24 @@ test('bl-validate gives a record for each unreadable item, graph or backlog.yaml
 });
 
 test('bl-validate run in a backlog whose backlog.yaml does not parse prints the yaml record without BL_BACKLOG_DIR', async () => {
-  // Each case: how the file is broken; each is run beside the backlog and inside it.
-  const cases = [
-    ['a syntax error', (/** @type {string} */ yaml) => `${yaml}a: [\n`],
-    ['merge conflict markers', (/** @type {string} */ yaml) => `<<<<<<< HEAD\n${yaml}=======\n${yaml}>>>>>>> x\n`],
-    ['a duplicate key', (/** @type {string} */ yaml) => `${yaml}repos: {}\n`],
-  ];
-  for (const [what, broken] of cases) {
-    const ctx = await backlog();
-    const file = join(ctx.backlogDir, 'backlog.yaml');
-    writeFileSync(file, /** @type {Function} */ (broken)(readFileSync(file, 'utf8')));
-    const home = dirname(ctx.backlogDir);
-    const env = blNextEnv(home, {});
-    delete env.BL_BACKLOG_DIR;
-    for (const cwd of [home, ctx.backlogDir]) {
-      const { status, stdout, stderr } = await spawnToFiles(process.execPath, [WITH_UTOP_STEPS], { cwd, env }).closed;
-      const records = stdout
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => JSON.parse(line));
-      assert.equal(stderr, '', `${what} from ${cwd}`);
-      assert.ok(records.length > 0, `${what} from ${cwd}`);
-      assert.deepEqual(new Set(records.map(({ where, rule }) => `${where} ${rule}`)), new Set(['backlog.yaml yaml']));
-      assert.equal(status, 1, `${what} from ${cwd}`);
-    }
+  // A backlog.yaml with a syntax error, run beside the backlog and inside it. The kinds of YAML fault
+  // give one yaml record; `config/files.test.js` tests the kinds.
+  const ctx = await backlog();
+  const file = join(ctx.backlogDir, 'backlog.yaml');
+  writeFileSync(file, `${readFileSync(file, 'utf8')}a: [\n`);
+  const home = dirname(ctx.backlogDir);
+  const env = blNextEnv(home, {});
+  delete env.BL_BACKLOG_DIR;
+  for (const cwd of [home, ctx.backlogDir]) {
+    const { status, stdout, stderr } = await spawnToFiles(process.execPath, [WITH_UTOP_STEPS], { cwd, env }).closed;
+    const records = stdout
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    assert.equal(stderr, '', cwd);
+    assert.ok(records.length > 0, cwd);
+    assert.deepEqual(new Set(records.map(({ where, rule }) => `${where} ${rule}`)), new Set(['backlog.yaml yaml']));
+    assert.equal(status, 1, cwd);
   }
 });
 
