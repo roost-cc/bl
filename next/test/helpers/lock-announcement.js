@@ -85,3 +85,30 @@ export async function changeWhileWaiting(t, lockPath, run, change) {
   }
   return pending;
 }
+
+/**
+ * Hold the lock `lockPath` from this test until it ends, as another process would, and call
+ * `run`. Once the code that `run` runs announces its wait for the lock, move `Date.now` a day on,
+ * past every lock wait, so that its next try of the lock times out. `Date.now` is real again once
+ * `run` settles; stderr stays caught (`lockWaits(t).stderr()`) until the test ends.
+ * @template T
+ * @param {import('node:test').TestContext} t
+ * @param {string} lockPath
+ * @param {() => Promise<T>} run
+ * @returns {Promise<T>}  what the promise of `run` gives
+ */
+export async function pastLockWait(t, lockPath, run) {
+  const lock = holdLock(lockPath);
+  t.after(lock.release);
+  let skew = 0;
+  const now = Date.now;
+  const clock = t.mock.method(Date, 'now', () => now() + skew);
+  try {
+    const { pending, announced } = lockWaits(t).start(run);
+    await announced;
+    skew = 24 * 60 * 60 * 1000;
+    return await pending;
+  } finally {
+    clock.mock.restore();
+  }
+}

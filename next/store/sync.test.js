@@ -14,14 +14,14 @@ import { dirname, join } from 'path';
 import { BL_PUSH_PATH } from '../lib/child.js';
 import { holderOf } from '../lib/kernel-lock.js';
 import { LOCK_FILE } from '../lib/lock.js';
-import { LOCK_WAIT_MS, waitingForLock } from '../lib/lock-wait.js';
+import { waitingForLock } from '../lib/lock-wait.js';
 import { mainSyncLockPath } from '../lib/main-sync.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeSsh } from '../test/helpers/fake-ssh.js';
 import { cloneRepo, git, gitBefore, holdPushes, initRepo, REAL_GIT } from '../test/helpers/git.js';
 import { goFile } from '../test/helpers/go-file.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
-import { changeWhileWaiting, lockWaits } from '../test/helpers/lock-announcement.js';
+import { changeWhileWaiting, lockWaits, pastLockWait } from '../test/helpers/lock-announcement.js';
 import { stderrOf, stderrOfAsync } from '../test/helpers/streams.js';
 import { spawnToFiles, untilStderrHas } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -160,16 +160,7 @@ async function pullPastLockWait(t, lockOf) {
   writeFileSync(join(alice, STORY), 'alice, uncommitted\n');
   const start = checkoutState(alice);
   const lockPath = lockOf(alice);
-  const other = holdLock(lockPath);
-  t.after(() => other.release());
-  let skew = 0;
-  const now = Date.now;
-  t.mock.method(Date, 'now', () => now() + skew);
-  const { pending, announced } = lockWaits(t).start(() => pullBacklog(alice));
-  await announced;
-  skew = 24 * 60 * 60 * 1000;
-  const res = await pending;
-  t.mock.restoreAll();
+  const res = await pastLockWait(t, lockPath, () => pullBacklog(alice));
   return { alice, lockPath, res, start };
 }
 
@@ -522,28 +513,12 @@ test('a wait for the push lock that passes LOCK_WAIT_MS is a failed push: one wa
   const { origin, alice } = clones({ [STORY]: 'a\n' });
   const before = git(origin, 'rev-parse', 'main');
   commits(alice, { [STORY]: 'alice\n' });
-  const other = holdLock(join(alice, PUSH_LOCK_FILE));
-  t.after(() => other.release());
-  // Once the wait is announced, the clock jumps past the deadline, so the next try times out.
-  let skew = 0;
-  const now = Date.now;
-  t.mock.method(Date, 'now', () => now() + skew);
-  /** @type {string[]} */
-  const chunks = [];
-  t.mock.method(process.stderr, 'write', (/** @type {unknown} */ chunk) => {
-    chunks.push(String(chunk));
-    if (/Waiting for lock/.test(String(chunk))) skew = LOCK_WAIT_MS;
-    return true;
-  });
-  const res = await pushIfAhead(alice);
-  t.mock.restoreAll();
   const lock = join(alice, PUSH_LOCK_FILE);
+  const res = await pastLockWait(t, lock, () => pushIfAhead(alice));
   assert.deepEqual(res, { pushed: false, error: `timed out waiting for ${lock} (PID ${process.pid})` });
-  const warnings = chunks
-    .join('')
-    .split('\n')
-    .filter((l) => /not pushed/.test(l));
-  assert.equal(warnings.length, 1, chunks.join(''));
+  const stderr = lockWaits(t).stderr();
+  const warnings = stderr.split('\n').filter((l) => /not pushed/.test(l));
+  assert.equal(warnings.length, 1, stderr);
   assert.ok(warnings[0].includes(`backlog commit not pushed (timed out waiting for ${lock} (PID ${process.pid}))`));
   assert.equal(git(origin, 'rev-parse', 'main'), before, 'nothing pushed');
   assert.equal(git(alice, 'log', '-1', '--format=%s', 'main'), 'alice', 'the commit stays');
