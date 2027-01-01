@@ -11,11 +11,8 @@
 
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { delimiter, join } from 'path';
-import { fileURLToPath } from 'url';
 import { mkTempDir } from './tempdir.js';
-
-/** The module whose `waitForFileSync` the fake holds a `waitFor` with. */
-const WAIT_FOR_FILE = fileURLToPath(new URL('./wait-for-file.js', import.meta.url));
+import { WAIT_FOR_FILE } from './wait-for-file.js';
 
 /**
  * @typedef {object} FakeCall  one call of a fake agent

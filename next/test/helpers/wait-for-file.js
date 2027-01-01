@@ -6,6 +6,10 @@
  */
 
 import { existsSync } from 'fs';
+import { fileURLToPath } from 'url';
+
+/** This module's path, for a child program that `require`s it. */
+export const WAIT_FOR_FILE = fileURLToPath(import.meta.url);
 
 /** How long a child waits for its file at most, in ms. */
 export const WAIT_FOR_FILE_MS = 10_000;

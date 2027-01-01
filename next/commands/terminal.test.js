@@ -11,6 +11,7 @@ import { fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { blNextEnv, utopBacklog } from '../test/helpers/utop-backlog.js';
+import { WAIT_FOR_FILE } from '../test/helpers/wait-for-file.js';
 import { waitUntil } from '../test/helpers/wait-until.js';
 import { runInTerminal } from './terminal.js';
 
@@ -31,16 +32,13 @@ test("runInTerminal gives the program's exit status", async () => {
 /**
  * A program that handles SIGINT and SIGQUIT itself, as a REPL or an editor's shell-out does,
  * writes the file its second argument names, and exits with its first argument once the test
- * writes that file's go file (`goOf`). After about 10 s with no go file it exits 99.
+ * writes the go file that its third argument names (`goOf`). With no go file after
+ * `WAIT_FOR_FILE_MS` it exits 1. Its signal listeners keep a signal from ending it while it blocks.
  */
 const HANDLER = `for (const s of ['SIGINT', 'SIGQUIT']) process.on(s, () => {});
-const fs = require('fs');
-fs.writeFileSync(process.argv[3], '');
-let polls = 0;
-setInterval(() => {
-  if (fs.existsSync(process.argv[3] + '.go')) process.exit(Number(process.argv[2]));
-  if (++polls > 500) process.exit(99);
-}, 20);
+require('fs').writeFileSync(process.argv[3], '');
+require(${JSON.stringify(WAIT_FOR_FILE)}).waitForFileSync(process.argv[4], 20);
+process.exit(Number(process.argv[2]));
 `;
 
 /** The go file of the ready file `ready` of `HANDLER`. */
@@ -58,7 +56,7 @@ for (const [signal, group] of SIGNALS) {
     const program = join(mkTempDir('bl-terminal-'), 'program.js');
     writeFileSync(program, HANDLER);
     const line = (/** @type {number} */ code, /** @type {string} */ ready) =>
-      `'${process.execPath}' '${program}' ${code} '${ready}'`;
+      `'${process.execPath}' '${program}' ${code} '${ready}' '${goOf(ready)}'`;
     const ctx = utopBacklog({
       commands: `top: { op: shell, args: [${JSON.stringify(line(5, join(dirname(program), 'top')))}], help: x }\nedit: { op: edit, help: x }\n`,
     });
