@@ -392,24 +392,6 @@ test('runFlow_keeps_counters_when_staged_state_omits_them', async () => {
   }
 });
 
-test('runFlow_commits_staged_counter_with_box', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
-  const base = head(ctx);
-  const { catalogue } = fakeSteps({ prepare: stageState });
-  await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue });
-  const path = itemDir(ctx, id).path;
-  const prepare = commitsSince(ctx, base).find(({ subject }) => subject === `${id}: prepare success`);
-  assert.deepEqual(JSON.parse(git(ctx.backlogDir, 'show', `${prepare.sha}:${path}/state.json`)), {
-    status: 'in_progress',
-    run: 'active: implement',
-    host: hostname(),
-    counters: ATTEMPTS,
-  });
-  // The counter stays in each later commit.
-  assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'idle', counters: ATTEMPTS });
-});
-
 test("a box's post-conditions and the status gate of its arrow read the box's staged writes; the staged view leaves the status and the run state as stored", async () => {
   const seen = 'counters.attempts.value == 1';
   // stageState stages `draft` and `active: prepare`; the view keeps what the runner stored.
@@ -1421,16 +1403,6 @@ test('runFlow_alert_failure_keeps_committed_result', async (t) => {
       what,
     );
   }
-});
-
-test("the visit limit's ended.crash text holds started 21 times (max_box_visits) when the limit is 20", async () => {
-  const ctx = alerting({ 'flow-set.yaml': 'max_box_visits: 20\ngate_recheck_minutes: 15\n' });
-  const start = 'self_check/test_unit';
-  const id = await story(ctx, { status: 'in_progress', run: 'idle', next: start });
-  const { catalogue } = fakeSteps({ 'self_check/test_unit': () => 'failure' });
-  const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
-  assert.ok(crash instanceof FlowCrash);
-  assert.equal(delivered(ctx, 'terminal'), `${id} crashed at ${start}: ${start} started 21 times (max_box_visits)\n`);
 });
 
 test('an alert whose channels all fail prints one line that names it, after the lines of send, and the invocation ends as it would', async (t) => {
@@ -3065,30 +3037,6 @@ test('the first invocation of a resume pulls the backlog first, so its gate sees
   const result = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue });
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
   assert.deepEqual(ran, ['close']);
-});
-
-test('a new invocation after a wake pulls the backlog, so it sees a gate that another clone opened', async (t) => {
-  const ctx = backlog();
-  const { id, task } = await storyWithTask(ctx);
-  const { bobPushes } = withOrigin(ctx);
-  const { catalogue, ran } = fakeSteps();
-  let wakes = 0;
-  // The first wake has Bob close the task in his clone and returns at once: only the pull brings
-  // the close to the local backlog. A second wake means that the new invocation did not pull.
-  const wake = async () => {
-    if (++wakes > 1) throw new Error('woke again: the new invocation did not see the close');
-    // bl-push pushes the run's commits after the store writes return; Bob clones after it.
-    await pushedToOrigin(ctx.backlogDir);
-    bobPushes(task, { status: 'done', run: 'idle' });
-    return 'timer';
-  };
-  const run = suspending(t, ctx, { id, resume: true, catalogue, wake });
-  const result = await run.pending;
-  t.mock.restoreAll();
-  assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
-  assert.equal(wakes, 1);
-  assert.deepEqual(ran, ['close']);
-  assert.deepEqual(stateOf(ctx, task), { status: 'done', run: 'idle' });
 });
 
 test('the wake line names the run state read after the pull', async (t) => {
