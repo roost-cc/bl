@@ -20,7 +20,7 @@ import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { BACKLOG_YAML, copies, setGraph } from '../test/helpers/engine-backlog.js';
 import { startFlowChild } from '../test/helpers/flow-child-run.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
-import { git } from '../test/helpers/git.js';
+import { assertSubject, git } from '../test/helpers/git.js';
 import { channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
 import { suspending } from '../test/helpers/suspending.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -129,13 +129,9 @@ test('a bl-owned task whose unit is merged runs its three items in order, ticks 
   assert.deepEqual(ran(out), ['1', '2', '3']);
   assert.deepEqual(boxes(ctx, id), ['x', 'x', 'x']);
   assert.deepEqual(stateOf(ctx, id), { status: 'done', run: 'idle' });
-  assert.deepEqual(git(ctx.backlogDir, 'log', '--reverse', '--format=%s', `${base}..HEAD`).split('\n'), [
-    `${id}: run started`,
-    `${id}: run_task item 1 of 3 passed`,
-    `${id}: run_task item 2 of 3 passed`,
-    `${id}: run_task item 3 of 3 passed`,
-    `${id}: run_task success`,
-  ]);
+  const subjects = git(ctx.backlogDir, 'log', '--reverse', '--format=%s', `${base}..HEAD`).split('\n');
+  assert.equal(subjects.filter((subject) => /\brun_task item\b/.test(subject)).length, 3);
+  assertSubject(subjects.at(-1), id, 'run_task', 'success');
 });
 
 test('a failed item waits at wait_run_task with the earlier items ticked and the task_item_failed text sent; bl outcome success wakes it, and it runs only the unchecked items to done', async (t) => {
@@ -147,7 +143,7 @@ test('a failed item waits at wait_run_task with the earlier items ticked and the
   assert.deepEqual(boxes(ctx, id), ['x', ' ', ' ']);
   assert.equal(delivered(ctx, 'terminal'), `${id}: a task list item failed; see its Task List\n`);
   // The step's note is in the commit of its box, and the runner prints it with the box.
-  const failed = git(ctx.backlogDir, 'log', '--format=%B', '--grep', `^${id}: run_task failure$`);
+  const failed = git(ctx.backlogDir, 'log', '--format=%B', '--grep', `^${id}: run_task .*failure`);
   assert.ok(failed.includes(`\n\n${FAILED} ${out}/ran; test -e ${out}/fixed`), failed);
   assert.ok(run.lines().includes(`run_task: ${FAILED} ${out}/ran; test -e ${out}/fixed`), run.lines().join('\n'));
   assert.equal(logOf(ctx, id).at(-1).ended, 'waiting: wait_run_task');

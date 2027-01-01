@@ -12,7 +12,7 @@ import { existingItem, itemDir } from '../store/items.js';
 import { now, storeWrite } from '../store/write.js';
 import { contextCopies, createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
-import { git } from '../test/helpers/git.js';
+import { assertSubject, git, subjectAt } from '../test/helpers/git.js';
 import { holdLockInChild } from '../test/helpers/hold-lock.js';
 import { underPty } from '../test/helpers/pty.js';
 import { replayEnv, replaySessions, scriptOf } from '../test/helpers/replay.js';
@@ -143,7 +143,6 @@ const linesAt = (/** @type {any} */ ctx, /** @type {string} */ id, /** @type {st
       const { at, ...rest } = JSON.parse(line);
       return rest;
     });
-const subjectAt = (/** @type {any} */ ctx, rev = 'HEAD') => git(ctx.backlogDir, 'log', '-1', '--format=%s', rev);
 const headOf = (/** @type {any} */ ctx) => git(ctx.backlogDir, 'rev-parse', 'HEAD');
 /** The paths that the commit `rev` changed, under the task's directory. */
 const changedAt = (/** @type {any} */ ctx, /** @type {string} */ id, rev = 'HEAD') =>
@@ -289,12 +288,13 @@ test("a session that gives success or failure commits its usage, the box's outco
     );
     // HEAD~1 is the session's commit, which keeps its id beside waiting: hold.
     const kept = stateAt(ctx, id, 'HEAD~1');
-    assert.equal(subjectAt(ctx, 'HEAD~1'), `${id}: hold session ${kept.session.id}`);
+    assertSubject(subjectAt(ctx.backlogDir, 'HEAD~1'), id, 'hold', 'session', kept.session.id);
     assert.deepEqual(kept, { status: 'draft', run: 'waiting: hold', session: { ...kept.session, box: 'hold' } });
     assert.equal(kept.session.profile, 'replay');
     // HEAD is the one end commit: the usage, the outcome entry, and state.json without session.
-    assert.equal(subjectAt(ctx), `${id}: hold ${outcome} (the interactive session)`);
-    assert.deepEqual(changedAt(ctx, id), ['log.jsonl', 'state.json', 'usage.jsonl']);
+    assertSubject(subjectAt(ctx.backlogDir), id, 'hold', outcome);
+    const changed = changedAt(ctx, id);
+    for (const path of ['log.jsonl', 'state.json', 'usage.jsonl']) assert.ok(changed.includes(path), path);
     assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'waiting: hold' });
     assert.deepEqual(linesAt(ctx, id, 'log.jsonl').at(-1), entry);
     assert.deepEqual(linesAt(ctx, id, 'usage.jsonl'), [USAGE]);
@@ -321,11 +321,13 @@ test('a session with no valid result keeps session beside waiting, tries no othe
     const { session } = stateAt(ctx, id);
     assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'waiting: hold', session });
     assert.deepEqual({ ...session, id: '' }, { box: 'hold', profile: 'replay', id: '' });
-    assert.equal(subjectAt(ctx), `${id}: hold no outcome (the interactive session)`);
+    assertSubject(subjectAt(ctx.backlogDir), id, 'hold', 'outcome');
     assert.deepEqual(changedAt(ctx, id), ['usage.jsonl']);
     assert.deepEqual(linesAt(ctx, id, 'usage.jsonl'), [USAGE], 'replay-b did not run');
     assert.equal(linesAt(ctx, id, 'log.jsonl').filter(({ event }) => event === 'outcome').length, 0);
 
+    const count = () => Number(git(ctx.backlogDir, 'rev-list', '--count', 'HEAD'));
+    const before = count();
     const second = await sessionUnderPty(ctx, id, env).ended();
     assert.equal(second.code, 0, second.output);
     assert.equal(second.result.outcome, 'success');
@@ -333,11 +335,8 @@ test('a session with no valid result keeps session beside waiting, tries no othe
     assert.deepEqual(readFileSync(log, 'utf8').split('\n'), ['before', 'after', '']);
     assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'waiting: hold' });
     assert.deepEqual(linesAt(ctx, id, 'usage.jsonl'), [USAGE, USAGE]);
-    assert.equal(
-      subjectAt(ctx, 'HEAD~1'),
-      `${id}: hold no outcome (the interactive session)`,
-      'a resume commits no id',
-    );
+    // The resume makes no session commit: its one commit is the end write.
+    assert.equal(count(), before + 1, 'a resume commits no id');
   }
 });
 

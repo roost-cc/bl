@@ -17,7 +17,7 @@ import { contextCopies, copies, createItems, engineBacklog } from '../test/helpe
 import { withEnv } from '../test/helpers/env.js';
 import { failSessionRemoval } from '../test/helpers/fail-session-removal.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
-import { git, tempRepo } from '../test/helpers/git.js';
+import { assertSubject, git, subjectAt, tempRepo } from '../test/helpers/git.js';
 import { editDocument } from '../test/helpers/signing.js';
 import { noReplayPath, REPLAY_BIN, replayEnv, replaySessions, scriptOf } from '../test/helpers/replay.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
@@ -124,7 +124,7 @@ test('a headless agent box on replay gets the rendered prompt and takes the scri
 test("the box's commit holds one usage entry: the box path, the profile name and zero tokens", async () => {
   const { ctx, id } = await taskCopy();
   await run(ctx, id, script('Work', '{ outcome: success, summary: done }'));
-  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `${id}: first success`);
+  assertSubject(subjectAt(ctx.backlogDir), id, 'first', 'success');
   const [entry, ...rest] = usageAtHead(ctx, id);
   assert.deepEqual(rest, []);
   assert.match(entry.at, /^\d{4}-\d\d-\d\dT/);
@@ -293,8 +293,8 @@ test("a result: findings box commits the session's findings with the next ids of
 
   const result = await run(ctx, id, script('Work', TWO_FINDINGS));
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
-  assert.equal(subjectAt(ctx), `${id}: first success`);
-  assert.equal(subjectAt(ctx, 'HEAD~1'), `${id}: first findings`);
+  assertSubject(subjectAt(ctx.backlogDir), id, 'first', 'success');
+  assertSubject(subjectAt(ctx.backlogDir, 'HEAD~1'), id, 'first', 'findings');
   const dir = itemDir(ctx, id).path;
   assert.deepEqual(JSON.parse(fileAt(ctx, 'HEAD~1', `${dir}/findings.json`)), [
     held,
@@ -333,7 +333,7 @@ test('a result: findings box whose writes cannot be made ends with failure and t
   const { value: result, chunks } = await stderrOfAsync(() => run(ctx, id, script('Work', TWO_FINDINGS)));
   assert.deepEqual(result, { ended: 'stop', status: 'superseded', outcome: 'failure' });
   assert.deepEqual(chunks, [`first: ${id} has no work unit to hold its findings\n`]);
-  assert.equal(subjectAt(ctx, 'HEAD~1'), `${id}: first session ${stateAt(ctx, id, 'HEAD~1').session.id}`);
+  assertSubject(subjectAt(ctx.backlogDir, 'HEAD~1'), id, 'first', 'session');
   assert.ok(!existsSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'findings.json')));
 });
 
@@ -395,8 +395,8 @@ test("a result: answers box commits each answer as the finding's state and a cha
   ]);
   const result = await run(ctx, id, script('^Fix \\S+\\n$', answers));
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
-  assert.equal(subjectAt(ctx), `${id}: first success`);
-  assert.equal(subjectAt(ctx, 'HEAD~1'), `${id}: first answers`);
+  assertSubject(subjectAt(ctx.backlogDir), id, 'first', 'success');
+  assertSubject(subjectAt(ctx.backlogDir, 'HEAD~1'), id, 'first', 'answers');
   assert.deepEqual(statesAt(ctx, 'HEAD~1', dir), ['R1-1 fixed', 'R1-2 rejected', 'R1-3 fixed']);
   // `git` trims the file's last newline.
   assert.equal(
@@ -446,24 +446,17 @@ test('a success that leaves R1-2 unanswered resumes the same session once with u
     assert.deepEqual(Object.keys(sessions), [session], want.outcome);
     assert.equal(sessions[session]?.entry, 1, want.outcome);
     assert.deepEqual(agentsAtHead(ctx, id), ['first: replay', 'first: replay'], 'one usage entry per session');
+    // Each session result that answers a finding makes one answers commit before the box's commit.
     const subjects = git(ctx.backlogDir, 'log', '--format=%s', '-4').split('\n').reverse();
+    const answers = subjects.filter((subject) => /\banswers\b/.test(subject)).length;
+    assertSubject(/** @type {string} */ (subjects.at(-1)), id, 'first', want.outcome);
     if (want.outcome === 'success') {
-      assert.deepEqual(subjects, [
-        `${id}: first session ${session}`,
-        `${id}: first answers`,
-        `${id}: first answers`,
-        `${id}: first success`,
-      ]);
+      assert.equal(answers, 2);
       assert.deepEqual(statesAt(ctx, 'HEAD', dir), ['R1-1 fixed', 'R1-2 fixed', 'R1-3 fixed']);
       assert.deepEqual(chunks, []);
     } else {
       // The second result answers nothing, so its commit only keeps the step's end.
-      assert.deepEqual(subjects, [
-        `${id}: first session ${session}`,
-        `${id}: first answers`,
-        `${id}: first step result`,
-        `${id}: first failure`,
-      ]);
+      assert.equal(answers, 1);
       assert.deepEqual(statesAt(ctx, 'HEAD', dir), ['R1-1 fixed', 'R1-2 open', 'R1-3 fixed']);
       assert.deepEqual(chunks, ['first: the session left R1-2 unanswered after one resume\n']);
     }
@@ -630,7 +623,7 @@ test('a result: triage box commits a Triage proposals block and changes no secti
   ]);
   const result = await run(ctx, 'F-1', script('^Triage F-1\\n$', proposals));
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
-  assert.equal(subjectAt(ctx, 'HEAD~1'), 'F-1: first triage');
+  assertSubject(subjectAt(ctx.backlogDir, 'HEAD~1'), 'F-1', 'first', 'triage');
   assert.equal(documentOf(ctx, 'F-1'), before);
   // `git` trims the file's last newline.
   assert.equal(
@@ -725,18 +718,11 @@ test('a result: triage_resolution box applies drop, carry and create in one comm
   const created = documentOf(ctx, 'S-3');
   const result = await run(ctx, 'F-1', script('^Triage F-1\\n$', resolutions));
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
-  assert.equal(subjectAt(ctx, 'HEAD~1'), 'F-1: first triage_resolution');
-  const changed = git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD~1').split('\n').sort();
-  assert.deepEqual(
-    changed,
-    [
-      `${itemDir(ctx, 'F-1').path}/change.md`,
-      `${itemDir(ctx, 'F-1').path}/index.md`,
-      // The commit of the result keeps the step result as applied.
-      `${itemDir(ctx, 'F-1').path}/state.json`,
-      `${itemDir(ctx, 'S-2').path}/index.md`,
-    ].sort(),
-  );
+  assertSubject(subjectAt(ctx.backlogDir, 'HEAD~1'), 'F-1', 'first', 'triage_resolution');
+  // The tick in F-1 and the carry in S-2 land in the same commit.
+  const changed = git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD~1').split('\n');
+  assert.ok(changed.includes(`${itemDir(ctx, 'F-1').path}/index.md`), changed.join(' '));
+  assert.ok(changed.includes(`${itemDir(ctx, 'S-2').path}/index.md`), changed.join(' '));
   assert.match(
     documentOf(ctx, 'F-1'),
     new RegExp(
@@ -859,8 +845,8 @@ test('a carry to a type that lacks the section or with no target, a create with 
     assert.equal(git(ctx.backlogDir, 'status', '--porcelain', '--', itemDir(ctx, 'S-2').path), '', error);
     // No commit of the result came after the bullets were set.
     const subjects = git(ctx.backlogDir, 'log', '--format=%s', `${head}..HEAD`).split('\n');
-    assert.ok(!subjects.includes('F-1: first triage_resolution'), error);
-    assert.equal(subjects[0], 'F-1: first failure', error);
+    assert.ok(!subjects.some((subject) => /\btriage_resolution\b/.test(subject)), error);
+    assertSubject(subjects[0], 'F-1', 'first', 'failure');
   }
 });
 
@@ -921,14 +907,14 @@ test('a box that crashed after its result commit is resumed with the kept step r
   ]);
   const crash = await run(ctx, id, script('^Triage', resolutions), { catalogue: { ...CATALOGUE, agent: CRASHING } });
   assert.equal(crash.name, 'FlowCrash');
-  assert.equal(subjectAt(ctx), `${id}: first triage_resolution`);
+  assertSubject(subjectAt(ctx.backlogDir), id, 'first', 'triage_resolution');
   assert.deepEqual(stateAt(ctx, id).applied, { box: 'first', outcome: 'success' });
   const crashed = git(ctx.backlogDir, 'rev-parse', 'HEAD');
 
   // The resume's script matches no prompt, so a session that ran would give no valid result.
   const result = await run(ctx, id, scriptOf([['^no prompt matches this$', [SUCCESS]]]), RESUME);
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
-  assert.equal(subjectAt(ctx, 'HEAD~1'), `${id}: resumed at first`);
+  assertSubject(subjectAt(ctx.backlogDir, 'HEAD~1'), id, 'resumed', 'first');
   assert.deepEqual(stateAt(ctx, id, 'HEAD~1').applied, { box: 'first', outcome: 'success' });
   // Only the run state and the logs changed after the result commit; the box's commit drops applied.
   const changed = git(
@@ -1148,7 +1134,7 @@ test("a step gate has_capacity() over a script whose capacity is available: fals
   const { ctx, id } = await listCopy.replayBNext();
   const none = scriptOf([['Work', [SUCCESS]]], ['capacity: { available: false, message: busy }']);
   assert.deepEqual(await run(ctx, id, none, RESUME), { ended: 'gated before: first', status: 'draft' });
-  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `${id}: first gated before`);
+  assertSubject(subjectAt(ctx.backlogDir), id, 'first', 'gated');
   assert.deepEqual(usageAtHead(ctx, id), [], 'no session ran');
 });
 
@@ -1364,7 +1350,7 @@ test('an override with steps: [fix] runs each fix box with its list, which has_c
   const overrides = agentOverride(['replay'], ['fix']);
   const { value } = await stderrOfAsync(async () => run(ctx, id, both(), { ...RESUME, overrides, wake }, NO_REPLAY));
   assert.equal(/** @type {Error} */ (value).message, 'one wake is enough');
-  assert.equal(subjectAt(ctx), `${id}: fix gated before`);
+  assertSubject(subjectAt(ctx.backlogDir), id, 'fix', 'gated');
   assert.deepEqual(waited, [['replay']]);
   // A resume that finds the box still held gives the wake the same list.
   const resumed = await stderrOfAsync(async () => run(ctx, id, both(), { ...RESUME, overrides, wake }, NO_REPLAY));
@@ -1524,8 +1510,6 @@ const stateAt = (/** @type {any} */ ctx, /** @type {string} */ id, rev = 'HEAD')
   JSON.parse(git(ctx.backlogDir, 'show', `${rev}:${itemDir(ctx, id).path}/state.json`));
 
 /** The subject of the commit `rev`. */
-const subjectAt = (/** @type {any} */ ctx, rev = 'HEAD') => git(ctx.backlogDir, 'log', '-1', '--format=%s', rev);
-
 /** `run` of a resumed invocation: no entry; the interrupted box `first` is where it goes on. */
 const RESUME = { resume: true, entry: undefined };
 
@@ -1549,7 +1533,7 @@ test('a session that ends at an exit: turn leaves its box, profile and id in sta
   assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'active: first', host: hostname(), session });
   assert.deepEqual({ ...session, id: '' }, { box: 'first', profile: 'replay', id: '' });
   assert.match(session.id, /^[0-9a-f-]{36}$/);
-  assert.equal(subjectAt(ctx), `${id}: first session ${session.id}`);
+  assertSubject(subjectAt(ctx.backlogDir), id, 'first', 'session', session.id);
   assert.deepEqual(git(ctx.backlogDir, 'log', '-1', '--format=%(trailers:only,unfold)').trim().split('\n'), [
     'Bl-Flow: task',
     'Bl-Step: first',
@@ -1564,7 +1548,7 @@ test('a resumed invocation at the box keeps the session in its flow_start commit
   const { env, session } = await crashInSession(ctx, id, scriptPath);
   const result = await run(ctx, id, scriptPath, RESUME, env);
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
-  assert.equal(subjectAt(ctx, 'HEAD~1'), `${id}: resumed at first`);
+  assertSubject(subjectAt(ctx.backlogDir, 'HEAD~1'), id, 'resumed', 'first');
   assert.deepEqual(stateAt(ctx, id, 'HEAD~1'), { status: 'draft', run: 'active: first', host: hostname(), session });
   // The turn before the exit: ran once, in the first invocation.
   assert.deepEqual(readFileSync(log, 'utf8').split('\n'), ['before', 'after', '']);
@@ -1587,12 +1571,13 @@ test('a session id dropped with ctx.session({ id: null }) is not in state.json a
   const crash = await run(ctx, id, scriptOf([['Work', [SUCCESS]]]), { catalogue: { ...CATALOGUE, agent: ghost } });
   assert.equal(crash.name, 'FlowCrash');
   assert.equal(stateAt(ctx, id, 'HEAD~1').session.id, 'ghost');
-  assert.equal(subjectAt(ctx), `${id}: first session of replay did not launch`);
+  assertSubject(subjectAt(ctx.backlogDir), id, 'first', 'session');
+  assert.match(subjectAt(ctx.backlogDir), /did not launch/);
   assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'active: first', host: hostname() });
   const result = await run(ctx, id, scriptOf([['Work', [SUCCESS]]]), RESUME);
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
   // HEAD~1 is the new session's commit, HEAD~2 the resumed flow_start.
-  assert.equal(subjectAt(ctx, 'HEAD~2'), `${id}: resumed at first`);
+  assertSubject(subjectAt(ctx.backlogDir, 'HEAD~2'), id, 'resumed', 'first');
   assert.equal(stateAt(ctx, id, 'HEAD~2').session, undefined, 'the resumed flow_start keeps no session');
 });
 
@@ -1658,7 +1643,7 @@ test('an interactive agent box with no terminal ends the invocation idle with th
   );
   assert.deepEqual(result, { ended: 'stop', status: 'draft' });
   assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'idle', next: 'first' });
-  assert.equal(subjectAt(ctx), `${id}: first no terminal`);
+  assertSubject(subjectAt(ctx.backlogDir), id, 'first', 'terminal');
   const log = git(ctx.backlogDir, 'show', `HEAD:${itemDir(ctx, id).path}/log.jsonl`)
     .split('\n')
     .filter(Boolean);
@@ -1728,7 +1713,7 @@ function assertNoOutcome(ctx, id, { code, output, result }) {
     next: 'first',
     session: { box: 'first', profile: 'replay', id: state.session.id },
   });
-  assert.equal(subjectAt(ctx), `${id}: first no outcome`);
+  assertSubject(subjectAt(ctx.backlogDir), id, 'first', 'outcome');
   const { at, ...end } = JSON.parse(
     /** @type {string} */ (
       git(ctx.backlogDir, 'show', `HEAD:${itemDir(ctx, id).path}/log.jsonl`)

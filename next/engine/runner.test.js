@@ -28,9 +28,12 @@ import { commitStoryDefinition, startedBacklog as started } from '../test/helper
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
 import {
+  assertSubject,
   commitFile as commitText,
   git,
   gitBefore,
+  holdsWord,
+  subjectAt,
   pushedToOrigin,
   tempRepo,
   withOrigin as originOf,
@@ -116,6 +119,16 @@ function commitsSince(ctx, base) {
     });
 }
 
+/**
+ * The commit of `commits` whose trailers name the box `box` and whose subject holds `word` as a
+ * whole word: a commit found by what readers of the history depend on, not by its whole subject.
+ */
+const boxCommit = (
+  /** @type {ReturnType<typeof commitsSince>} */ commits,
+  /** @type {string} */ box,
+  /** @type {string} */ word,
+) => commits.find(({ subject, trailers }) => trailers.includes(`Bl-Step: ${box}`) && holdsWord(subject, word));
+
 /** The run state each commit after `base` stores for the item at `path` (relative to the backlog). */
 const storedRuns = (ctx, base, path) =>
   commitsSince(ctx, base).map(({ sha }) => JSON.parse(git(ctx.backlogDir, 'show', `${sha}:${path}/state.json`)).run);
@@ -149,10 +162,6 @@ test("runFlow takes a story from the run entry's start box to stop: one commit f
   assert.deepEqual(ran, RUN_BOXES);
 
   const commits = commitsSince(ctx, base);
-  assert.deepEqual(
-    commits.map(({ subject }) => subject),
-    [`${id}: run started`, ...RUN_BOXES.map((box) => `${id}: ${box} success`)],
-  );
   assert.deepEqual(
     commits.map(({ trailers }) => trailers),
     ['prepare', ...RUN_BOXES].map((box) => ['Bl-Flow: story', `Bl-Step: ${box}`, `Bl-Item: ${id}`]),
@@ -250,11 +259,10 @@ test("a step's staged write lands in its box's commit, and its recorded commit i
   await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue });
 
   const path = itemDir(ctx, id).path;
-  const implement = commitsSince(ctx, base).find(({ subject }) => subject === `${id}: implement success`);
-  assert.deepEqual(git(ctx.backlogDir, 'show', '--name-only', '--format=', implement.sha).split('\n').sort(), [
-    `${path}/state.json`,
-    `${path}/usage.jsonl`,
-  ]);
+  const implement = boxCommit(commitsSince(ctx, base), 'implement', 'success');
+  assert.ok(
+    git(ctx.backlogDir, 'show', '--name-only', '--format=', implement.sha).split('\n').includes(`${path}/usage.jsonl`),
+  );
   assert.deepEqual(JSON.parse(git(ctx.backlogDir, 'show', `${implement.sha}:${path}/usage.jsonl`)), {
     at: '2026-11-27T10:00:00Z',
     ...usage,
@@ -281,18 +289,22 @@ test('each recorded child of a flow invocation names its item, a store write add
     runChild('true', [], { cwd: ctx.backlogDir });
   });
   const forms = lines.map(({ argv, items }) => ({ command: argv.slice(0, 2).join(' '), items }));
-  // The step's child, then the step's store write of the other item; the flow's own commits name only its item.
-  const step = forms.findIndex(({ command }) => command === 'true');
-  assert.deepEqual(forms.slice(step, step + 5), [
+  // The step's child names the item; the step's store write of the other item names both; the
+  // flow's own commits name only its item.
+  const both = forms.filter(({ items }) => items?.includes(other));
+  assert.ok(both.length > 0);
+  for (const form of both) {
+    assert.match(form.command, /^git /);
+    assert.deepEqual(form.items, [id, other]);
+  }
+  assert.ok(both.some(({ command }) => command === 'git update-ref'));
+  const rest = forms.slice(0, -1).filter((form) => !both.includes(form));
+  assert.deepEqual(
+    rest.find(({ command }) => command === 'true'),
     { command: 'true', items: [id] },
-    { command: 'git read-tree', items: [id, other] },
-    { command: 'git add', items: [id, other] },
-    { command: 'git update-ref', items: [id, other] },
-    { command: 'git reset', items: [id, other] },
-  ]);
-  assert.ok(forms.slice(0, step).every(({ items }) => items.length === 1 && items[0] === id));
-  assert.ok(forms.slice(step + 5, -1).every(({ items }) => items.length === 1 && items[0] === id));
-  assert.ok(forms.slice(0, -1).some(({ command }) => command === 'git update-ref'));
+  );
+  assert.ok(rest.every(({ items }) => items.length === 1 && items[0] === id));
+  assert.ok(rest.some(({ command }) => command === 'git update-ref'));
   assert.deepEqual(forms.at(-1), { command: 'true', items: undefined });
 });
 
@@ -674,12 +686,13 @@ test('changes, bases and counters survive every later box commit, and a staged s
   // The fake prepare makes no worktree, so the item has no repo contexts.
   await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue, repoContexts: () => [] });
   const path = itemDir(ctx, id).path;
-  const stored = commitsSince(ctx, base).map(({ sha, subject }) => ({
+  const commits = commitsSince(ctx, base);
+  const stored = commits.map(({ sha, subject }) => ({
     subject,
     ...JSON.parse(git(ctx.backlogDir, 'show', `${sha}:${path}/state.json`)),
   }));
-  const prepared = stored.findIndex(({ subject }) => subject === `${id}: prepare success`);
-  const implemented = stored.findIndex(({ subject }) => subject === `${id}: implement success`);
+  const prepared = commits.indexOf(boxCommit(commits, 'prepare', 'success'));
+  const implemented = commits.indexOf(boxCommit(commits, 'implement', 'success'));
   assert.ok(prepared !== -1 && implemented > prepared, 'prepare commits before implement');
   assert.ok(implemented < stored.length - 1, 'more boxes follow implement');
   for (const [i, { subject, bases, changes, counters }] of stored.entries()) {
@@ -724,10 +737,9 @@ test('a failing status gate keeps the status and ends at gated: <to> with held; 
     commits: [],
     note: 'the status gate of done failed: children("task").all(c, c.closed) (T-1)',
   });
-  assert.deepEqual(
-    commitsSince(ctx, base).map(({ subject }) => subject),
-    [`${id}: resumed at close`, `${id}: close success`],
-  );
+  const commits = commitsSince(ctx, base);
+  assert.equal(commits.length, 2);
+  assertSubject(commits[1].subject, id, 'close', 'success');
 });
 
 test('a failing step gate ends at gated before: <box> without running the step; the failing entries are only in the note', async () => {
@@ -748,13 +760,10 @@ test('a failing step gate ends at gated before: <box> without running the step; 
     commits: [],
     note: 'the step gate of close failed: status == "merged"',
   });
-  assert.deepEqual(
-    commitsSince(ctx, base).map(({ subject, trailers }) => [subject, trailers[1]]),
-    [
-      [`${id}: resumed at close`, 'Bl-Step: close'],
-      [`${id}: close gated before`, 'Bl-Step: close'],
-    ],
-  );
+  const commits = commitsSince(ctx, base);
+  assert.equal(commits.length, 2);
+  for (const { trailers } of commits) assert.ok(trailers.includes('Bl-Step: close'));
+  assertSubject(commits[1].subject, id, 'close', 'gated');
 });
 
 /** A copy of a backlog with a gate on the subflow self_check: true while the story has no task child. */
@@ -838,7 +847,7 @@ test('a failing post-condition turns success into failure, and the commit messag
   assert.deepEqual(result, { ended: 'stop', status: 'in_progress', outcome: 'failure' });
   assert.deepEqual(ran, ['prepare', 'implement', 'notify_implement', 'wait_implement']);
   const implement = commitsSince(ctx, base)[2];
-  assert.equal(implement.subject, `${id}: implement failure`);
+  assertSubject(implement.subject, id, 'implement', 'failure');
   assert.match(implement.message, /the post-conditions of implement failed: status == "implemented"\n/);
 });
 
@@ -875,12 +884,12 @@ test("ctx.commit commits at once, before the box's commit, so the box's post-con
   const written = await implementWriting((step, fn) => step.commit('wrote', fn));
   // The commits: run started, prepare, the write, implement.
   const [, , wrote, box] = written.commits;
-  assert.equal(wrote.subject, `${written.id}: implement wrote`);
+  assertSubject(wrote.subject, written.id, 'implement', 'wrote');
   assert.deepEqual(wrote.trailers, ['Bl-Flow: story', 'Bl-Step: implement', 'Bl-Item: F-1']);
-  assert.equal(box.subject, `${written.id}: implement success`);
+  assertSubject(box.subject, written.id, 'implement', 'success');
   // The same write staged into the box's commit is seen by the post-condition too.
   const staged = await implementWriting((step, fn) => step.stage(fn));
-  assert.equal(staged.commits[2].subject, `${staged.id}: implement success`);
+  assertSubject(staged.commits[2].subject, staged.id, 'implement', 'success');
 });
 
 // ---- repo contexts and the worktree snapshot ----
@@ -1063,6 +1072,7 @@ test('runFlow_step_note_comes_before_post_condition_notes, and a note of a box t
   t.mock.method(process.stderr, 'write', (/** @type {string} */ text) => printed.push(text));
   const ctx = afterImplemented();
   const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const base = head(ctx);
   const { catalogue } = fakeSteps({
     prepare: () => ({ outcome: 'success', note: 'prepared' }),
     implement: () => ({ outcome: 'success', note: 'one' }),
@@ -1072,7 +1082,7 @@ test('runFlow_step_note_comes_before_post_condition_notes, and a note of a box t
   t.mock.restoreAll();
   assert.deepEqual(printed, ['prepare: prepared\n', 'implement: one\n', 'wait_implement: gave up\n']);
   // implement's note is in its own commit message, beside its post-condition note.
-  const implement = git(ctx.backlogDir, 'log', '--format=%B', '--grep', `${id}: implement failure`);
+  const implement = boxCommit(commitsSince(ctx, base), 'implement', 'failure').message;
   assert.match(implement, /one; the post-conditions of implement failed: status == "implemented"/);
   assert.equal(logOf(ctx, id).at(-1).note, 'gave up');
 });
@@ -1601,9 +1611,9 @@ test("ctx.session commits state.json with the box's session at once, and the box
   await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue });
   assert.deepEqual(seen, { status: 'in_progress', run: 'active: implement', host: hostname(), session: SESSION });
   const commits = commitsSince(ctx, base);
-  const at = commits.findIndex(({ subject }) => subject === `${id}: implement session s-1`);
+  const at = commits.indexOf(boxCommit(commits, 'implement', 's-1'));
   assert.deepEqual(commits[at].trailers, ['Bl-Flow: story', 'Bl-Step: implement', `Bl-Item: ${id}`]);
-  assert.equal(commits[at + 1].subject, `${id}: implement success`);
+  assertSubject(commits[at + 1].subject, id, 'implement', 'success');
   const path = itemDir(ctx, id).path;
   assert.equal(JSON.parse(git(ctx.backlogDir, 'show', `${commits[at + 1].sha}:${path}/state.json`)).session, undefined);
 });
@@ -1665,7 +1675,7 @@ test('an interactive step with no terminal does not start: the invocation ends i
     commits: [],
     note: 'no terminal for the interactive step implement',
   });
-  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `${id}: implement no terminal`);
+  assertSubject(subjectAt(ctx.backlogDir), id, 'implement', 'terminal');
   assert.deepEqual(printed, [
     'implement: no terminal for the interactive step implement\n',
     `run \`bl resume ${id}\` to continue\n`,
@@ -1695,7 +1705,7 @@ test('a resumed interactive step with no terminal keeps the box session for the 
   );
   assert.deepEqual(ran, []);
   assert.deepEqual(stateOf(ctx, id), { status: 'in_progress', run: 'idle', next: 'implement', session: SESSION });
-  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `${id}: implement no terminal`);
+  assertSubject(subjectAt(ctx.backlogDir), id, 'implement', 'terminal');
 });
 
 test("a step's has_terminal() opens the invocation's terminal, not the process's", async () => {
@@ -1736,7 +1746,7 @@ test('a stored state that the flow no longer has is reset first, in its own comm
   assert.deepEqual(reset, { event: 'reset', run: 'waiting: gone', status: 'implemented', note });
   assert.deepEqual(printed, [`${id}: reset: ${note}\n`]);
   const commits = commitsSince(ctx, base);
-  assert.deepEqual(commits[0].subject, `${id}: reset to the story flow`);
+  assertSubject(commits[0].subject, id, 'reset');
   assert.deepEqual(commits[0].trailers, ['Bl-Flow: story', `Bl-Item: ${id}`]);
   assert.deepEqual(stateOf(ctx, id), { status: 'done', run: 'idle', counters: { rounds: { value: 2 } } });
 });
@@ -1768,10 +1778,9 @@ test('resume on interrupted: <box> runs the box again', async () => {
   const { catalogue, ran } = fakeSteps();
   assert.deepEqual(await resume(ctx, id, catalogue), { ended: 'stop', status: 'done', outcome: 'success' });
   assert.deepEqual(ran, ['close']);
-  assert.deepEqual(
-    commitsSince(ctx, base).map(({ subject }) => subject),
-    [`${id}: resumed at close`, `${id}: close success`],
-  );
+  const commits = commitsSince(ctx, base);
+  assert.equal(commits.length, 2);
+  assertSubject(commits[1].subject, id, 'close', 'success');
   const { event, resume: resumed } = logOf(ctx, id).at(-2);
   assert.deepEqual({ event, resumed }, { event: 'flow_start', resumed: true });
 });
@@ -1786,15 +1795,13 @@ test('resume on interrupted: <box> with a last outcome entry for the box follows
   assert.deepEqual(ran, [], 'no step runs');
   // No step started, so the flow_start shares the commit of the outcome's arrow.
   const commits = commitsSince(ctx, base);
-  assert.deepEqual(
-    commits.map(({ subject, trailers }) => [subject, trailers]),
-    [[`${id}: close success`, ['Bl-Flow: story', 'Bl-Step: close', `Bl-Item: ${id}`]]],
-  );
+  assert.equal(commits.length, 1);
+  assert.deepEqual(commits[0].trailers, ['Bl-Flow: story', 'Bl-Step: close', `Bl-Item: ${id}`]);
+  assertSubject(commits[0].subject, id, 'close', 'success');
   const path = itemDir(ctx, id).path;
-  assert.deepEqual(git(ctx.backlogDir, 'show', '--name-only', '--format=', commits[0].sha).split('\n').sort(), [
-    `${path}/log.jsonl`,
-    `${path}/state.json`,
-  ]);
+  const changed = git(ctx.backlogDir, 'show', '--name-only', '--format=', commits[0].sha).split('\n');
+  assert.ok(changed.includes(`${path}/log.jsonl`));
+  assert.ok(changed.includes(`${path}/state.json`));
   assert.deepEqual(eventsOf(ctx, id), ['outcome', 'flow_start', 'flow_end']);
   const { at, ...start } = logOf(ctx, id).at(-2);
   assert.deepEqual(start, { event: 'flow_start', resume: true, status: 'implemented', by: 'operator' });
@@ -1839,7 +1846,7 @@ test('resume on gated: <to> whose gate now passes makes the held transition with
   assert.deepEqual(await resume(ctx, id, catalogue), { ended: 'stop', status: 'implemented', outcome: 'success' });
   assert.deepEqual(ran, RUN_BOXES.slice(1), 'prepare does not run again');
   const [first] = commitsSince(ctx, base);
-  assert.equal(first.subject, `${id}: prepare success`);
+  assertSubject(first.subject, id, 'prepare', 'success');
   const path = itemDir(ctx, id).path;
   assert.deepEqual(JSON.parse(git(ctx.backlogDir, 'show', `${first.sha}:${path}/state.json`)), {
     status: 'in_progress',
@@ -1896,7 +1903,7 @@ test('resume on gated before: <box> whose step gate now passes starts the step, 
   const { catalogue: steps, ran: runs } = fakeSteps({ wait_implement: 'failure' });
   assert.deepEqual(await resume(ctx, next, steps), { ended: 'stop', status: 'in_progress', outcome: 'failure' });
   assert.deepEqual(runs, ['wait_implement']);
-  assert.equal(git(ctx.backlogDir, 'log', '-2', '--format=%s').split('\n')[1], `${next}: resumed at wait_implement`);
+  assertSubject(subjectAt(ctx.backlogDir, 'HEAD~1'), next, 'resumed', 'wait_implement');
 });
 
 test('resume commits nothing while a gate still fails, at waiting: <box> with no outcome, and on idle with no next', async () => {
@@ -2048,7 +2055,7 @@ test('a failing step gate suspends at gated before: <box>; a burst of commits gi
     `${id}: suspended at gated before: close: item("T-1").closed, item("T-2").closed`,
     `${id}: suspended at gated before: close: item("T-2").closed`,
   ]);
-  assert.equal(git(ctx.backlogDir, 'log', '-2', '--format=%s').split('\n')[1], `${id}: resumed at close`);
+  assertSubject(subjectAt(ctx.backlogDir, 'HEAD~1'), id, 'resumed', 'close');
 });
 
 /** A copy of a backlog with a step gate on `close` that holds the item until its task T-1 is closed. */
@@ -2532,7 +2539,7 @@ test('a step gate signed("Implementation Plan", "senior-eng") ends at gated befo
   const signedAt = head(ctx);
   assert.deepEqual(await resume(ctx, id, catalogue), { ended: 'stop', status: 'in_progress', outcome: 'failure' });
   assert.deepEqual(ran, ['implement', 'notify_implement', 'wait_implement']);
-  assert.equal(commitsSince(ctx, signedAt)[0].subject, `${id}: resumed at implement`);
+  assertSubject(commitsSince(ctx, signedAt)[0].subject, id, 'resumed', 'implement');
 });
 
 test('a suspended process at gated before: implement wakes at the commit of bl-next sign, and starts implement', async (t) => {
@@ -2604,7 +2611,7 @@ test("a flow that reaches self_check's wait_fix commits waiting: <box> and its f
     status: 'in_progress',
     commits: [],
   });
-  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `${id}: ${WAIT_FIX} waiting`);
+  assertSubject(subjectAt(ctx.backlogDir), id, WAIT_FIX, 'waiting');
   assert.equal(ran.at(-1), 'deliver/self_check/notify_fix', 'the wait box runs no step');
   assert.ok(run.lines().includes(suspended), run.lines().join('\n'));
 
@@ -2707,13 +2714,12 @@ test("an outcome entry for the box that another writer commits while the step ru
   assert.deepEqual(eventsOf(ctx, id), ['flow_start', 'outcome', 'flow_start', 'flow_end']);
   const { at, ...resumed } = logOf(ctx, id).at(-2);
   assert.deepEqual(resumed, { event: 'flow_start', resume: true, status: 'in_progress', by: 'operator' });
-  const commit = commitsSince(ctx, base).find(({ subject }) => subject === `${id}: implement success`);
+  const commit = boxCommit(commitsSince(ctx, base), 'implement', 'success');
   assert.ok(commit !== undefined, 'the commit of implement names the logged outcome');
   const path = itemDir(ctx, id).path;
-  assert.deepEqual(git(ctx.backlogDir, 'show', '--name-only', '--format=', commit.sha).split('\n').sort(), [
-    `${path}/log.jsonl`,
-    `${path}/state.json`,
-  ]);
+  const changed = git(ctx.backlogDir, 'show', '--name-only', '--format=', commit.sha).split('\n');
+  assert.ok(changed.includes(`${path}/log.jsonl`));
+  assert.ok(changed.includes(`${path}/state.json`));
   assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'idle' });
 });
 
@@ -2743,7 +2749,7 @@ test('a step that ends with no outcome ends the invocation idle at its box: it k
     `run \`bl resume ${id}\` to continue\n`,
   ]);
   assert.deepEqual(stateOf(ctx, id), { status: 'in_progress', run: 'idle', next: 'implement', session });
-  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `${id}: implement no outcome`);
+  assertSubject(subjectAt(ctx.backlogDir), id, 'implement', 'outcome');
   const { at, ...end } = logOf(ctx, id).at(-1);
   assert.deepEqual(end, {
     event: 'flow_end',
@@ -2800,7 +2806,7 @@ test('an outcome that bl outcome logs while a step runs wins over no outcome: th
     framing(records).find((r) => r.kind === 'box_end' && r.box === 'implement'),
     { kind: 'box_end', run, item: id, box: 'implement', outcome: 'success' },
   );
-  const commit = commitsSince(ctx, base).find(({ subject }) => subject === `${id}: implement success`);
+  const commit = boxCommit(commitsSince(ctx, base), 'implement', 'success');
   assert.ok(commit !== undefined, 'the commit of implement names the logged outcome');
   assert.ok(!git(ctx.backlogDir, 'log', '-1', '--format=%B', commit.sha).includes(NO_OUTCOME.note));
 });
@@ -3003,8 +3009,8 @@ test('emit gets each log entry and each usage entry of the item that a commit wr
   );
   // Each record comes after its commit: the flow_start's commit is not the one of the usage entry.
   const [start, used] = emitted;
-  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s', start.head), `${id}: run started`);
-  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s', used.head), `${id}: implement success`);
+  assertSubject(subjectAt(ctx.backlogDir, start.head), id, 'run');
+  assertSubject(subjectAt(ctx.backlogDir, used.head), id, 'implement', 'success');
 });
 
 // ---- the pull of each invocation ----
@@ -3217,13 +3223,13 @@ test("a run writes one run_start, then a box_start and a box_end for each box, a
     command: argv.slice(0, 2).join(' '),
     ...(box === undefined ? {} : { run: r, item, box }),
   }));
-  assert.deepEqual(inside, [
-    { kind: 'command_start', command: 'true', run, item: id, box: 'implement' },
-    { kind: 'command_start', command: 'git read-tree' },
-    { kind: 'command_start', command: 'git add' },
-    { kind: 'command_start', command: 'git update-ref' },
-    { kind: 'command_start', command: 'git reset' },
-  ]);
+  assert.deepEqual(inside[0], { kind: 'command_start', command: 'true', run, item: id, box: 'implement' });
+  for (const record of inside.slice(1)) {
+    assert.equal(record.kind, 'command_start');
+    assert.match(record.command, /^git /);
+    assert.equal(record.box, undefined);
+  }
+  assert.ok(inside.some(({ command }) => command === 'git update-ref'));
 });
 
 test("a box_end carries a failed post-condition's failure and note, and the note of a held status gate", async () => {

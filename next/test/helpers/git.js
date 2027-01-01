@@ -62,10 +62,18 @@ export function subjectAt(dir, rev = 'HEAD') {
  */
 export function assertSubject(subject, id, ...words) {
   assert.ok(subject.startsWith(`${id}: `), `${JSON.stringify(subject)} starts with ${id}: `);
-  for (const word of words) {
-    const escaped = word.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-    assert.match(subject, new RegExp(`(?<![\\w-])${escaped}(?![\\w-])`), `${JSON.stringify(subject)} holds ${word}`);
-  }
+  for (const word of words) assert.ok(holdsWord(subject, word), `${JSON.stringify(subject)} holds ${word}`);
+}
+
+/**
+ * Whether `text` holds `word` as a whole word: no letter, digit, `_` or `-` next to it, so that
+ * `triage` is not found in `triage_resolution`, nor `S-1` in `S-10`.
+ * @param {string} text
+ * @param {string} word
+ */
+export function holdsWord(text, word) {
+  const escaped = word.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  return new RegExp(`(?<![\\w-])${escaped}(?![\\w-])`).test(text);
 }
 
 /**

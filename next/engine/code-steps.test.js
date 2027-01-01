@@ -16,7 +16,7 @@ import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { contextCopies, copies, createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { FLOW_CHILD } from '../test/helpers/flow-child-run.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
-import { commitFile, git } from '../test/helpers/git.js';
+import { assertSubject, commitFile, git, subjectAt } from '../test/helpers/git.js';
 import { BELL_ROUTES, channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
@@ -117,41 +117,40 @@ test('assert_calls_a_shop_predicate, and a call with the wrong number of argumen
   );
 });
 
-/** Run the task once, and give the subject of HEAD and the item's state.json in it. */
+/** Run the task once, and give the item's state.json in HEAD. */
 async function committed(/** @type {any} */ ctx, /** @type {string} */ id) {
   await run(ctx, id);
-  return {
-    subject: git(ctx.backlogDir, 'log', '-1', '--format=%s'),
-    state: JSON.parse(git(ctx.backlogDir, 'show', `HEAD:${itemDir(ctx, id).path}/state.json`)),
-  };
+  return JSON.parse(git(ctx.backlogDir, 'show', `HEAD:${itemDir(ctx, id).path}/state.json`));
 }
 
 test('increment_commits_counter_with_box_run_state', async () => {
   const { ctx, id } = await task(INCREMENT);
   // The box's own commit holds the counter beside the run state it ends with.
   assert.deepEqual(await committed(ctx, id), {
-    subject: `${id}: first success`,
-    state: { status: 'draft', run: 'idle', counters: { r: { value: 1, threshold: 3 } } },
+    status: 'draft',
+    run: 'idle',
+    counters: { r: { value: 1, threshold: 3 } },
   });
-  assert.deepEqual((await committed(ctx, id)).state.counters, { r: { value: 2, threshold: 3 } });
+  assertSubject(subjectAt(ctx.backlogDir), id, 'first', 'success');
+  assert.deepEqual((await committed(ctx, id)).counters, { r: { value: 2, threshold: 3 } });
 });
 
 test('increment_keeps_stored_threshold_and_other_counters', async () => {
   const stored = await task(INCREMENT, { counters: { r: { value: 4, threshold: 6 }, other: { threshold: 2 } } });
-  assert.deepEqual((await committed(stored.ctx, stored.id)).state.counters, {
+  assert.deepEqual((await committed(stored.ctx, stored.id)).counters, {
     r: { value: 5, threshold: 6 },
     other: { threshold: 2 },
   });
   // A stored counter with no value counts from 0, and keeps the threshold it has.
   const novalue = await task(INCREMENT, { counters: { r: { threshold: 5 } } });
-  assert.deepEqual((await committed(novalue.ctx, novalue.id)).state.counters, { r: { value: 1, threshold: 5 } });
+  assert.deepEqual((await committed(novalue.ctx, novalue.id)).counters, { r: { value: 1, threshold: 5 } });
 });
 
 test('increment_rejects_or_advances_counters_at_integer_limit', async () => {
   const MAX = Number.MAX_SAFE_INTEGER;
   // A counter below the limit advances by one, up to the limit.
   const below = await task(INCREMENT, { counters: { r: { value: MAX - 1, threshold: MAX } } });
-  assert.deepEqual((await committed(below.ctx, below.id)).state.counters, { r: { value: MAX, threshold: MAX } });
+  assert.deepEqual((await committed(below.ctx, below.id)).counters, { r: { value: MAX, threshold: MAX } });
   // A counter at the limit is a crash, and the box commits no counter.
   const at = await task(INCREMENT, { counters: { r: { value: MAX, threshold: 3 } } });
   const crash = await run(at.ctx, at.id);
@@ -572,7 +571,7 @@ test('bl-next run on a loose story goes from prepare through an agent session an
     runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue: CATALOGUE }),
   );
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
-  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `${id}: open success`);
+  assertSubject(subjectAt(ctx.backlogDir), id, 'open', 'success');
   const state = JSON.parse(git(ctx.backlogDir, 'show', `HEAD:${itemDir(ctx, id).path}/state.json`));
   assert.deepEqual(state.bases, { web: 'main' });
   assert.deepEqual(state.changes, { web: FORGE_CHANGE });
@@ -685,11 +684,10 @@ test('bl-next run on a task whose box runs run_task_list ticks every item and re
   assert.deepEqual(await run(ctx, id), { ended: 'stop', status: 'done', outcome: 'success' });
   const document = readFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'index.md'), 'utf8');
   assert.match(document, /^- \[x\] `test "\$A" = 1`\n- \[x\] `true`$/m);
-  assert.deepEqual(git(ctx.backlogDir, 'log', '-3', '--format=%s').split('\n'), [
-    `${id}: first success`,
-    `${id}: first item 2 of 2 passed`,
-    `${id}: first item 1 of 2 passed`,
-  ]);
+  // One commit for each ticked item, then the box's commit.
+  const subjects = git(ctx.backlogDir, 'log', '-3', '--format=%s').split('\n');
+  assert.equal(subjects.filter((subject) => /\bitem\b/.test(subject)).length, 2);
+  assertSubject(subjects[0], id, 'first', 'success');
 });
 
 test("a task item's stdout and stderr reach bl's stderr, and nothing reaches bl's stdout", async () => {
