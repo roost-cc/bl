@@ -11,7 +11,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { build, faultLines, statusItem, step, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
+import { build, buildFaults, faultLines, statusItem, step, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
+import { assertFaults } from '../test/helpers/faults.js';
 
 test("on the uTop flow set, deliver's status arrows have the statuses before them as their derived from, for the story and the feature", () => {
   const set = build(UTOP, UTOP_STEPS);
@@ -160,9 +161,9 @@ test('the closed-status faults name the status, and a subflow arrow that sets on
       },
     },
   };
-  assert.deepEqual(faultLines(files, STEPS, ITEMS), [
-    'config/flows/check.yaml: /subflows/check/steps/look/success/status: status',
-    'config/flows/story.yaml: /flows/story/entries/reopen/from/0: status',
+  assertFaults(buildFaults(files, STEPS, ITEMS), [
+    ['config/flows/check.yaml: /subflows/check/steps/look/success/status: status', "'done'", "'check/_return_success'"],
+    ['config/flows/story.yaml: /flows/story/entries/reopen/from/0: status', "'dropped'"],
   ]);
 });
 
@@ -171,6 +172,7 @@ test('a status in a subflow is checked for every item type that calls it, and th
     entries: { run: { from: ['draft'], start: 'check' } },
     steps: { check: { success: 'stop', failure: 'stop' } },
   };
-  const lines = faultLines({ ...BASE, 'task.yaml': { flows: { task } } }, STEPS, ITEMS);
-  assert.deepEqual(lines, ['config/flows/check.yaml: /subflows/check/steps/look/success/status: status']);
+  assertFaults(buildFaults({ ...BASE, 'task.yaml': { flows: { task } } }, STEPS, ITEMS), [
+    ['config/flows/check.yaml: /subflows/check/steps/look/success/status: status', "'checked'", "'task'"],
+  ]);
 });
