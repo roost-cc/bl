@@ -507,6 +507,12 @@ test('each fault of names, settings, boxes, with: and subflow calls is one fault
       'config/flows/story.yaml: /flows/story/steps/work: box',
     ],
     [
+      'a box with with: and no use:',
+      withSteps((s) => ({ ...s, work: { ...s.work, with: { counter: 'x' } } })),
+      BASE_STEPS,
+      'config/flows/story.yaml: /flows/story/steps/work/with: box',
+    ],
+    [
       'an inline box whose use: names a defined step',
       withSteps((s) => ({ ...s, tally: { use: 'again', with: { counter: 'x' }, success: 'stop', failure: 'stop' } }), {
         'steps.yaml': { defined_steps: { again: { use: 'work' } } },
