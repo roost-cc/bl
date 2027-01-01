@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { fakeAgent } from './fake-agent.js';
 import { commitFile, git, initRepo, withOrigin } from './git.js';
+import { underPty } from './pty.js';
 import { pathWithout, REPLAY_BIN } from './replay.js';
 import { spawnToFiles } from './spawn-files.js';
 import { mkTempDir } from './tempdir.js';
@@ -35,11 +36,17 @@ function backlogAt(home, { path = [], agents = AGENT_PROGRAMS, env: extra = {} }
   const backlogDir = join(home, 'backlog');
   const PATH = [...path, ...agents.map((name) => fakeAgent(name).dir), pathWithout(...AGENT_PROGRAMS)].join(delimiter);
   const env = blNextEnv(home, { ...extra, PATH, GIT_CEILING_DIRECTORIES: home });
-  const run = (/** @type {string} */ prog, /** @type {string[]} */ argv = []) =>
-    spawnToFiles(process.execPath, [bin(prog), ...argv], { cwd: backlogDir, env }).closed;
+  const run = (
+    /** @type {string} */ prog,
+    /** @type {string[]} */ argv = [],
+    /** @type {import('node:child_process').SpawnOptions} */ opts = {},
+  ) => spawnToFiles(process.execPath, [bin(prog), ...argv], { cwd: backlogDir, env, ...opts }).closed;
+  /** `prog argv` in the backlog under a pseudo-terminal (`underPty`): an interactive session needs one. */
+  const pty = (/** @type {string} */ prog, /** @type {string[]} */ argv = []) =>
+    underPty([bin(prog), ...argv], { cwd: backlogDir, env });
   /** The text of a file of the backlog, parsed as YAML. */
   const yaml = (/** @type {string} */ file) => parseYaml(readFileSync(join(backlogDir, file), 'utf8'));
-  return { home, backlogDir, env, run, yaml };
+  return { home, backlogDir, env, run, pty, yaml };
 }
 
 /**
@@ -139,8 +146,9 @@ const FLOWS = fileURLToPath(new URL('../flows/', import.meta.url));
  *    test's own `PATH` without `claude` or `codex`; `REPLAY_STATE` is new, and `REPLAY_SCRIPT`
  *    names `script`.
  *
- * `bl(...argv)` runs `bl-next` in the backlog and gives its result; `notices()` gives the lines of
- * `notify.log`.
+ * `bl(...argv)` runs `bl-next` in the backlog and gives its result; `blNoTerminal(...argv)` does the
+ * same with no terminal for certain; `blPty(...argv)` runs it under a pseudo-terminal, as
+ * `underPty` gives it; `notices()` gives the lines of `notify.log`.
  * @param {string} script  a file name under `next/test/flows/`
  */
 export async function utopRun(script) {
@@ -181,9 +189,17 @@ export async function utopRun(script) {
 
   /** Runs `bl-next <argv>` in the backlog. */
   const bl = (/** @type {string[]} */ ...argv) => seeded.run('bl-next', argv);
+  /** Runs `bl-next <argv>` in the backlog under a pseudo-terminal, where an interactive box can run. */
+  const blPty = (/** @type {string[]} */ ...argv) => seeded.pty('bl-next', argv);
+  /**
+   * Runs `bl-next <argv>` in the backlog with no terminal for certain: a detached child leads a new
+   * session with no controlling terminal, so it cannot open `/dev/tty` also when the tests run on
+   * one.
+   */
+  const blNoTerminal = (/** @type {string[]} */ ...argv) => seeded.run('bl-next', argv, { detached: true });
   /** The lines of `notify.log`, none before a channel writes it. */
   const notices = () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : []);
-  return { ...seeded, repo, origin, bl, notices };
+  return { ...seeded, repo, origin, bl, blPty, blNoTerminal, notices };
 }
 
 /**

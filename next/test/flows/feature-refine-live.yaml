@@ -1,0 +1,26 @@
+# Scenario 9 of next/test/utop-flows.test.js: the replay answer of a feature's `bl refine` on a
+# terminal. The session makes one story, asks the operator, and ends with the answer's result.
+entries:
+  - match: '^You are refining feature (?<id>F-\d+)'
+    turns:
+      - run:
+          [
+            bl,
+            new,
+            story,
+            --title,
+            A file,
+            --parent,
+            '{{id}}',
+            --points,
+            '1',
+            --repos,
+            '[utop]',
+            --body-file,
+            '{{script_dir}}/story-body.md',
+          ]
+      - say: 'The cut of {{id}} is one story.'
+      - ask:
+          question: 'Approve the cut of {{id}}?'
+          choices:
+            yes: [{ result: { outcome: success, summary: 'One story.' } }]

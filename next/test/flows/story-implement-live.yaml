@@ -1,0 +1,22 @@
+# Scenario 10 of next/test/utop-flows.test.js: the replay answers of a story's `bl implement` on
+# a terminal: the implement session with the operator, then the headless review pass and verify
+# pass of self_check. The `yes` branch has no result, so the session goes on after the `ask`.
+entries:
+  - match: '^You are implementing story (?<id>S-\d+)'
+    turns:
+      - write: { path: utop.txt, content: "uTop\n" }
+      - say: 'utop.txt is written.'
+      - ask:
+          question: 'Commit the file for {{id}}?'
+          choices:
+            yes:
+              - run: [git, add, utop.txt]
+              - run: [git, commit, -q, -m, 'feat: utop.txt ({{id}})']
+      - run: [bl, item, check, '{{id}}', Acceptance Criteria, '1']
+      - result: { outcome: success, summary: 'Wrote utop.txt.' }
+  - match: '^You are the review pass on S-\d+, "[^"]*"\. You review two dimensions'
+    turns:
+      - result: { outcome: success, findings: [] }
+  - match: '^You are the verify pass of a review of S-\d+'
+    turns:
+      - result: { outcome: success, answers: [] }

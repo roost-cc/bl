@@ -1,0 +1,11 @@
+# Scenario 8 of next/test/utop-flows.test.js: the replay answer of a story's `bl refine` on a
+# terminal. The session writes the plan, asks the operator, and ends with the answer's result.
+entries:
+  - match: '^You are refining story (?<id>S-\d+)'
+    turns:
+      - say: 'The plan of {{id}} is one step.'
+      - run: [bl, item, set, '{{id}}', Implementation Plan, '1. Write `utop.txt` → verify: `test -e utop.txt`']
+      - ask:
+          question: 'Is the plan of {{id}} complete?'
+          choices:
+            yes: [{ result: { outcome: success, summary: 'Planned {{id}}.' } }]

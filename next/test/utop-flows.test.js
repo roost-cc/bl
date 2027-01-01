@@ -4,7 +4,9 @@
  * prompts and schemas, and `replay` answers each session from a committed script of
  * `next/test/flows/`. Most scenarios start an item at its status by `bl force`, as an operator
  * would, because the seed's `refine` entry is interactive. Scenario 4 makes the refinement headless
- * and starts with `bl refine`, whose session makes the feature's stories.
+ * and starts with `bl refine`, whose session makes the feature's stories. Scenarios 8 to 11 run the
+ * interactive entries as the seed ships them: `bl-next` runs under a pseudo-terminal, and the test
+ * types the answer to the session's question.
  */
 
 import { test } from 'node:test';
@@ -94,8 +96,42 @@ async function utopBacklog(script) {
     assert.equal(onOrigin(u.repo, `refs/heads/${name}`), head, 'open_pr pushed the branch commit');
     return name;
   };
-  return { ...u, bl, file, story, state, itemText, stateJson, logEntries, starts, headless, heads, branch, pushed };
+  /**
+   * Runs `bl-next <argv>` under a pseudo-terminal, answers the session's `question` with `yes`, and
+   * asserts that the command exits 0. The test's `after` kills the terminal's child, so a question
+   * that never comes fails the test by its timeout and leaves no process.
+   * @param {import('node:test').TestContext} t
+   * @param {string[]} argv
+   * @param {string} question
+   */
+  const onTerminal = async (t, argv, question) => {
+    const run = u.blPty(...argv);
+    t.after(() => run.term.kill());
+    await run.until(question);
+    run.term.write('yes\r');
+    const { code, output } = await run.ended();
+    assert.equal(code, 0, `bl ${argv.join(' ')}: ${output}`);
+  };
+  return {
+    ...u,
+    bl,
+    file,
+    story,
+    state,
+    itemText,
+    stateJson,
+    logEntries,
+    starts,
+    headless,
+    heads,
+    branch,
+    pushed,
+    onTerminal,
+  };
 }
+
+/** The time limit of a scenario on a pseudo-terminal: a question that never comes fails by it. */
+const ON_TERMINAL = { timeout: 120_000 };
 
 /**
  * A `utopBacklog` for the script `script` with the refined loose story S-1.
@@ -442,3 +478,82 @@ test('scenario 7: the triage session makes a story and a task with bl new, and b
   const validate = await s.run('bl-validate');
   assert.deepEqual([validate.status, validate.stdout, validate.stderr], [0, '', '']);
 });
+
+test(
+  'scenario 8: bl refine on a terminal takes a draft story to refined, with the answer typed at the terminal',
+  ON_TERMINAL,
+  async (t) => {
+    const s = await utopBacklog('story-refine-live.yaml');
+    await s.story();
+    await s.onTerminal(t, ['refine', 'S-1'], 'Is the plan of S-1 complete? [yes]');
+    assert.equal(await s.state(), 'S-1: refined, idle\n');
+    assert.deepEqual(boxes(s, 'S-1'), ['refine success', 'set_refined success']);
+    // The session's work: the plan that it wrote.
+    assert.match(await s.itemText('S-1', 'index.md'), /## Implementation Plan\n\n1\. Write `utop\.txt`/);
+  },
+);
+
+test(
+  'scenario 9: bl refine on a terminal takes a feature to refined, and the story that the session made',
+  ON_TERMINAL,
+  async (t) => {
+    const s = await utopBacklog('feature-refine-live.yaml');
+    await s.bl(['new', 'feature', '--title', 'Files', '--body-file', s.file('feature.md', FEATURE)]);
+    await s.onTerminal(t, ['refine', 'F-1'], 'Approve the cut of F-1? [yes]');
+    assert.equal(await s.state('F-1'), 'F-1: refined, idle\n');
+    assert.deepEqual(boxes(s, 'F-1'), ['refine success', 'set_refined success']);
+    // The session's work: its story, which set_refined made refined.
+    assert.equal(await s.state('S-1'), 'S-1: refined, idle\n');
+    const [created] = await s.logEntries('S-1');
+    assert.deepEqual([created.by, created.box], ['F-1', 'refine']);
+  },
+);
+
+test(
+  'scenario 10: bl implement on a terminal takes a refined story through implement_live and self_check to ready_for_review',
+  ON_TERMINAL,
+  async (t) => {
+    const s = await refinedStory('story-implement-live.yaml');
+    await s.onTerminal(t, ['implement', 'S-1'], 'Commit the file for S-1? [yes]');
+    assert.equal(await s.state(), 'S-1: ready_for_review, idle\n');
+    assert.deepEqual(boxes(s, 'S-1'), [
+      'prepare_live success',
+      'implement_live success',
+      ...SELF_CHECK.map((box) => box.slice('deliver/'.length)),
+      'child_check failure', // a loose story: it waits for review
+    ]);
+    // The session's work: its commit on the story's branch.
+    assert.match(git(s.repo, 'log', '--all', '--format=%s'), /^feat: utop\.txt \(S-1\)$/m);
+  },
+);
+
+test(
+  'scenario 11: with an open Deferred bullet and no terminal, the triage stops before triage_resolution; bl resume on a terminal applies the resolution and the story is done',
+  ON_TERMINAL,
+  async (t) => {
+    const s = await utopBacklog('story-triage-live.yaml');
+    await s.story();
+    await s.bl(['item', 'set', 'S-1', 'Deferred', '- [ ] cache the list']);
+    // S-1 as a merge leaves it before its triage.
+    await s.bl(['force', 'S-1', '/status', 'merged']);
+    await s.bl(['force', 'S-1', '/next', 'triage']);
+
+    const stopped = await s.blNoTerminal('resume', 'S-1');
+    assert.equal(stopped.status, 0, stopped.stderr);
+    assert.equal(await s.state(), 'S-1: merged, idle\n');
+    assert.equal((await s.stateJson()).next, 'triage_resolution');
+    assert.deepEqual(boxes(s, 'S-1'), [
+      'triage success',
+      'deferred_closed failure', // the bullet is open
+      'at_terminal failure',
+      'notify_triage success',
+    ]);
+    assert.equal(s.notices().length, 1, 'the triage notice');
+
+    await s.onTerminal(t, ['resume', 'S-1'], 'Drop bullet 1 of S-1? [yes]');
+    assert.equal(await s.state(), 'S-1: done, idle\n');
+    assert.deepEqual(boxes(s, 'S-1').slice(-2), ['triage_resolution success', 'set_triage_tasks_refined success']);
+    // The session's answer: bl applied its resolution to the bullet.
+    assert.match(await s.itemText('S-1', 'index.md'), /- \[x\] ~~cache the list~~ dropped: The list is short\.\n/);
+  },
+);
