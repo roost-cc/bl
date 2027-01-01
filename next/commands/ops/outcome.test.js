@@ -4,11 +4,12 @@ import { readdirSync, readFileSync } from 'fs';
 import { hostname } from 'os';
 import { join, sep } from 'path';
 import { STEPS } from '../../engine/flow-set.js';
+import { runFlow } from '../../engine/runner.js';
 import { holderOf } from '../../lib/kernel-lock.js';
 import { itemLockPath } from '../../lib/lock.js';
 import { itemDir } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
-import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { createItems, definedSteps, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { assertPushHoldsNoBacklogLock } from '../../test/helpers/fake-ssh.js';
 import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
 import { git, withOrigin } from '../../test/helpers/git.js';
@@ -20,9 +21,12 @@ import { dispatch } from '../dispatch.js';
 import { writeOutput } from '../output.js';
 import { OPS } from './index.js';
 
-/** A backlog with the uTop flow set and an `outcome` line in `commands.yaml` that names the op. */
-const backlog = () =>
-  engineBacklog({}, undefined, undefined, {
+/**
+ * A backlog with the uTop flow set and an `outcome` line in `commands.yaml` that names the op.
+ * @param {Record<string, string>} [flows]  more flow files, as `engineBacklog` takes them
+ */
+const backlog = (flows = {}) =>
+  engineBacklog(flows, undefined, undefined, {
     'config/commands.yaml': 'outcome: { op: outcome, help: record the outcome of a box by hand }\n',
   });
 
@@ -161,6 +165,42 @@ test('bl-next outcome reads the run state again in its store write: a store writ
       run,
     );
   }
+});
+
+test("an outcome that bl-next outcome commits after the step returned, before the box's commit, wins: the box decides again and follows its arrow", async () => {
+  // The defined steps with no step gates and no post-conditions, so each box of the run entry goes on.
+  const ctx = backlog({ 'defined-steps.yaml': definedSteps() });
+  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const base = head(ctx);
+  /** @type {Promise<unknown>|undefined} */
+  let written;
+  /** @type {string[]} */
+  const ran = [];
+  // Each step gives success. implement's first run starts the op and does not wait for it: the op
+  // queues its store write, which commits after the runner read the log.
+  const catalogue = Object.fromEntries(
+    Object.entries(UTOP_STEPS).map(([name, step]) => [
+      name,
+      {
+        ...step,
+        run: async (/** @type {any} */ s) => {
+          ran.push(s.box);
+          if (s.box === 'implement') {
+            written ??= OPS.outcome.run({ id, outcome: 'failure' }, /** @type {any} */ ({ ...ctx, ops: OPS }));
+          }
+          return 'success';
+        },
+      },
+    ]),
+  );
+  await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue });
+  // implement's failure arrow goes to notify_implement; the step's success would go on to in_unit.
+  assert.deepEqual(ran.slice(0, 3), ['prepare', 'implement', 'notify_implement']);
+  assert.equal(/** @type {any} */ (await written)?.outcome, 'failure');
+  const subjects = git(ctx.backlogDir, 'log', '--format=%s', `${base}..HEAD`).split('\n');
+  assert.ok(subjects.includes(`${id}: implement failure`), subjects.join('\n'));
+  const logged = logOf(ctx, id).find((entry) => entry.event === 'outcome');
+  assert.deepEqual([logged?.box, logged?.outcome, logged?.by], ['implement', 'failure', 'operator']);
 });
 
 test('bl-next outcome on an item that does not exist names it, with no commit', async () => {

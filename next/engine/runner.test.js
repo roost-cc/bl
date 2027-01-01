@@ -6,7 +6,6 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileS
 import { hostname } from 'os';
 import { join } from 'path';
 import { parse, stringify } from 'yaml';
-import { outcome } from '../commands/ops/outcome.js';
 import { ConfigurationFaults } from '../config/check.js';
 import { runChild } from '../lib/child.js';
 import { holderOf } from '../lib/kernel-lock.js';
@@ -2723,29 +2722,6 @@ test("an outcome entry for the box that another writer commits while the step ru
     `${path}/state.json`,
   ]);
   assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'idle' });
-});
-
-test("an outcome that bl outcome commits after the step returned, before the box's commit, wins: the box decides again and follows its arrow", async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
-  const base = head(ctx);
-  /** @type {Promise<unknown>|undefined} */
-  let written;
-  const { catalogue, ran } = fakeSteps({
-    implement: (/** @type {any} */ step) => {
-      // `bl outcome` queues its store write now; it commits after the runner read the log.
-      written ??= outcome.run({ id: step.id, outcome: 'failure' }, ctx);
-      return 'success';
-    },
-  });
-  await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue });
-  assert.equal(/** @type {any} */ (await written).outcome, 'failure');
-  // implement's failure arrow goes to notify_implement; the step's success would go on to in_unit.
-  assert.deepEqual(ran.slice(0, 3), ['prepare', 'implement', 'notify_implement']);
-  const subjects = commitsSince(ctx, base).map(({ subject }) => subject);
-  assert.ok(subjects.includes(`${id}: implement failure`), subjects.join('\n'));
-  const logged = logOf(ctx, id).find((e) => e.event === 'outcome');
-  assert.deepEqual([logged?.box, logged?.outcome, logged?.by], ['implement', 'failure', 'operator']);
 });
 
 // ---- a step that ends with no outcome ----
