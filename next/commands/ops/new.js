@@ -225,10 +225,11 @@ export const newItem = {
       );
     }
     const by = session === undefined ? 'operator' : existingItem(ctx, session).id;
-    const id = await storeWrite(ctx, { message: (made) => `${made}: new ${type} (bl new)` }, (w, locked) => {
-      // Another process can retire the type while this one waits for the lock: the error is then
-      // the parser's, as it would be had the process started after.
-      refuseUnmade(locked.config, /** @type {string} */ (ctx.command), type);
+    const id = await storeWrite(ctx, { message: (made) => `${made}: new ${type} (bl new)` }, (w, ctx) => {
+      // Another process can retire the type or change its initial status while this one waits for
+      // the lock, so the callback reads the configuration that the files hold under the lock. The
+      // error of a retired type is then the parser's, as it would be had the process started after.
+      refuseUnmade(ctx.config, /** @type {string} */ (ctx.command), type);
       const made = w.create(type, title, {
         state: { status: statusesOf(ctx, type).initial, run: 'idle' },
         attributes,

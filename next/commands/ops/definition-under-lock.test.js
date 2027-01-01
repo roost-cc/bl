@@ -129,3 +129,21 @@ test('bl new refuses a type that another process retires while it waits for the 
   assert.deepEqual(waited, later);
   assert.equal(head(ctx), changed);
 });
+
+test("bl new starts the item at the type's initial status that the files hold when it takes the backlog lock", async (t) => {
+  const ctx = startedBacklog(UTOP_STEPS, 'new:\n  op: new\n  help: make an item\n');
+  const {
+    results: [made],
+  } = await changeWhileWaiting(
+    t,
+    ctx,
+    [() => dispatch(['new', 'story', '--title', 'Late'], { ...ctx, ops: OPS })],
+    (definition) => {
+      definition.statuses.open.unshift('proposed');
+      definition.initial = 'proposed';
+    },
+  );
+  const id = /** @type {any} */ (made).result.item_id;
+  const state = JSON.parse(readFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'state.json'), 'utf8'));
+  assert.deepEqual(state, { status: 'proposed', run: 'idle' });
+});
