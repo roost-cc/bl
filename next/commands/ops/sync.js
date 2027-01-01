@@ -27,7 +27,8 @@ import { warn } from '../../lib/stderr.js';
 import { commitPaths, committedText, TRAILER } from '../../store/commit.js';
 import { graphs, graphText } from '../../store/graphs.js';
 import { readState, STATE } from '../../store/item-json.js';
-import { backlogText, currentContext, existingItem, itemDir } from '../../store/items.js';
+import { git } from '../../lib/child.js';
+import { backlogText, currentContext, existingItem, idOf, itemDir, itemIdOfName, typeDir } from '../../store/items.js';
 import { committablePaths, markdownFiles, namedPaths, oldItemDirs, PathRefused, within } from '../../store/paths.js';
 import { pullBacklog, pushIfAhead, reportPull, startPush } from '../../store/sync.js';
 import { byId, checkItem, graphFindings, StoreCheckError } from '../../store/write.js';
@@ -128,19 +129,35 @@ async function commitNamed(ctx, { message, ids, paths }) {
     const dirs = [item.path, .../** @type {Map<string, string[]>} */ (olds.get(item.id)).keys()];
     return dirs.map((dir) => committedText(ctx.backlogDir, `${dir}${rest}`)).find((text) => text !== null) ?? null;
   };
-  const exists = (/** @type {string} */ id) => itemDir(ctx, id) !== null;
-  // The graph checks read each file as the commit leaves it: a file under the named paths as the disk
+  // The checks read the backlog as the commit leaves it: a file under the named paths as the disk
   // holds it, any other as HEAD holds it. They read it as it was at HEAD, in its old directory for a
   // renamed item.
-  const held = (/** @type {string} */ path) =>
-    all.some((p) => within(path, p)) ? read(path) : committedText(ctx.backlogDir, path);
+  const named = (/** @type {string} */ path) => all.some((p) => within(path, p));
+  const held = (/** @type {string} */ path) => (named(path) ? read(path) : committedText(ctx.backlogDir, path));
+  // An item exists in the commit when its directory on the disk is under the named paths, or when HEAD
+  // holds a directory of it outside them.
+  /** @type {Map<string, string[]>} */
+  const committedDirs = new Map();
+  const exists = (/** @type {string} */ text) => {
+    const item = itemDir(ctx, text);
+    if (item !== null && named(item.path)) return true;
+    const { id, type } = idOf(ctx, text);
+    const dir = typeDir(ctx, type);
+    if (!committedDirs.has(type)) {
+      const listed = git(ctx.backlogDir, ['ls-tree', '-z', '-d', '--name-only', `HEAD:${dir}`]);
+      committedDirs.set(type, listed.status === 0 ? listed.stdout.split('\0').filter((name) => name !== '') : []);
+    }
+    return /** @type {string[]} */ (committedDirs.get(type)).some(
+      (name) => !named(`${dir}/${name}`) && itemIdOfName(ctx, type, name)?.id === id,
+    );
+  };
   const base = (/** @type {string} */ path) => {
     const item = items.find((i) => within(path, i.path));
     return item === undefined ? committedText(ctx.backlogDir, path) : baseOf(item)(path);
   };
   // Each graph file under the named paths that differs from HEAD; a file that is gone holds the empty graph.
   const graphFiles = graphs(ctx)
-    .filter((graph) => all.some((p) => within(graph.path, p)))
+    .filter((graph) => named(graph.path))
     .flatMap((graph) => {
       const text = read(graph.path) ?? graphText(graph, graph.module.empty);
       const was = committedText(ctx.backlogDir, graph.path);
@@ -149,7 +166,7 @@ async function commitNamed(ctx, { message, ids, paths }) {
   const created = new Map(items.filter((item) => base(`${item.path}/${STATE}`) === null).map((i) => [i.id, i]));
   // A commit of direct edits is an edit: refused only for a definition fault that it adds, unless it
   // closes or reopens the item, which is refused for every fault.
-  const edit = { ...ctx, edit: true };
+  const edit = { ...ctx, edit: true, graphTexts: new Map(graphs(ctx).map((g) => [g.path, () => held(g.path)])) };
   const findings = [
     ...items.flatMap((item) => checkItem(edit, item, read, baseOf(item), exists)),
     ...graphFindings(edit, graphFiles, items, held, base, exists, created).findings,

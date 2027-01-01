@@ -41,9 +41,10 @@ import { digest } from './signatures.js';
  *   `listings`, in a listing view only (`listingView` in `graphs.js`): type → a function
  *   that gives the read of the type's `dir`, as the view made it (`dirListing`), or throws the
  *   error of that read (`dirListings`); and `graphTexts`, in a
- *   listing view only: the path of each graph file → a function that gives its text when the view
+ *   listing view: the path of each graph file → a function that gives its text when the view
  *   was made, null for no file, or throws the error of that read; every graph read of the view
- *   calls it (`graphFileText`);
+ *   calls it (`graphFileText`); the checks of `bl sync --commit` also set it, to the text that the
+ *   commit leaves;
  *   `commit` and `committed`, in a commit view only (`commitView` in `commit-view.js`):
  *   the commit that the view reads, and a function that gives the text of a file of that commit
  *   by backlog path, or null for none, which `backlogText` reads in place of the files on disk;

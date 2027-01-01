@@ -5,7 +5,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs';
+import { appendFileSync, chmodSync, cpSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { checkValue } from '../../config/check.js';
@@ -667,6 +667,30 @@ test('sync --commit of a hand edit that closes F-1 while its child S-1 is open c
     rules.some(([item, rule]) => item === 'F-1' && rule === 'closed-parent'),
     JSON.stringify(rules),
   );
+  assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
+});
+
+test('sync --commit checks a graph file that it does not name as HEAD holds it, not as the disk holds it', async () => {
+  const ctx = await withUnit();
+  writeFileSync(join(ctx.backlogDir, 'graphs/containment.json'), '{}\n');
+  writeFileSync(join(ctx.backlogDir, itemDir(ctx, 'F-1').path, 'state.json'), '{ "status": "done", "run": "idle" }\n');
+  const before = head(ctx.backlogDir);
+  const rules = await rulesOf(run(ctx, 'sync', '--commit', '-m', 'close', '--item', 'F-1'));
+  assert.ok(
+    rules.some(([item, rule]) => item === 'F-1' && rule === 'closed-parent'),
+    JSON.stringify(rules),
+  );
+  assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
+});
+
+test('sync --commit of a graph entry that names an item only the disk holds, not the commit, commits nothing', async () => {
+  const ctx = await withUnit();
+  const f1 = itemDir(ctx, 'F-1').path;
+  cpSync(join(ctx.backlogDir, f1), join(ctx.backlogDir, dirname(f1), 'F9-copy'), { recursive: true });
+  writeFileSync(join(ctx.backlogDir, 'graphs/containment.json'), '{ "S-1": { "unit": "F-9" } }\n');
+  const before = head(ctx.backlogDir);
+  const commit = run(ctx, 'sync', '--commit', '-m', 'move', '--item', 'S-1', '--path', 'graphs/containment.json');
+  assert.deepEqual(await rulesOf(commit), [['S-1', 'no-item']]);
   assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
 });
 
