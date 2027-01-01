@@ -10,7 +10,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, writeFileSync } from 'fs';
+import { chmodSync, readFileSync, writeFileSync } from 'fs';
 import { delimiter, join } from 'path';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeTmux, renamedTitles } from '../test/helpers/fake-tmux.js';
@@ -18,7 +18,6 @@ import { recording } from '../test/helpers/recording.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import {
-  TMUX_TIMEOUT_MS,
   captureTmuxWindowId,
   clearTabTitle,
   currentTabTitle,
@@ -499,10 +498,9 @@ async function signalChild(body, signal) {
   while (!run.read().stdout.includes('ready\n')) await new Promise((r) => setTimeout(r, 10));
   // A blocking spawnSync is called after `ready`; give the child a moment to enter it.
   await new Promise((r) => setTimeout(r, 300));
-  const started = Date.now();
   child.kill(signal);
   const { status: exitCode, signal: exitSignal } = await run.closed;
-  return { exitCode, exitSignal, ms: Date.now() - started, calls: fake.calls() };
+  return { exitCode, exitSignal, calls: fake.calls() };
 }
 
 for (const [signal, number] of [
@@ -516,8 +514,8 @@ for (const [signal, number] of [
        setTimeout(() => import('child_process').then((cp) => cp.spawnSync('sleep', ['5'])), 0);`,
       signal,
     );
+    // A signal handler would run only after the child, and end the process with an exit code.
     assert.equal(r.exitSignal, signal, `Node's default action (exit ${r.exitCode})`);
-    assert.ok(r.ms < 3000, `ended at once, not after the child (${r.ms} ms)`);
     assert.deepEqual(r.calls, []);
   });
 
@@ -553,14 +551,15 @@ for (const [signal, number] of [
 // ---------------------------------------------------------------------------
 
 test('a hung tmux costs one timeout in all, however many titles follow', () => {
-  // Each tmux call hangs for 20 s. The window id capture, eight titles, a
-  // reassert and the exit title wait for tmux once; the exit title clears the state.
+  // Each tmux call writes a line, then hangs for 20 s. The window id capture, eight titles, a
+  // reassert and the exit title start tmux once, so they wait for one timeout; the exit title
+  // clears the state.
   const dir = mkTempDir('bl-tmux-hung-');
-  writeFileSync(join(dir, 'tmux'), '#!/bin/sh\nexec sleep 20\n');
+  const calls = join(dir, 'calls');
+  writeFileSync(join(dir, 'tmux'), `#!/bin/sh\necho call >> '${calls}'\nexec sleep 20\n`);
   chmodSync(join(dir, 'tmux'), 0o755);
   const env = { PATH: `${dir}${delimiter}${process.env.PATH}`, TMUX: '/tmp/tmux-fake,1,0', BL_TAB_TITLE: undefined };
   setTabTitleFormat('{{status}}');
-  const started = Date.now();
   withEnv({ ...env, BL_TMUX_WINDOW_ID: undefined }, () => captureTmuxWindowId());
   withEnv({ ...env, BL_TMUX_WINDOW_ID: '@7' }, () => {
     for (const status of ['integrate', 'test gate', 'pull', 'check', 'push', 'install', 'cleanup', 'sync']) {
@@ -569,8 +568,7 @@ test('a hung tmux costs one timeout in all, however many titles follow', () => {
     reassertTabTitle();
     endTabTitle(0);
   });
-  const ms = Date.now() - started;
-  assert.ok(ms < 2 * TMUX_TIMEOUT_MS, `took ${ms} ms`);
+  assert.equal(readFileSync(calls, 'utf8'), 'call\n');
   // After the exit title, tmux is called again.
   underFakeTmux((fake) => {
     updateTabTitle({ status: 'next' });

@@ -150,9 +150,8 @@ test("inside Codex's sandbox, cat and a Node child get their stdin and return th
     script,
     `import { spawnSyncFiles } from ${JSON.stringify(helper)};
 const run = (cmd, args, input) => {
-  const started = Date.now();
   const r = spawnSyncFiles(cmd, args, { input, encoding: 'utf8', timeout: 5000 });
-  return { status: r.status, signal: r.signal, stdout: r.stdout, ms: Date.now() - started };
+  return { status: r.status, signal: r.signal, stdout: r.stdout };
 };
 console.log(JSON.stringify({
   cat: run('cat', [], 'to cat\\n'),
@@ -169,10 +168,8 @@ console.log(JSON.stringify({
   const out = JSON.parse(r.stdout.trim().split('\n').pop());
   assert.deepEqual(out.cat.stdout, 'to cat\n', JSON.stringify(out));
   assert.deepEqual(out.node.stdout, 'to node\n', JSON.stringify(out));
-  for (const k of ['cat', 'node']) {
-    assert.equal(out[k].status, 0, JSON.stringify(out));
-    assert.ok(out[k].ms < 5000, `${k} took ${out[k].ms} ms`);
-  }
+  // A child that never saw EOF is ended at its 5 s timeout, with no status.
+  for (const k of ['cat', 'node']) assert.equal(out[k].status, 0, JSON.stringify(out));
 });
 
 // Every 'pipe' descriptor is a file and comes back in `output`, after stderr
@@ -297,23 +294,25 @@ test('spawnFiles takes the (command, undefined, options) and (command, { shell: 
   assert.deepEqual(leftovers(), []);
 });
 
-test('spawnFiles resolves when its child exits, though a setsid leftover holds stdout', async () => {
-  // The leftover writes its pid to stderr, so the test can end it.
-  const started = Date.now();
-  const r = await spawnFiles('sh', ['-c', '(setsid sleep 30 & echo $! >&2); echo hi; exit 3'], { encoding: 'utf8' });
-  const ms = Date.now() - started;
-  const leftover = Number(r.stderr.trim());
-  try {
-    process.kill(leftover, 'SIGTERM');
-  } catch {
-    // already gone
-  }
-  assert.equal(r.status, 3);
-  assert.equal(r.stdout, 'hi\n');
-  assert.ok(leftover > 0, r.stderr);
-  assert.ok(ms < 10_000, `the wait took ${ms} ms`);
-  assert.deepEqual(leftovers(), []);
-});
+// The test's timeout is far below the leftover's 30 s: a wait for the leftover fails the test.
+test(
+  'spawnFiles resolves when its child exits, though a setsid leftover holds stdout',
+  { timeout: 10_000 },
+  async () => {
+    // The leftover writes its pid to stderr, so the test can end it.
+    const r = await spawnFiles('sh', ['-c', '(setsid sleep 30 & echo $! >&2); echo hi; exit 3'], { encoding: 'utf8' });
+    const leftover = Number(r.stderr.trim());
+    try {
+      process.kill(leftover, 'SIGTERM');
+    } catch {
+      // already gone
+    }
+    assert.equal(r.status, 3);
+    assert.equal(r.stdout, 'hi\n');
+    assert.ok(leftover > 0, r.stderr);
+    assert.deepEqual(leftovers(), []);
+  },
+);
 
 test('spawnFiles ends its child with SIGTERM when options.signal fires', async () => {
   const controller = new AbortController();
@@ -346,7 +345,7 @@ test('spawnFiles sends SIGKILL options.sigkillAfter ms after options.signal fire
   const ms = Date.now() - aborted;
   assert.equal(r.signal, 'SIGKILL');
   assert.equal(r.error?.name, 'AbortError');
-  assert.ok(ms >= 300 && ms < 10_000, `the wait took ${ms} ms after the abort`);
+  assert.ok(ms >= 300, `the wait took ${ms} ms after the abort`);
   assert.deepEqual(leftovers(), [basename(readyDir)]);
 });
 

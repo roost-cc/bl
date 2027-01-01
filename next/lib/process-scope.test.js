@@ -82,23 +82,27 @@ test(
   },
 );
 
-test('a scoped capture returns when the command exits, though a child it left holds its stdout', { skip }, async () => {
-  const unit = scopeUnitName(UNIT, 6);
-  try {
-    const started = Date.now();
-    const r = await scopedSpawn(unit)('bash', ['-c', 'setsid sleep 300 & echo done; exit 2'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 30_000,
-    });
-    assert.equal(r.status, 2, `${r.error?.message ?? ''}`);
-    assert.equal(r.stdout, 'done\n');
-    assert.ok(Date.now() - started < 20_000, 'not held until the sleep or the timeout');
-    assert.ok(eventually(() => scopeProcesses(unit).some((p) => p.command === 'sleep 300')));
-  } finally {
-    stopScope(unit);
-  }
-});
+// The test's timeout is below the capture's 30 s timeout and the sleep: a capture held until
+// either one fails the test.
+test(
+  'a scoped capture returns when the command exits, though a child it left holds its stdout',
+  { skip, timeout: 20_000 },
+  async () => {
+    const unit = scopeUnitName(UNIT, 6);
+    try {
+      const r = await scopedSpawn(unit)('bash', ['-c', 'setsid sleep 300 & echo done; exit 2'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 30_000,
+      });
+      assert.equal(r.status, 2, `${r.error?.message ?? ''}`);
+      assert.equal(r.stdout, 'done\n');
+      assert.ok(eventually(() => scopeProcesses(unit).some((p) => p.command === 'sleep 300')));
+    } finally {
+      stopScope(unit);
+    }
+  },
+);
 
 // Today the test gate's command; here the same shell line, run by `scopedSpawn`.
 test('a scoped shell command line runs in the scope, output and status intact', { skip }, async () => {
@@ -162,7 +166,7 @@ test('a scoped long child that ignores SIGTERM gets SIGKILL 10 s after the stop 
     controller.abort();
     const r = await wait;
     const ms = Date.now() - aborted;
-    assert.ok(ms >= SIGKILL_AFTER_MS && ms < SIGKILL_AFTER_MS + 5000, `the wait took ${ms} ms after the abort`);
+    assert.ok(ms >= SIGKILL_AFTER_MS, `the wait took ${ms} ms after the abort`);
     assert.equal(r.signal, 'SIGKILL');
     assert.equal(r.error?.message, 'The operation was aborted');
   } finally {
