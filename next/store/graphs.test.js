@@ -389,7 +389,7 @@ for (const outcome of ['commit', 'fail']) {
 /**
  * A backlog with F-1 and S-1, and a store write of this process (`lateStory`) that cannot make its
  * commit yet: the test holds the main sync lock as another process would, so the write waits for
- * it after it wrote its files. With `fail`, git's index lock is there too, so the commit fails
+ * it after it wrote its files. With `fail`, git's lock of `main` is there too, so the commit fails
  * when the write gets the main sync lock, and the write puts its files back. `start()` starts
  * the write and gives its end: `committed`, or the message of its error. `free()` frees the main
  * sync lock.
@@ -402,9 +402,9 @@ async function stalledWrite(/** @type {import('node:test').TestContext} */ t, /*
   ]);
   const sync = holdLock(mainSyncLockPath(ctx.backlogDir));
   t.after(sync.release);
-  const indexLock = join(ctx.backlogDir, '.git', 'index.lock');
-  if (outcome === 'fail') writeFileSync(indexLock, '');
-  t.after(() => rmSync(indexLock, { force: true }));
+  const mainLock = join(ctx.backlogDir, '.git', 'refs', 'heads', 'main.lock');
+  if (outcome === 'fail') writeFileSync(mainLock, '');
+  t.after(() => rmSync(mainLock, { force: true }));
   const start = () =>
     storeWrite(ctx, { message: 'new: late' }, (w) => lateStory(ctx, w)).then(
       () => 'committed',
@@ -412,7 +412,7 @@ async function stalledWrite(/** @type {import('node:test').TestContext} */ t, /*
     );
   /** Resolves when the write wrote its files: it then waits for the main sync lock. */
   const written = () => waitUntil(() => itemDir(ctx, 'S-2') !== null, 'the store write to write its files');
-  return { ctx, start, written, free: sync.release, indexLock };
+  return { ctx, start, written, free: sync.release, mainLock };
 }
 
 /**
@@ -435,13 +435,13 @@ async function assertViewAfterWrite(
   stalled.free();
   const end = await write;
   const view = await making;
-  rmSync(stalled.indexLock, { force: true });
+  rmSync(stalled.mainLock, { force: true });
   assert.deepEqual(joined(view), joined(ctx));
   if (outcome === 'commit') {
     assert.equal(end, 'committed');
     assert.deepEqual(joined(view).items, ['F-1', 'S-1', 'S-2']);
   } else {
-    assert.match(end, /index\.lock/);
+    assert.match(end, /main\.lock/);
     assert.deepEqual(joined(view), before);
   }
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
