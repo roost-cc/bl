@@ -35,15 +35,15 @@
  * `box_start` gives one with the outcome `crash` and the crash's message. A
  * box that runs no step (a wait box, a failing step gate, a resumed start
  * with an outcome, an interactive step with no terminal) gets no box records.
- * Its first commit holds the `flow_start` and `active: <start>`. The checks read the item's
- * state through a read view (`readView`), and the commit gets that view, so it fails with
- * `ECHANGED` and writes nothing when another writer changed the item's `state.json` since (a
- * `set_status` box of another item's flow changes it without the item lock); a
- * resumed invocation keeps there the agent `session` of its start box
- * and the step result `applied` that the box kept. A
- * resumed start with an outcome (a logged outcome, or a held
- * transition) runs no step there: the `flow_start` goes in the commit of that
- * outcome's arrow, and the node is never `active`. Then, for each node:
+ * Its first commit holds the `flow_start` and `active: <start>`. The checks
+ * read the item's state through a read view (`readView`), and the commit gets
+ * that view, so it fails with `ECHANGED` and writes nothing when another
+ * writer changed the item's `state.json` since (a `set_status` box of another
+ * item's flow changes it without the item lock); a resumed invocation keeps
+ * there the agent `session` of its start box and the step result `applied`
+ * that the box kept. A resumed start with an outcome (a logged outcome, or a
+ * held transition) runs no step there: the `flow_start` goes in the commit of
+ * that outcome's arrow, and the node is never `active`. Then, for each node:
  *
  *   1. the visit limit (`max_box_visits`);
  *   2. the step gate with the entry gates of the subflows the flow enters;
@@ -98,15 +98,15 @@
  *      box makes a new view, makes its whole decision (5 and 6) again on it,
  *      and commits what the new decision gives; the step does not run again.
  *      So an outcome that `bl outcome` commits after the first decision read
- *      the log still wins. The commit holds
- *      the step's staged writes, the status and the run state that follows,
- *      `active: <next node>` with `host`, or at the end the end run state and a
- *      `flow_end`. It holds no `session`, so a session id lasts only while its
- *      box runs, or until a resume of an `idle` end at the box (3) or of a
- *      `gated before` end at the box (2). Every field of `state.json` that the
- *      runner does not own (`counters`, `changes`, `bases`) is kept from the
- *      last commit, and a staged `state.json` of the item replaces only the
- *      ones it gives (`keptFields`).
+ *      the log still wins. The commit holds the step's staged writes, the
+ *      status and the run state that follows, `active: <next node>` with
+ *      `host`, or at the end the end run state and a `flow_end`. It holds no
+ *      `session`, so a session id lasts only while its box runs, or until a
+ *      resume of an `idle` end at the box (3) or of a `gated before` end at
+ *      the box (2). Every field of `state.json` that the runner does not own
+ *      (`counters`, `changes`, `bases`) is kept from the last commit, and a
+ *      staged `state.json` of the item replaces only the ones it gives
+ *      (`keptFields`).
  *
  * So the stored run state names each step before the step starts, and a crash
  * leaves `active: <box>` of a box that has not finished; the item then reads
