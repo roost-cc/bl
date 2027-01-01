@@ -197,9 +197,11 @@ async function pushedButUnrecorded(/** @type {number} */ nth) {
     if (message === 'merged' && ++calls === nth) throw new Error('injected state commit failure');
     return b.commit(message, fn);
   };
-  await assert.rejects(runMerge(b, failing), /injected state commit failure/);
-  // A second later, `commit-tree` makes another merge commit than the one on origin.
-  await new Promise((resolve) => setTimeout(resolve, 1100));
+  // The first merge commit gets a fixed committer date, so the retry's `commit-tree`, at the real
+  // time, makes another merge commit than the one on origin.
+  await withEnv({ GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z' }, () =>
+    assert.rejects(runMerge(b, failing), /injected state commit failure/),
+  );
   return { b, failed: nth === 1 ? 'api' : 'web' };
 }
 
