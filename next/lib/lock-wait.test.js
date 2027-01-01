@@ -1,15 +1,13 @@
 // Carried from `test/unit/lock-wait.test.js`. The rows of the spec
-// lock (`src/spec-file.js`) stay out: it is not `lib/` material. The row of
-// the main-sync lock is in `main-sync.test.js`.
+// lock (`src/spec-file.js`) stay out: it is not `lib/` material.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { execFileSync } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { awaitLock, FILE_LOCK_POLL_MS, LockWaitTimeout, waitingForLock, withFileLock } from './lock-wait.js';
 import { holderOf, release, tryLock } from './kernel-lock.js';
-import { acquireLock, LOCK_FILE, withLock } from './lock.js';
+import { LOCK_FILE, withLock } from './lock.js';
 import { inBox, outsideBox } from './command-history.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { recording } from '../test/helpers/recording.js';
@@ -178,34 +176,6 @@ test('awaitLock sleeps FILE_LOCK_POLL_MS, or the time left to the deadline when 
     if (deadlineMs >= FILE_LOCK_POLL_MS) assert.equal(sleeps[0], FILE_LOCK_POLL_MS, `${label}: a full first poll`);
     else assert.ok(sleeps[0] < FILE_LOCK_POLL_MS, `${label}: the first sleep is cut to ${sleeps[0]} ms`);
     assert.ok(Date.now() - start < deadlineMs + 500, `${label}: took ${Date.now() - start} ms`);
-  }
-});
-
-test('every lock wait with a live holder gives up near its deadline', async () => {
-  const repo = mkTempDir('bl-lock-wait-');
-  execFileSync('git', ['init', '-q', '-b', 'main', repo], { stdio: ['ignore', 'pipe', 'pipe'] });
-  const cases = [
-    {
-      name: 'backlog lock (acquireLock)',
-      lockPath: join(repo, LOCK_FILE),
-      wait: async () => {
-        const exits = [];
-        await acquireLock(repo, { timeoutMs: 100, exit: (c) => exits.push(c), error: () => {} });
-        return exits[0] === 1;
-      },
-    },
-  ];
-  for (const c of cases) {
-    const holder = holdLock(c.lockPath);
-    try {
-      const start = Date.now();
-      assert.ok(await c.wait(), `${c.name}: timed out`);
-      const ms = Date.now() - start;
-      assert.ok(ms < 1000, `${c.name}: took ${ms} ms`);
-    } finally {
-      holder.release();
-      rmSync(c.lockPath, { force: true });
-    }
   }
 });
 

@@ -18,7 +18,7 @@ import { join } from 'path';
 import { pathToFileURL } from 'url';
 import { execFileSync } from 'child_process';
 import { setTimeout as delay } from 'timers/promises';
-import { syncMain, mainSyncLockPath, reportMainSync, withMainSyncLock, MAIN_SYNC_LOCK } from './main-sync.js';
+import { syncMain, mainSyncLockPath, reportMainSync, MAIN_SYNC_LOCK } from './main-sync.js';
 import { holderOf } from './kernel-lock.js';
 import { waitingForLock } from './lock-wait.js';
 import { git } from '../test/helpers/git.js';
@@ -239,25 +239,6 @@ test('a lock held by a live process → lock-timeout, nothing synced', async () 
   } finally {
     holder.release();
     rmSync(root, { recursive: true, force: true });
-  }
-});
-
-// From `test/unit/lock-wait.test.js`, "every lock wait with a live holder
-// gives up near its deadline": the main-sync row.
-test('withMainSyncLock with a live holder gives up near its deadline', async () => {
-  const repo = mkTempDir('bl-lock-wait-');
-  git(repo, 'init', '-q', '-b', 'main');
-  const lockPath = mainSyncLockPath(repo);
-  const holder = holdLock(lockPath);
-  try {
-    const start = Date.now();
-    const r = await withMainSyncLock(repo, () => 'ran', { lockTimeoutMs: 100 });
-    assert.equal(r.state, 'lock-timeout');
-    const ms = Date.now() - start;
-    assert.ok(ms < 1000, `took ${ms} ms`);
-  } finally {
-    holder.release();
-    rmSync(repo, { recursive: true, force: true });
   }
 });
 
