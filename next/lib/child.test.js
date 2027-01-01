@@ -582,20 +582,26 @@ test('runLongChild ends its child with SIGTERM when opts.signal fires', async ()
   assert.equal(r.error?.name, 'AbortError');
 });
 
-// The one test of the default delay. It records each timer's delay and runs a timer of
-// SIGKILL_AFTER_MS at once, so the test does not wait the real delay.
+// The one test of the default delay, and of a caller's sigkillAfter. It records each timer's delay
+// and runs a timer of SIGKILL_AFTER_MS at once, so the test does not wait the real delay.
 test('run_long_child_sigkills_a_child_that_ignores_sigterm', async (t) => {
   const timers = recordTimers(t, (ms) => (ms === SIGKILL_AFTER_MS ? 0 : ms));
-  const child = ignoresSigterm(mkTempDir('bl-child-long-'));
-  const controller = new AbortController();
-  const wait = runLongChild(child.command, child.args, { signal: controller.signal });
-  await child.ready();
-  controller.abort();
-  const r = await wait;
-  assert.equal(r.signal, 'SIGKILL');
-  assert.equal(r.error?.name, 'AbortError');
-  const delays = timers.map(({ ms }) => ms);
-  assert.ok(delays.includes(SIGKILL_AFTER_MS), `the delays of the timers: ${delays}`);
+  for (const [opts, expected] of [
+    [{}, SIGKILL_AFTER_MS],
+    [{ sigkillAfter: 50 }, 50],
+  ]) {
+    timers.length = 0;
+    const child = ignoresSigterm(mkTempDir('bl-child-long-'));
+    const controller = new AbortController();
+    const wait = runLongChild(child.command, child.args, { ...opts, signal: controller.signal });
+    await child.ready();
+    controller.abort();
+    const r = await wait;
+    assert.equal(r.signal, 'SIGKILL');
+    assert.equal(r.error?.name, 'AbortError');
+    const delays = timers.map(({ ms }) => ms);
+    assert.ok(delays.includes(expected), `${JSON.stringify(opts)}: the delays of the timers: ${delays}`);
+  }
 });
 
 test('a long child that exits on SIGTERM gets no SIGKILL, and no SIGKILL timer holds bl', () => {

@@ -35,6 +35,7 @@ import {
 import { ignoresSigterm } from '../test/helpers/ignores-sigterm.js';
 import { recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { recordTimers } from '../test/helpers/timers.js';
 
 const probe = scopeAvailable();
 const skip = probe.ok ? false : probe.why;
@@ -155,7 +156,8 @@ test('a scoped command gets its arguments as given: systemd-run expands no $ in 
 test(
   'a scoped long child that ignores SIGTERM gets SIGKILL sigkillAfter ms after the stop signal',
   { skip },
-  async () => {
+  async (t) => {
+    const timers = recordTimers(t);
     const unit = scopeUnitName(UNIT, 8);
     const child = ignoresSigterm(mkTempDir('bl-scope-kill-'));
     const controller = new AbortController();
@@ -170,6 +172,8 @@ test(
       const r = await wait;
       assert.equal(r.signal, 'SIGKILL');
       assert.equal(r.error?.message, 'The operation was aborted');
+      const delays = timers.map(({ ms }) => ms);
+      assert.ok(delays.includes(300), `the delays of the timers: ${delays}`);
     } finally {
       stopScope(unit);
     }
