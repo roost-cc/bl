@@ -9,7 +9,7 @@
  */
 
 import { describeExit, git } from '../lib/child.js';
-import { withLock } from '../lib/lock.js';
+import { underBacklogLock } from './follow.js';
 import { headOf } from './commit.js';
 import { itemDefinition, itemTypes, keptRead, namedListing } from './items.js';
 import { keptParses } from './parse-cache.js';
@@ -59,7 +59,7 @@ import { keptParses } from './parse-cache.js';
  */
 export async function commitView(ctx) {
   if (ctx.commit !== undefined) return ctx;
-  const commit = await withLock(ctx.backlogDir, () => headOf(ctx.backlogDir));
+  const commit = await underBacklogLock(ctx.backlogDir, () => headOf(ctx.backlogDir));
   // Each entry is `<mode> <type> <oid>`, a tab and the path (`git help ls-tree`, `-z`).
   const files = String(gitOutput(ctx, ['ls-tree', '-r', '-z', commit]))
     .split('\0')

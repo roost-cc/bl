@@ -2,7 +2,7 @@
 // gate, with fake steps, on a committed backlog repo.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { join } from 'path';
 import { parse, stringify } from 'yaml';
@@ -11,7 +11,9 @@ import { runChild } from '../lib/child.js';
 import { holderOf } from '../lib/kernel-lock.js';
 import { itemLockPath } from '../lib/lock.js';
 import { ALLOWED_SIGNERS } from '../lib/ssh-signature.js';
+import { JOURNAL, writeJournal } from '../store/follow.js';
 import { itemDir } from '../store/items.js';
+import { digest } from '../store/signatures.js';
 import { STEPS } from '../steps/index.js';
 import { StoreCheckError, storeWrite } from '../store/write.js';
 import { WITH_RANK, createItems, definedSteps, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
@@ -162,6 +164,19 @@ test("runFlow takes a story from the run entry's start box to stop: one commit f
     commits: [],
   });
   assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'idle' });
+});
+
+test('an invocation finishes the journal that a killed bl left before it checks its item', async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const path = join(itemDir(ctx, id).path, 'state.json');
+  // `main` holds the story's state, and the checkout a text that fails the item check: a bl
+  // killed after it moved `main` and before it wrote the file leaves this.
+  writeFileSync(join(ctx.backlogDir, path), 'not json\n');
+  writeJournal(ctx.backlogDir, { entries: [{ commit: head(ctx), files: { [path]: digest('not json\n') } }], held: {} });
+  const result = await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue: fakeSteps().catalogue });
+  assert.equal(result.ended, 'stop');
+  assert.equal(existsSync(join(ctx.backlogDir, JOURNAL)), false);
 });
 
 test('the stored run state names each step before it runs: active at its box, on this host', async () => {

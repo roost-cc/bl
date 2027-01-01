@@ -21,7 +21,7 @@
 
 import { runBacklogStage } from '../../engine/flow-set.js';
 import { parseRun } from '../../engine/run-state.js';
-import { withLock } from '../../lib/lock.js';
+import { underBacklogLock } from '../../store/follow.js';
 import { warn } from '../../lib/stderr.js';
 import { commitPaths, committedText, TRAILER } from '../../store/commit.js';
 import { readState } from '../../store/item-json.js';
@@ -169,7 +169,7 @@ export const sync = {
     // No -m, and -m values that are all blank, give git no message.
     if (message.trim() === '') throw new UsageError('--commit needs a message: -m <message>');
     if (ids.length === 0) throw new UsageError('--commit needs at least one --item');
-    const { commit, paths: named } = await withLock(
+    const { commit, paths: named } = await underBacklogLock(
       ctx.backlogDir,
       // The check reads the configuration that the files hold under the lock.
       async () => await commitNamed(currentContext(ctx), { message, ids, paths }),

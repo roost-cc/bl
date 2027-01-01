@@ -42,7 +42,8 @@ import { join } from 'path';
 import { BL_PUSH_PATH, describeExit, git as runGit, interruptKept, raiseAfter, startDetached } from '../lib/child.js';
 import { recorderKeepDays } from '../lib/command-history.js';
 import { heldDescriptor, holderOf } from '../lib/kernel-lock.js';
-import { LOCK_DIR, LOCK_FILE, withLock } from '../lib/lock.js';
+import { LOCK_DIR, LOCK_FILE } from '../lib/lock.js';
+import { underBacklogLock } from './follow.js';
 import { LockWaitTimeout, withFileLock } from '../lib/lock-wait.js';
 import {
   MAIN_REFSPEC,
@@ -181,7 +182,7 @@ class BacklogLockTimeout extends Error {}
  */
 async function withBacklogLocks(root, fn) {
   try {
-    return await withLock(root, async () => await withMainSyncLock(root, fn), {
+    return await underBacklogLock(root, async () => await withMainSyncLock(root, fn), {
       exit: () => {
         throw new BacklogLockTimeout();
       },

@@ -34,7 +34,7 @@ import { quote } from 'shell-quote';
 import { fileURLToPath } from 'url';
 import { checkValue, tokensOf } from '../config/check.js';
 import { git } from '../lib/child.js';
-import { withLock } from '../lib/lock.js';
+import { underBacklogLock } from './follow.js';
 import { headOf } from './commit.js';
 import { definitionFindings } from './definition-rules.js';
 import * as containment from './engines/containment.js';
@@ -306,7 +306,7 @@ function keptGraphTexts(ctx) {
  *   lookup still searches the kept items for its id (`itemDir`).
  * - It reads each graph file once, when it is made, and answers every graph
  *   read from that text (`graphFileText`).
- * - It makes these reads under the backlog lock (`withLock`), which a store
+ * - It makes these reads under the backlog lock (`underBacklogLock`), which a store
  *   write holds from its first file to its commit, or to the last file that
  *   it puts back. So the graph files and the directories of one view are of
  *   one state of the backlog: the state before a store write of another
@@ -353,7 +353,7 @@ export async function listingView(ctx) {
   for (;;) {
     await pendingWrite(ctx.backlogDir);
     // A store write of this process can start while the view waits for the lock: then no read, and one more wait.
-    const view = await withLock(ctx.backlogDir, () =>
+    const view = await underBacklogLock(ctx.backlogDir, () =>
       pendingWrite(ctx.backlogDir) === undefined
         ? { ...ctx, listings: dirListings(ctx), graphTexts: keptGraphTexts(ctx), parses: keptParses() }
         : null,

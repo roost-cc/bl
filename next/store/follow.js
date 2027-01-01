@@ -1,0 +1,258 @@
+/**
+ * follow.js — the journal of the backlog checkout, the follow that brings the
+ * checkout to a commit, and the one function that takes the backlog lock for
+ * the store and the commands.
+ *
+ * A writer that moves `main` first notes in the journal (`.bl/journal.json`,
+ * which git ignores) the commit and, for each file that the move changes, the
+ * hash of the text that the checkout holds, or null for a file that is not
+ * there. Then it moves `main`, follows, and drops the entry. A `bl` that a
+ * kill ends on the way leaves the entry, and the next take of the backlog lock
+ * (`underBacklogLock`) finishes it before it does anything else.
+ *
+ * The follow of one file: a file that holds what the commit holds is done; a
+ * file that holds the noted text (or is absent where the note is null) gets
+ * the commit's text, or goes when the commit has no such file; any other file
+ * holds an edit that is not bl's, and keeps it. Such a file is held: the
+ * journal names it until the file holds what `HEAD` holds, and bl warns once
+ * with the two commands that settle it. Each step is safe to run again, so a
+ * follow that a kill cut short is finished by the same function.
+ *
+ * Only a process that holds the backlog lock reads or writes the journal,
+ * and every writer of it holds that lock, so the finish never asks whether
+ * another writer is alive.
+ */
+
+import { existsSync, readdirSync, readFileSync, rmdirSync, unlinkSync, mkdirSync } from 'fs';
+import { dirname, join } from 'path';
+import { atomicWriteFile } from '../lib/atomic-write.js';
+import { describeExit, git, gitOut } from '../lib/child.js';
+import { assertHeld } from '../lib/kernel-lock.js';
+import { LOCK_FILE, withLock } from '../lib/lock.js';
+import { withMainSyncLock } from '../lib/main-sync.js';
+import { shellWord } from '../lib/shell-word.js';
+import { warn } from '../lib/stderr.js';
+import { checkValue } from '../config/check.js';
+import { committedText } from './commit.js';
+import { jsonFile, jsonText, throwFaults } from './item-json.js';
+import { backlogText } from './items.js';
+import { literal } from './paths.js';
+import { digest } from './signatures.js';
+import JOURNAL_SCHEMA from './schemas/journal.schema.json' with { type: 'json' };
+
+/**
+ * @typedef {{ commit: string, files: Record<string, string|null> }} JournalEntry
+ * @typedef {{ entries: JournalEntry[], held: Record<string, string> }} Journal
+ */
+
+/** The journal file, backlog-relative. */
+export const JOURNAL = join('.bl', 'journal.json');
+
+/** A journal with no entry and no held path: the one that no file stands for. */
+const EMPTY = () => /** @type {Journal} */ ({ entries: [], held: {} });
+
+/**
+ * The journal of the backlog `root`, empty when its file is not there. A file
+ * that is not JSON or fails the journal's schema is an error that names the
+ * file, and the file stays.
+ * @param {string} root
+ * @returns {Journal}
+ */
+export function readJournal(root) {
+  const path = join(root, JOURNAL);
+  let text;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (e) {
+    if (/** @type {NodeJS.ErrnoException} */ (e).code === 'ENOENT') return EMPTY();
+    throw e;
+  }
+  const { faults, value } = jsonFile(text, (v) => checkValue(JOURNAL_SCHEMA, v));
+  throwFaults(path, faults);
+  return /** @type {Journal} */ (value);
+}
+
+/**
+ * Write `journal` as the journal of `root`, whole or not at all
+ * (`atomicWriteFile`). A journal with no entry and no held path removes the file.
+ * @param {string} root
+ * @param {Journal} journal
+ */
+export function writeJournal(root, journal) {
+  const path = join(root, JOURNAL);
+  if (journal.entries.length === 0 && Object.keys(journal.held).length === 0) {
+    try {
+      unlinkSync(path);
+    } catch (e) {
+      if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'ENOENT') throw e;
+    }
+    return;
+  }
+  atomicWriteFile(root, path, jsonText(journal));
+}
+
+/**
+ * The permission bits of the regular file `path` in `commit`, `null` when
+ * `commit` has no entry there, or `undefined` for an entry that is not a
+ * regular file (a link, a submodule or a directory).
+ * @param {string} root
+ * @param {string} commit
+ * @param {string} path
+ * @returns {number|null|undefined}
+ */
+function modeOf(root, commit, path) {
+  // `<mode> <type> <oid>`, a tab and the path (`git help ls-tree`).
+  const line = gitOut(root, ['ls-tree', commit, '--', ...literal([path])]);
+  if (line === '') return null;
+  const mode = line.split(' ')[0];
+  if (mode === '100644') return 0o644;
+  if (mode === '100755') return 0o755;
+  return undefined;
+}
+
+/** Remove the directory `dir` and each parent below `root` that this leaves empty. */
+function removeEmptyDirs(root, dir) {
+  for (let d = dir; d !== root && d.startsWith(root); d = dirname(d)) {
+    if (!existsSync(d) || readdirSync(d).length > 0) return;
+    rmdirSync(d);
+  }
+}
+
+/**
+ * Bring each file of `files` in the checkout of `root` to what `commit` holds,
+ * by the rule of this module's header, then set the index entries of the done
+ * paths to those of `HEAD` with one `git reset`. Gives the held paths. A run
+ * that a kill cut short, run again, gives the same end state.
+ * @param {string} root
+ * @param {string} commit
+ * @param {Record<string, string|null>} files  each path with the hash of the text bl expects, or null
+ * @returns {string[]}  the held paths
+ */
+export function follow(root, commit, files) {
+  const ctx = { backlogDir: root };
+  /** @type {string[]} */
+  const done = [];
+  /** @type {string[]} */
+  const held = [];
+  for (const [path, noted] of Object.entries(files)) {
+    const mode = modeOf(root, commit, path);
+    const now = backlogText(ctx, path);
+    const target = mode === null ? null : committedText(root, path, commit);
+    if (mode !== undefined && now === target) {
+      done.push(path);
+      continue;
+    }
+    const expected = noted === null ? now === null : now !== null && digest(now) === noted;
+    if (mode === undefined || !expected) {
+      held.push(path);
+      continue;
+    }
+    const abs = join(root, path);
+    if (target === null) {
+      unlinkSync(abs);
+      removeEmptyDirs(root, dirname(abs));
+    } else {
+      mkdirSync(dirname(abs), { recursive: true });
+      try {
+        atomicWriteFile(root, abs, target, { unchanged: now, mode: /** @type {number} */ (mode) });
+      } catch (e) {
+        // A hand save between the compare and the rename: the file keeps it.
+        if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'ECHANGED') throw e;
+        held.push(path);
+        continue;
+      }
+    }
+    done.push(path);
+  }
+  if (done.length > 0) gitOut(root, ['reset', '-q', '--', ...literal(done)]);
+  return held;
+}
+
+/**
+ * Warn that the file `path` of `root` holds an edit and did not follow `commit`,
+ * with the two commands that settle it.
+ * @param {string} root
+ * @param {string} path
+ * @param {string} commit
+ */
+function warnHeld(root, path, commit) {
+  warn(
+    `${path} holds an edit that bl did not make, so it did not follow commit ${commit}, and bl ` +
+      `writes no change to it until it holds what HEAD holds; to drop the edit: ` +
+      `git -C ${shellWord(root)} checkout HEAD -- ${shellWord(path)}; to keep it: ` +
+      `bl sync --commit -m <message> with the --item or --path that names the file`,
+  );
+}
+
+/**
+ * Whether `commit` is an ancestor of `HEAD` in `root`: false also for a commit
+ * that git does not have.
+ * @param {string} root
+ * @param {string} commit
+ */
+function reached(root, commit) {
+  const r = git(root, ['merge-base', '--is-ancestor', commit, 'HEAD']);
+  if (r.status === 0) return true;
+  if (r.status === 1) return false;
+  if (git(root, ['cat-file', '-e', `${commit}^{commit}`]).status !== 0) return false;
+  throw new Error(describeExit(r, `git merge-base --is-ancestor ${commit} HEAD`));
+}
+
+/**
+ * Finish the journal of `root`, which a `bl` that was killed may have left.
+ * The caller holds the backlog lock. While `HEAD` is detached it does nothing.
+ * Else, under the main sync lock, it takes each entry in order: an entry whose
+ * commit is not an ancestor of `HEAD` never reached `main`, and goes with no
+ * file touched; any other entry is followed, its held paths go to `held`, and
+ * it goes. Then each held path whose file holds what `HEAD` holds is cleared.
+ * Each path that is held anew gives one warning.
+ * @param {string} root
+ */
+export async function finishJournal(root) {
+  assertHeld(join(root, LOCK_FILE), 'the backlog lock', 'finishing the journal');
+  const journal = readJournal(root);
+  if (journal.entries.length === 0 && Object.keys(journal.held).length === 0) return;
+  if (git(root, ['symbolic-ref', '-q', 'HEAD']).status !== 0) return;
+  const finish = () => {
+    const held = { ...journal.held };
+    for (const { commit, files } of journal.entries) {
+      if (!reached(root, commit)) continue;
+      for (const path of follow(root, commit, files)) {
+        if (held[path] === undefined) warnHeld(root, path, commit);
+        held[path] = commit;
+      }
+    }
+    for (const path of Object.keys(held)) {
+      if (backlogText({ backlogDir: root }, path) === committedText(root, path)) delete held[path];
+    }
+    writeJournal(root, { entries: [], held });
+  };
+  if (journal.entries.length === 0) return finish();
+  const result = await withMainSyncLock(root, finish);
+  if (result !== undefined && 'state' in result) {
+    throw new Error(
+      `cannot finish the journal ${join(root, JOURNAL)}: timed out waiting for ${result.lockPath} (PID ${result.holder})`,
+    );
+  }
+}
+
+/**
+ * Run `fn` holding the backlog lock of `root` (`withLock`), after the journal
+ * that a killed `bl` left is finished (`finishJournal`). The store and the
+ * commands take the backlog lock only through here. `options` are `withLock`'s.
+ * @template T
+ * @param {string} root
+ * @param {(handle: import('../lib/kernel-lock.js').LockHandle | undefined) => T | Promise<T>} fn
+ * @param {Parameters<typeof withLock>[2]} [options]
+ * @returns {Promise<T>}
+ */
+export async function underBacklogLock(root, fn, options = {}) {
+  return await withLock(
+    root,
+    async (handle) => {
+      await finishJournal(root);
+      return await fn(handle);
+    },
+    options,
+  );
+}

@@ -66,7 +66,8 @@ import { outsideBox, recordingFor } from '../lib/command-history.js';
 import { isMapping } from '../config/files.js';
 import { notStatus } from '../config/item-statuses.js';
 import { repoNames } from '../config/load.js';
-import { canonical, withLock } from '../lib/lock.js';
+import { canonical } from '../lib/lock.js';
+import { underBacklogLock } from './follow.js';
 import { commitPaths, TRAILER } from './commit.js';
 import { DOCUMENT, checkDocument, parseDocument } from './document.js';
 import {
@@ -689,7 +690,7 @@ export async function storeWrite(ctx, commit, fn) {
     if (outer.includes(root)) throw new Error(`a store write to ${root} cannot start inside another store write to it`);
     const run = (queues.get(root) ?? Promise.resolve()).then(() =>
       running.run([...outer, root], async () =>
-        withLock(ctx.backlogDir, async () => writeLocked(currentContext(ctx), commit, fn)),
+        underBacklogLock(ctx.backlogDir, async () => writeLocked(currentContext(ctx), commit, fn)),
       ),
     );
     const done = run.then(

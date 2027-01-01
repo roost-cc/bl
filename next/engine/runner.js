@@ -3,7 +3,9 @@
  * flow to `stop` or to a failing gate.
  *
  * `runFlow(ctx, { id, by, entry | resume, catalogue })` holds the item
- * lock for the whole invocation. The first invocation, and one after any
+ * lock for the whole invocation. Each invocation first finishes the journal
+ * that a killed `bl` left (`underBacklogLock`), when its file is there, so it
+ * reads its item as `main` holds it. The first invocation, and one after any
  * wake but a local commit's (`reflog`), first pulls the backlog
  * (`pullBacklog`), so its checks see what other clones pushed: a
  * pull that fails is a warning and the invocation goes on from the local
@@ -157,7 +159,8 @@
  * fails prints one line and changes neither the result nor the crash.
  */
 
-import { relative } from 'path';
+import { existsSync } from 'fs';
+import { join, relative } from 'path';
 import { hostname } from 'os';
 import { ConfigurationFaults } from '../config/check.js';
 import { BL_CHILD_PATH } from '../lib/child.js';
@@ -169,6 +172,7 @@ import { agentList } from '../steps/capacity.js';
 import { sendAlert } from '../steps/notify.js';
 import { repoContexts as itemRepoContexts, snapshot as takeSnapshot } from '../steps/worktrees.js';
 import { TRAILER } from '../store/commit.js';
+import { JOURNAL, underBacklogLock } from '../store/follow.js';
 import { readState } from '../store/item-json.js';
 import { currentContext, existingItem } from '../store/items.js';
 import { LOG, lastState, readJsonl } from '../store/jsonl.js';
@@ -682,6 +686,9 @@ async function invoke(
     return session?.box === box ? { session } : {};
   };
 
+  // A reader takes no lock, so it could read files that a killed bl left behind `main`: the
+  // journal's file says so, and the take of the backlog lock finishes it first.
+  if (existsSync(join(ctx.backlogDir, JOURNAL))) await underBacklogLock(ctx.backlogDir, () => {});
   // The checks below decide on what other clones pushed. The item lock is held, and
   // the pull takes the backlog lock after it.
   if (pull) {

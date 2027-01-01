@@ -1,0 +1,187 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { cpSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'fs';
+import { join } from 'path';
+import { git, initRepo } from '../test/helpers/git.js';
+import { stderrOfAsync } from '../test/helpers/streams.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
+import { finishJournal, follow, JOURNAL, readJournal, underBacklogLock, writeJournal } from './follow.js';
+import { digest } from './signatures.js';
+
+/** The files of the old commit, and of the new one: `null` for none, `{ link }` for a link. */
+const OLD = { 'same.md': 's\n', 'a.md': 'a1\n', 'b.md': 'b1\n', 'gone/deep/x.md': 'x\n' };
+const NEW = {
+  'same.md': 's\n',
+  'a.md': 'a2\n',
+  'b.md': 'b2\n',
+  'new/dir/c.sh': '#!/bin/sh\n',
+  'link.md': { link: 'a.md' },
+};
+
+/** Each path of the new commit's change, with the hash of the old text or null, as a writer notes it. */
+const NOTED = Object.fromEntries(
+  [...new Set([...Object.keys(OLD), ...Object.keys(NEW)])].map((p) => [
+    p,
+    OLD[p] === undefined ? null : digest(OLD[p]),
+  ]),
+);
+
+/**
+ * A backlog whose `main` has moved to the new commit while its checkout and its
+ * index still hold the old one, as a `bl` killed after it moved `main` leaves
+ * it. Built once; each test works on its own copy (`backlog`).
+ */
+const FIXTURE = (() => {
+  const root = mkTempDir('bl-follow-fixture-');
+  initRepo(root);
+  writeFileSync(join(root, '.gitignore'), '.bl/\n');
+  const put = (files) => {
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(join(root, path, '..'), { recursive: true });
+      if (typeof text === 'string') writeFileSync(join(root, path), text);
+      else symlinkSync(text.link, join(root, path));
+    }
+  };
+  put(OLD);
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'old');
+  const old = git(root, 'rev-parse', 'HEAD');
+  git(root, 'rm', '-q', '-r', 'gone');
+  put(NEW);
+  git(root, 'add', '-A');
+  git(root, 'update-index', '--chmod=+x', 'new/dir/c.sh');
+  git(root, 'commit', '-q', '-m', 'new');
+  const commit = git(root, 'rev-parse', 'HEAD');
+  git(root, 'reset', '-q', '--hard', old);
+  git(root, 'update-ref', 'HEAD', commit);
+  return { root, commit };
+})();
+
+/** A copy of the fixture: `{ root, commit }`. */
+function backlog() {
+  const root = mkTempDir('bl-follow-');
+  cpSync(FIXTURE.root, root, { recursive: true, verbatimSymlinks: true });
+  return { root, commit: FIXTURE.commit };
+}
+
+/** The paths whose index entries differ from `HEAD`'s. */
+const staged = (root) => git(root, 'diff', '--cached', '--name-only').split('\n').filter(Boolean).sort();
+
+/** The text of the backlog file `path`, or null when it is not there. */
+const text = (root, path) => (existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8') : null);
+
+test('follow: a file that holds what the commit holds is done', () => {
+  const { root, commit } = backlog();
+  assert.deepEqual(follow(root, commit, { 'same.md': digest('other\n') }), []);
+  assert.equal(text(root, 'same.md'), 's\n');
+});
+
+test('follow: a file that holds the noted text gets the commit text, and its index entry is that of HEAD', () => {
+  const { root, commit } = backlog();
+  assert.deepEqual(follow(root, commit, { 'a.md': NOTED['a.md'] }), []);
+  assert.equal(text(root, 'a.md'), 'a2\n');
+  assert.ok(!staged(root).includes('a.md'));
+});
+
+test('follow: an absent file noted null is made with its new directories and the mode of the commit', () => {
+  const { root, commit } = backlog();
+  assert.deepEqual(follow(root, commit, { 'new/dir/c.sh': null }), []);
+  assert.equal(text(root, 'new/dir/c.sh'), '#!/bin/sh\n');
+  assert.equal(statSync(join(root, 'new/dir/c.sh')).mode & 0o777, 0o755);
+});
+
+test('follow: a file that the commit does not have goes, with each directory that this leaves empty', () => {
+  const { root, commit } = backlog();
+  assert.deepEqual(follow(root, commit, { 'gone/deep/x.md': NOTED['gone/deep/x.md'] }), []);
+  assert.equal(existsSync(join(root, 'gone')), false);
+  assert.ok(!staged(root).includes('gone/deep/x.md'));
+});
+
+test('follow: a file with another text is held and keeps it', () => {
+  const { root, commit } = backlog();
+  writeFileSync(join(root, 'b.md'), 'hand\n');
+  assert.deepEqual(follow(root, commit, { 'b.md': NOTED['b.md'] }), ['b.md']);
+  assert.equal(text(root, 'b.md'), 'hand\n');
+});
+
+test('follow: an entry of the commit that is not a regular file is held', () => {
+  const { root, commit } = backlog();
+  assert.deepEqual(follow(root, commit, { 'link.md': null }), ['link.md']);
+  assert.equal(existsSync(join(root, 'link.md')), false);
+});
+
+test('follow: run again after it was cut short, it gives the end state of one run', () => {
+  const once = backlog();
+  const twice = backlog();
+  for (const { root } of [once, twice]) writeFileSync(join(root, 'b.md'), 'hand\n');
+  const held = follow(once.root, once.commit, NOTED);
+  // Cut short: some files followed, and their index entries not set yet.
+  follow(twice.root, twice.commit, { 'a.md': NOTED['a.md'], 'gone/deep/x.md': NOTED['gone/deep/x.md'] });
+  git(twice.root, 'read-tree', 'HEAD~1');
+  assert.deepEqual(follow(twice.root, twice.commit, NOTED), held);
+  for (const path of Object.keys(NOTED)) assert.equal(text(twice.root, path), text(once.root, path), path);
+  assert.equal(existsSync(join(twice.root, 'gone')), existsSync(join(once.root, 'gone')));
+  assert.deepEqual(staged(twice.root), staged(once.root));
+});
+
+test('readJournal reads back what writeJournal wrote, and an empty journal removes the file', () => {
+  const { root, commit } = backlog();
+  assert.deepEqual(readJournal(root), { entries: [], held: {} });
+  const journal = { entries: [{ commit, files: { 'a.md': NOTED['a.md'], 'n.md': null } }], held: { 'b.md': commit } };
+  writeJournal(root, journal);
+  assert.deepEqual(readJournal(root), journal);
+  writeJournal(root, { entries: [], held: {} });
+  assert.equal(existsSync(join(root, JOURNAL)), false);
+});
+
+test('readJournal: a journal that fails its schema is an error that names the file, and the file stays', () => {
+  const { root } = backlog();
+  mkdirSync(join(root, '.bl'), { recursive: true });
+  writeFileSync(join(root, JOURNAL), '{"entries": [{"commit": "x"}], "held": {}}\n');
+  assert.throws(
+    () => readJournal(root),
+    (e) => e.message.includes(join(root, JOURNAL)),
+  );
+  assert.ok(existsSync(join(root, JOURNAL)));
+});
+
+test('finishJournal throws unless this process holds the backlog lock', async () => {
+  const { root } = backlog();
+  await assert.rejects(finishJournal(root), /does not hold the backlog lock/);
+});
+
+test('finishing the journal drops an entry whose commit never reached main, and touches no file', async () => {
+  const { root } = backlog();
+  const orphan = git(root, 'commit-tree', 'HEAD^{tree}', '-m', 'never on main');
+  writeJournal(root, { entries: [{ commit: orphan, files: { 'a.md': NOTED['a.md'] } }], held: {} });
+  await underBacklogLock(root, () => {});
+  assert.equal(text(root, 'a.md'), 'a1\n');
+  assert.equal(existsSync(join(root, JOURNAL)), false);
+});
+
+test('finishing the journal follows an entry of main before the callback, holds an edited file and warns once', async () => {
+  const { root, commit } = backlog();
+  writeFileSync(join(root, 'b.md'), 'hand\n');
+  writeJournal(root, { entries: [{ commit, files: { 'a.md': NOTED['a.md'], 'b.md': NOTED['b.md'] } }], held: {} });
+  const { value, chunks } = await stderrOfAsync(() => underBacklogLock(root, () => text(root, 'a.md')));
+  assert.equal(value, 'a2\n');
+  assert.deepEqual(readJournal(root), { entries: [], held: { 'b.md': commit } });
+  const warnings = chunks.join('').split('\n').filter(Boolean);
+  assert.equal(warnings.length, 1);
+  for (const part of ['b.md', commit, 'checkout HEAD --', 'bl sync --commit'])
+    assert.ok(warnings[0].includes(part), part);
+  // A later take of the lock warns no more for the path that stays held.
+  const again = await stderrOfAsync(() => underBacklogLock(root, () => {}));
+  assert.deepEqual(again.chunks, []);
+});
+
+test('finishing the journal clears a held path that holds what HEAD holds, and keeps one that does not', async () => {
+  const { root, commit } = backlog();
+  writeFileSync(join(root, 'a.md'), 'a2\n');
+  writeJournal(root, { entries: [], held: { 'a.md': commit, 'b.md': commit } });
+  await underBacklogLock(root, () => {});
+  assert.deepEqual(readJournal(root).held, { 'b.md': commit });
+  writeFileSync(join(root, 'b.md'), 'b2\n');
+  await underBacklogLock(root, () => {});
+  assert.equal(existsSync(join(root, JOURNAL)), false);
+});

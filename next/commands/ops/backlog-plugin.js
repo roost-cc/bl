@@ -17,7 +17,7 @@
  */
 
 import { runBacklogStage } from '../../engine/flow-set.js';
-import { withLock } from '../../lib/lock.js';
+import { underBacklogLock } from '../../store/follow.js';
 import { markdownFiles, namedPaths, PathRefused } from '../../store/paths.js';
 import { UsageError } from '../dispatch.js';
 
@@ -68,7 +68,7 @@ export const backlogPlugin = {
       }
       return await runBacklogStage(ctx, stage, markdownFiles(ctx, named, { changed: false }));
     };
-    return stage === FORMAT ? await withLock(ctx.backlogDir, run) : await run();
+    return stage === FORMAT ? await underBacklogLock(ctx.backlogDir, run) : await run();
   },
   status: (records) => Math.max(0, ...records.map((record) => record.status)),
 };
