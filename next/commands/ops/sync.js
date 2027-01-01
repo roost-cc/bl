@@ -3,12 +3,13 @@
  * commit the backlog files that an agent or the operator wrote.
  *
  * - `bl sync` pulls (`pullBacklog`, `reportPull`), then pushes a `main` that
- *   is ahead (`pushIfAhead`). An `unsafe` pull fails the command, and nothing
- *   is pushed.
+ *   is ahead (`pushIfAhead`).
  * - `bl sync --commit -m <msg>… --item <id>… [--path <p>…]` takes the backlog
  *   lock and, under it, resolves the named paths (`namedPaths`), formats
  *   their changed Markdown through `backlog.format` (a failure is a warning),
- *   checks each item (`checkItem`), and commits the named paths
+ *   checks each item (`checkItem`) and the graphs, with the graph files under
+ *   the named paths that differ from `HEAD`, as a store write does
+ *   (`graphFindings`), and commits the named paths
  *   (`commitPaths`) with the trailers of `trailersOf`. After it releases the
  *   lock, it starts the detached push of the commit (`startPush`) and does
  *   not wait for it. At least one `--item` is required, so every commit names
@@ -21,14 +22,16 @@
 
 import { runBacklogStage } from '../../engine/flow-set.js';
 import { parseRun } from '../../engine/run-state.js';
-import { withLock } from '../../lib/lock.js';
+import { underBacklogLock } from '../../store/follow.js';
 import { warn } from '../../lib/stderr.js';
-import { commitPaths, committedText, TRAILER } from '../../store/commit.js';
-import { readState } from '../../store/item-json.js';
-import { backlogText, currentContext, existingItem, itemDir } from '../../store/items.js';
-import { committablePaths, markdownFiles, namedPaths, oldItemDirs, PathRefused } from '../../store/paths.js';
+import { commitPaths, committedText, throwUnlessAbsent, TRAILER } from '../../store/commit.js';
+import { graphs, graphText } from '../../store/graphs.js';
+import { readState, STATE } from '../../store/item-json.js';
+import { git } from '../../lib/child.js';
+import { backlogText, currentContext, existingItem, idOf, itemDir, itemIdOfName, typeDir } from '../../store/items.js';
+import { committablePaths, markdownFiles, namedPaths, oldItemDirs, PathRefused, within } from '../../store/paths.js';
 import { pullBacklog, pushIfAhead, reportPull, startPush } from '../../store/sync.js';
-import { byId, checkItem, StoreCheckError } from '../../store/write.js';
+import { byId, checkItem, graphFindings, StoreCheckError } from '../../store/write.js';
 import { UsageError } from '../dispatch.js';
 
 /** The run states whose box a commit names in `Bl-Step` (`parseRun`). */
@@ -67,9 +70,6 @@ const ARGS = Object.freeze({
 async function pullAndPush(ctx) {
   const pull = await pullBacklog(ctx.backlogDir);
   reportPull(pull, ctx.backlogDir);
-  if (pull.state === 'unsafe') {
-    throw new Error(`the pull of the backlog ${ctx.backlogDir} left its checkout unsafe; nothing was pushed`);
-  }
   await pushIfAhead(ctx.backlogDir);
   return { pull: pull.state, commit: null, paths: [] };
 }
@@ -129,10 +129,56 @@ async function commitNamed(ctx, { message, ids, paths }) {
     const dirs = [item.path, .../** @type {Map<string, string[]>} */ (olds.get(item.id)).keys()];
     return dirs.map((dir) => committedText(ctx.backlogDir, `${dir}${rest}`)).find((text) => text !== null) ?? null;
   };
-  const exists = (/** @type {string} */ id) => itemDir(ctx, id) !== null;
+  // The checks read the backlog as the commit leaves it: a file under the named paths as the disk
+  // holds it, any other as HEAD holds it. They read it as it was at HEAD, in its old directory for a
+  // renamed item.
+  const named = (/** @type {string} */ path) => all.some((p) => within(path, p));
+  const held = (/** @type {string} */ path) => (named(path) ? read(path) : committedText(ctx.backlogDir, path));
+  // An item's directory in the commit: its directory on the disk when that is under the named paths,
+  // else the directory of it that HEAD holds outside them, or null. Existence and status both read it.
+  /** @type {Map<string, string[]>} */
+  const committedDirs = new Map();
+  const find = (/** @type {string} */ text) => {
+    const item = itemDir(ctx, text);
+    if (item !== null && named(item.path)) return item;
+    const { id, type } = idOf(ctx, text);
+    const dir = typeDir(ctx, type);
+    if (!committedDirs.has(type)) {
+      const listed = git(ctx.backlogDir, ['ls-tree', '-z', '-d', '--name-only', `HEAD:${dir}`]);
+      const ok = !listed.error && listed.status === 0;
+      if (!ok) throwUnlessAbsent(ctx.backlogDir, `HEAD:${dir}`, listed, 'git ls-tree');
+      committedDirs.set(type, ok ? listed.stdout.split('\0').filter((name) => name !== '') : []);
+    }
+    const name = /** @type {string[]} */ (committedDirs.get(type)).find(
+      (n) => !named(`${dir}/${n}`) && itemIdOfName(ctx, type, n)?.id === id,
+    );
+    if (name === undefined) return null;
+    return {
+      .../** @type {import('../../store/ids.js').ItemId} */ (itemIdOfName(ctx, type, name)),
+      path: `${dir}/${name}`,
+    };
+  };
+  const exists = (/** @type {string} */ text) => find(text) !== null;
+  const base = (/** @type {string} */ path) => {
+    const item = items.find((i) => within(path, i.path));
+    return item === undefined ? committedText(ctx.backlogDir, path) : baseOf(item)(path);
+  };
+  // Each graph file under the named paths that differs from HEAD; a file that is gone holds the empty graph.
+  const graphFiles = graphs(ctx)
+    .filter((graph) => named(graph.path))
+    .flatMap((graph) => {
+      const text = read(graph.path) ?? graphText(graph, graph.module.empty);
+      const was = committedText(ctx.backlogDir, graph.path);
+      return text === was ? [] : [{ graph, base: was, text }];
+    });
+  const created = new Map(items.filter((item) => base(`${item.path}/${STATE}`) === null).map((i) => [i.id, i]));
   // A commit of direct edits is an edit: refused only for a definition fault that it adds, unless it
   // closes or reopens the item, which is refused for every fault.
-  const findings = items.flatMap((item) => checkItem({ ...ctx, edit: true }, item, read, baseOf(item), exists));
+  const edit = { ...ctx, edit: true, graphTexts: new Map(graphs(ctx).map((g) => [g.path, () => held(g.path)])) };
+  const findings = [
+    ...items.flatMap((item) => checkItem(edit, item, read, baseOf(item), exists)),
+    ...graphFindings(edit, graphFiles, items, held, base, exists, created, find).findings,
+  ];
   if (findings.length > 0) {
     throw new StoreCheckError(findings, 'the items break these rules, so nothing was committed:');
   }
@@ -169,7 +215,7 @@ export const sync = {
     // No -m, and -m values that are all blank, give git no message.
     if (message.trim() === '') throw new UsageError('--commit needs a message: -m <message>');
     if (ids.length === 0) throw new UsageError('--commit needs at least one --item');
-    const { commit, paths: named } = await withLock(
+    const { commit, paths: named } = await underBacklogLock(
       ctx.backlogDir,
       // The check reads the configuration that the files hold under the lock.
       async () => await commitNamed(currentContext(ctx), { message, ids, paths }),

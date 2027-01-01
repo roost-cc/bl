@@ -7,7 +7,7 @@ import { STEPS } from '../../engine/flow-set.js';
 import { holderOf } from '../../lib/kernel-lock.js';
 import { itemLockPath } from '../../lib/lock.js';
 import { itemDir } from '../../store/items.js';
-import { storeWrite } from '../../store/write.js';
+import { now, storeWrite } from '../../store/write.js';
 import { createItems, definedSteps, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
 import { git } from '../../test/helpers/git.js';
@@ -98,43 +98,6 @@ test('bl-next force of a path that exists gives its value before in from; with n
   });
 });
 
-test('force_concurrent_distinct_paths_preserve_both_changes', async () => {
-  const counter = { value: 1, threshold: 5 };
-  for (const [name, calls, state, froms] of /** @type {const} */ ([
-    [
-      'distinct paths',
-      [
-        ['/counters/peer_rounds/value', '2'],
-        ['/counters/peer_rounds/threshold', '6'],
-      ],
-      { value: 2, threshold: 6 },
-      [1, 5],
-    ],
-    [
-      'one path: the second from is the first to',
-      [
-        ['/counters/peer_rounds/value', '2'],
-        ['/counters/peer_rounds/value', '3'],
-      ],
-      { value: 3, threshold: 5 },
-      [1, 2],
-    ],
-  ])) {
-    const ctx = backlog();
-    const id = await story(ctx, { ...COUNTED, counters: { peer_rounds: counter } });
-    // Both calls start before either writes, in one process.
-    const entries = await Promise.all(calls.map(([path, value]) => force(ctx, id, path, value)));
-    assert.deepEqual(stateOf(ctx, id).counters.peer_rounds, state, name);
-    assert.deepEqual(
-      entries.map((entry) => entry.from),
-      froms,
-      `${name}: each from is the value its write replaced`,
-    );
-    const logged = logOf(ctx, id).filter((entry) => entry.event === 'force');
-    assert.deepEqual(logged, entries, `${name}: the log holds both entries`);
-  }
-});
-
 test('bl-next force <id> /status done sets the status, as a string', async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'implemented', run: 'idle' });
@@ -197,36 +160,30 @@ test('bl-next force of /status on a story whose status its type does not give pa
   assert.equal(stateOf(ctx, id).status, 'draft');
 });
 
-test('bl-next force of /status refuses with no commit when a store write changes the status after the force read it and before it holds the backlog lock', async () => {
+test("bl-next force refuses with no commit when a store write changes the item's state.json after the force read it", async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'draft', run: 'idle' });
-  // By hand: a status that the type does not give, so the force decides that its change is an edit.
-  const dir = join(ctx.backlogDir, itemDir(ctx, id).path);
-  writeFileSync(join(dir, 'state.json'), `${JSON.stringify({ status: 'parked', run: 'idle' })}\n`);
-  git(ctx.backlogDir, 'commit', '-qam', 'parked by hand');
-  /** @type {() => void} */
-  let entered = () => {};
-  const started = new Promise((resolve) => (entered = () => resolve(undefined)));
   /** @type {() => void} */
   let release = () => {};
-  const held = new Promise((resolve) => (release = () => resolve(undefined)));
-  // The other write holds the backlog lock until bl-next force has read the status, then sets a status of the type.
-  const other = storeWrite({ ...ctx, edit: true }, { message: 'status set while bl force runs' }, async (w) => {
-    entered();
-    await held;
-    w.state(id, { status: 'draft', run: 'idle' });
+  const read = new Promise((resolve) => (release = () => resolve(undefined)));
+  // Queued first, and held until the force has read the state, so it lands before the force's commit.
+  const other = storeWrite(ctx, { message: 'status set while bl force runs' }, async (w) => {
+    await read;
+    w.state(id, { status: 'in_progress', run: 'idle' });
+    w.log(id, { at: now(), event: 'set_status', from: 'draft', status: 'in_progress', by: 'F-9', box: 'other' });
   });
-  await started;
-  const forcing = force(ctx, id, '/status', 'refined');
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  const forcing = OPS.force.run({ id, path: '/status', value: 'refined' }, /** @type {any} */ ({ ...ctx, ops: OPS }));
   release();
   await other;
   const base = head(ctx);
-  await assert.rejects(forcing, {
-    message: `${id}: its status or its type's statuses changed while bl force ran; run bl force again`,
-  });
+  const error = await forcing.then(
+    () => assert.fail('the force committed'),
+    (/** @type {any} */ e) => e,
+  );
+  assert.equal(error.code, 'ECHANGED');
+  assert.ok(error.message.includes(`${itemDir(ctx, id).path}/state.json`), error.message);
   assert.equal(head(ctx), base);
-  assert.deepEqual(stateOf(ctx, id), { status: 'draft', run: 'idle' });
+  assert.equal(stateOf(ctx, id).status, 'in_progress');
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
 });
 

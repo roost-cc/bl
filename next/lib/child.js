@@ -54,12 +54,13 @@
  * interrupt that ends a child of an `exit` listener is printed, not raised:
  * `bl` keeps its exit code and the other listeners run.
  *
- * **`raiseAfter(fn)` keeps an undo.** Inside it, an interrupted child
- * returns to its caller as a failed child, so the caller's undo (a rebase
- * abort) runs. The module prints its line when the child ends, keeps the first
- * interrupt, and raises it when the outermost `raiseAfter` ends.
- * `interruptKept()` says whether it keeps one, so a failed undo is reported
- * before the raise.
+ * **`raiseAfter(fn)` lets the caller clean up.** Inside it, an interrupted
+ * child returns to its caller as a failed child, so the caller's cleanup runs
+ * (a pull removes its temporary worktree). The module prints its line when the
+ * child ends, keeps the first interrupt, and raises it when the outermost
+ * `raiseAfter` ends. `interruptKept()` says whether it keeps one, so the
+ * caller stops before a step that must not run after an interrupt (a pull
+ * does not move `main`).
  *
  * `describeExit(r, what)` words a failed child for every caller.
  * `exitStatus(r)` is the exit status a child result stands for, and
@@ -381,8 +382,8 @@ export function raiseAfter(fn) {
 
 /**
  * Whether a `raiseAfter` that is running keeps an interrupt, which it raises
- * when the outermost one ends. A caller whose undo failed reports it before
- * then: no caller sees a result after the raise.
+ * when the outermost one ends. A caller stops here before a step that must not
+ * run after an interrupt: no caller sees a result after the raise.
  * @returns {boolean}
  */
 export function interruptKept() {

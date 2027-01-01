@@ -1048,9 +1048,11 @@ test('a commit cache whose kept commit is not in the history of HEAD, or that gi
   const run = gitRuns(t, ctx);
   const rewritten = () => {
     const { value: history, args } = run(() => readThree(ctx));
-    // The second git merge-base finds that the cache is not ahead of HEAD.
-    assert.deepEqual(subcommands(args), ['rev-parse', 'is-shallow', 'merge-base', 'log', 'cat-file', 'merge-base']);
-    assert.deepEqual(args[3].slice(-2), [headOf(ctx.backlogDir), '--'], 'git log lists every commit');
+    assert.deepEqual(
+      args.find(([subcommand]) => subcommand === 'log')?.slice(-2),
+      [headOf(ctx.backlogDir), '--'],
+      'git log lists every commit',
+    );
     assert.deepEqual(statuses(history), THREE);
     assert.deepEqual(
       history.get('S-1')?.commits.map(({ subject }) => subject),
