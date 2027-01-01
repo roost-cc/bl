@@ -777,7 +777,8 @@ function checkStaged(ctx, staged, created) {
  * `read` gives each file's text as the change leaves it, and `base` as it was
  * before. The closed-parent rule and the definition rules read each status as
  * the change leaves it; the definition rules also read it as it was, which an
- * item of `created` does not have.
+ * item of `created` does not have. `find` gives the directory of each item
+ * whose status they read, and `exists` must agree with it.
  *
  * @param {StoreContext} ctx
  * @param {Array<{ graph: Graph, base: string|null, text: string|null }>} graphFiles
@@ -786,10 +787,20 @@ function checkStaged(ctx, staged, created) {
  * @param {(path: string) => string|null} base
  * @param {(id: string) => boolean} exists
  * @param {Map<string, Item>} created  the items that the change creates, by id
+ * @param {(id: string) => Item|null} [find]  an item of `created`, or its directory in the backlog
  */
-export function graphFindings(ctx, graphFiles, items, read, base, exists, created) {
-  const statusOf = statusReader((id) => findItem(ctx, created, id), read);
-  const statusBefore = statusReader((id) => findItem(ctx, created, id), base);
+export function graphFindings(
+  ctx,
+  graphFiles,
+  items,
+  read,
+  base,
+  exists,
+  created,
+  find = (id) => findItem(ctx, created, id),
+) {
+  const statusOf = statusReader(find, read);
+  const statusBefore = statusReader(find, base);
   return checkGraphs(
     { ...ctx, statusOf, statusBefore, created: new Set(created.keys()) },
     graphFiles,

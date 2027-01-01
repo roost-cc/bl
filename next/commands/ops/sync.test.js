@@ -683,6 +683,19 @@ test('sync --commit checks a graph file that it does not name as HEAD holds it, 
   assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
 });
 
+test('sync --commit reads the status of an item that it does not name as HEAD holds it, also when its directory is gone from the disk', async () => {
+  const ctx = await withUnit();
+  rmSync(join(ctx.backlogDir, itemDir(ctx, 'S-1').path), { recursive: true });
+  writeFileSync(join(ctx.backlogDir, itemDir(ctx, 'F-1').path, 'state.json'), '{ "status": "done", "run": "idle" }\n');
+  const before = head(ctx.backlogDir);
+  const rules = await rulesOf(run(ctx, 'sync', '--commit', '-m', 'close', '--item', 'F-1'));
+  assert.ok(
+    rules.some(([item, rule]) => item === 'F-1' && rule === 'closed-parent'),
+    JSON.stringify(rules),
+  );
+  assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
+});
+
 test('sync --commit stops, and commits nothing, when git fails to list the item directories that HEAD holds', async () => {
   const ctx = await withUnit();
   edit(ctx, documentOf(ctx, 'S-1'));

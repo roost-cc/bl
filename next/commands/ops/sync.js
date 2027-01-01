@@ -134,13 +134,13 @@ async function commitNamed(ctx, { message, ids, paths }) {
   // renamed item.
   const named = (/** @type {string} */ path) => all.some((p) => within(path, p));
   const held = (/** @type {string} */ path) => (named(path) ? read(path) : committedText(ctx.backlogDir, path));
-  // An item exists in the commit when its directory on the disk is under the named paths, or when HEAD
-  // holds a directory of it outside them.
+  // An item's directory in the commit: its directory on the disk when that is under the named paths,
+  // else the directory of it that HEAD holds outside them, or null. Existence and status both read it.
   /** @type {Map<string, string[]>} */
   const committedDirs = new Map();
-  const exists = (/** @type {string} */ text) => {
+  const find = (/** @type {string} */ text) => {
     const item = itemDir(ctx, text);
-    if (item !== null && named(item.path)) return true;
+    if (item !== null && named(item.path)) return item;
     const { id, type } = idOf(ctx, text);
     const dir = typeDir(ctx, type);
     if (!committedDirs.has(type)) {
@@ -149,10 +149,16 @@ async function commitNamed(ctx, { message, ids, paths }) {
       if (!ok) throwUnlessAbsent(ctx.backlogDir, `HEAD:${dir}`, listed, 'git ls-tree');
       committedDirs.set(type, ok ? listed.stdout.split('\0').filter((name) => name !== '') : []);
     }
-    return /** @type {string[]} */ (committedDirs.get(type)).some(
-      (name) => !named(`${dir}/${name}`) && itemIdOfName(ctx, type, name)?.id === id,
+    const name = /** @type {string[]} */ (committedDirs.get(type)).find(
+      (n) => !named(`${dir}/${n}`) && itemIdOfName(ctx, type, n)?.id === id,
     );
+    if (name === undefined) return null;
+    return {
+      .../** @type {import('../../store/ids.js').ItemId} */ (itemIdOfName(ctx, type, name)),
+      path: `${dir}/${name}`,
+    };
   };
+  const exists = (/** @type {string} */ text) => find(text) !== null;
   const base = (/** @type {string} */ path) => {
     const item = items.find((i) => within(path, i.path));
     return item === undefined ? committedText(ctx.backlogDir, path) : baseOf(item)(path);
@@ -171,7 +177,7 @@ async function commitNamed(ctx, { message, ids, paths }) {
   const edit = { ...ctx, edit: true, graphTexts: new Map(graphs(ctx).map((g) => [g.path, () => held(g.path)])) };
   const findings = [
     ...items.flatMap((item) => checkItem(edit, item, read, baseOf(item), exists)),
-    ...graphFindings(edit, graphFiles, items, held, base, exists, created).findings,
+    ...graphFindings(edit, graphFiles, items, held, base, exists, created, find).findings,
   ];
   if (findings.length > 0) {
     throw new StoreCheckError(findings, 'the items break these rules, so nothing was committed:');
