@@ -36,6 +36,7 @@ import {
 import { ignoresSigterm } from '../test/helpers/ignores-sigterm.js';
 import { commandLines, historyLineFaults, recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { recordTimers } from '../test/helpers/timers.js';
 import { waitUntil } from '../test/helpers/wait-until.js';
 
 const CHILD = fileURLToPath(new URL('./child.js', import.meta.url));
@@ -584,12 +585,7 @@ test('runLongChild ends its child with SIGTERM when opts.signal fires', async ()
 // The one test of the default delay. It records each timer's delay and runs a timer of
 // SIGKILL_AFTER_MS at once, so the test does not wait the real delay.
 test('run_long_child_sigkills_a_child_that_ignores_sigterm', async (t) => {
-  const realSetTimeout = globalThis.setTimeout;
-  const delays = [];
-  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
-    delays.push(ms);
-    return realSetTimeout(fn, ms === SIGKILL_AFTER_MS ? 0 : ms, ...args);
-  });
+  const timers = recordTimers(t, (ms) => (ms === SIGKILL_AFTER_MS ? 0 : ms));
   const child = ignoresSigterm(mkTempDir('bl-child-long-'));
   const controller = new AbortController();
   const wait = runLongChild(child.command, child.args, { signal: controller.signal });
@@ -598,6 +594,7 @@ test('run_long_child_sigkills_a_child_that_ignores_sigterm', async (t) => {
   const r = await wait;
   assert.equal(r.signal, 'SIGKILL');
   assert.equal(r.error?.name, 'AbortError');
+  const delays = timers.map(({ ms }) => ms);
   assert.ok(delays.includes(SIGKILL_AFTER_MS), `the delays of the timers: ${delays}`);
 });
 

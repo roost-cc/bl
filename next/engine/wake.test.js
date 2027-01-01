@@ -11,6 +11,7 @@ import { git } from '../test/helpers/git.js';
 import { replayEnv } from '../test/helpers/replay.js';
 import { sendUsr2 } from '../test/helpers/sigusr2.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { recordTimers } from '../test/helpers/timers.js';
 import { utopText } from '../test/helpers/utop-pattern.js';
 import { waitUntil } from '../test/helpers/wait-until.js';
 import { assertWoke } from '../test/helpers/woke.js';
@@ -360,18 +361,12 @@ test('waitForWake starts the capacity timer from the reset deadline after slow c
   writeCapacity(script, noCapacity(deadline));
   // The recheck timer is due after the reset, so the wait sets a capacity timer.
   const ctx = { ...base, flowSet: { ...base.flowSet, gateRecheckMinutes: 61 } };
-  const realSetTimeout = globalThis.setTimeout;
-  /** @type {number[]} the time at which each timer is due, in ms since the epoch */
-  const dues = [];
-  t.mock.method(globalThis, 'setTimeout', (/** @type {() => void} */ fn, /** @type {number} */ ms) => {
-    dues.push(Date.now() + ms);
-    return realSetTimeout(fn, ms);
-  });
+  const timers = recordTimers(t);
   const wait = withEnv(replayEnv(script), () => waitForWake(ctx, { failing: CAPACITY, agents: names, since: now }));
   // The recheck timer, then the capacity timer.
-  await waitUntil(() => (dues.length >= 2 ? true : undefined), 'the capacity timer');
+  await waitUntil(() => (timers.length >= 2 ? true : undefined), 'the capacity timer');
   sendUsr2();
   assert.equal(await wait, 'signal');
-  const off = dues[1] - deadline;
+  const off = timers[1].due - deadline;
   assert.ok(Math.abs(off) < 20, `the capacity timer is due ${off} ms after the reset`);
 });
