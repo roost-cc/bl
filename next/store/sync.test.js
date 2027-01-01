@@ -133,6 +133,46 @@ async function pull(/** @type {string} */ root) {
   return { res: value, err: chunks.join('') };
 }
 
+/**
+ * Assert that `reportPull(res, root)` writes a warning that holds each of `facts` and says that
+ * the command goes on from the local backlog.
+ * @param {import('./sync.js').BacklogPull} res
+ * @param {string} root
+ * @param {string[]} facts
+ */
+function assertPullWarning(res, root, facts) {
+  const warning = stderrOf(() => reportPull(res, root)).chunks.join('');
+  for (const fact of ['warning:', ...facts, 'continuing from the local backlog']) {
+    assert.ok(warning.includes(fact), `${fact}: ${warning}`);
+  }
+}
+
+/**
+ * Pull Alice's clone, which is behind origin/main and has an uncommitted edit, while this test
+ * holds the lock `lockOf(alice)` as another process would. Once the pull announces its wait, the
+ * clock moves a day on, past every lock wait, so the next try of the lock times out.
+ * @param {import('node:test').TestContext} t
+ * @param {(alice: string) => string} lockOf
+ */
+async function pullPastLockWait(t, lockOf) {
+  const { alice, bob } = clones({ [STORY]: 'a\n' });
+  pushes(bob, { 'bob.md': 'bob\n' });
+  writeFileSync(join(alice, STORY), 'alice, uncommitted\n');
+  const start = checkoutState(alice);
+  const lockPath = lockOf(alice);
+  const other = holdLock(lockPath);
+  t.after(() => other.release());
+  let skew = 0;
+  const now = Date.now;
+  t.mock.method(Date, 'now', () => now() + skew);
+  const { pending, announced } = lockWaits(t).start(() => pullBacklog(alice));
+  await announced;
+  skew = 24 * 60 * 60 * 1000;
+  const res = await pending;
+  t.mock.restoreAll();
+  return { alice, lockPath, res, start };
+}
+
 // Every conflict phase of a pull that the rewrite keeps (no generated path).
 // `abortTo` is the state when the undo works; with `git rebase --abort` (or
 // the stash pop, `unsafeWhen`) failing too, the pull is `unsafe`.
@@ -246,7 +286,9 @@ test('pullBacklog names the merge drivers before its rebase, so a graph file mer
 test('pullBacklog gives not-main on another branch or a detached HEAD, and no-remote without an origin of its own', async () => {
   const { alice } = clones({ [STORY]: 'a\n' });
   git(alice, 'checkout', '-q', '-b', 'topic');
-  assert.deepEqual((await pull(alice)).res, { state: 'not-main', branch: 'topic' });
+  const { res } = await pull(alice);
+  assert.deepEqual(res, { state: 'not-main', branch: 'topic' });
+  assertPullWarning(res, alice, ['topic']);
   git(alice, 'checkout', '-q', '--detach');
   assert.deepEqual((await pull(alice)).res, { state: 'not-main', branch: '(detached HEAD)' });
 
@@ -327,6 +369,20 @@ test("a pull that counts while another process's rebase has HEAD detached gives 
   }
 });
 
+test('a pull that waits past the deadline for the backlog lock gives lock-timeout with its holder, and the checkout stays', async (t) => {
+  const { alice, lockPath, res, start } = await pullPastLockWait(t, (root) => join(root, LOCK_FILE));
+  assert.deepEqual(res, { state: 'lock-timeout', lockPath, holder: process.pid });
+  assert.deepEqual(checkoutState(alice), start);
+  assertPullWarning(res, alice, [lockPath, `PID ${process.pid}`]);
+});
+
+test('a pull that waits past the deadline for the main sync lock gives lock-timeout with its holder, and the checkout stays', async (t) => {
+  const { alice, lockPath, res, start } = await pullPastLockWait(t, mainSyncLockPath);
+  assert.deepEqual(res, { state: 'lock-timeout', lockPath, holder: process.pid });
+  assert.deepEqual(checkoutState(alice), start);
+  assertPullWarning(res, alice, [lockPath, `PID ${process.pid}`]);
+});
+
 test('pullBacklog gives fetch-failed for an origin it cannot reach, and reportPull warns that the command goes on', async () => {
   const { tmp, alice } = clones({ [STORY]: 'a\n' });
   git(alice, 'remote', 'set-url', 'origin', join(tmp, 'gone.git'));
@@ -360,6 +416,7 @@ test('a pull that conflicts gives the index back exactly, or is not reported saf
       const { res } = await pull(alice);
       assert.equal(res.state, ix.state ?? c.abortTo, `${name}: ${res.message}`);
       assert.deepEqual(checkoutState(alice), start, name);
+      if (res.state === 'failed') assertPullWarning(res, alice, [res.message.trim().split('\n')[0]]);
     }
   }
 });
