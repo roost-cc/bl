@@ -10,7 +10,7 @@ import { checkValue } from '../../config/check.js';
 import { graphOfEngine } from '../../store/graphs.js';
 import { itemDir } from '../../store/items.js';
 import { contextCopies, createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
-import { commitFile, git, pushedToOrigin, withOrigin } from '../../test/helpers/git.js';
+import { assertSubject, commitFile, git, pushedToOrigin, subjectAt, withOrigin } from '../../test/helpers/git.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
 
@@ -63,7 +63,7 @@ test('bl-next rank F-3 --before F-1 makes one commit whose only change is the ra
   assert.deepEqual(checkValue(OPS.rank.schema, record), []);
   assert.deepEqual(chainOf(ctx), ['F-3', 'F-1', 'F-2']);
   assert.equal(git(ctx.backlogDir, 'rev-list', '--count', `${base}..HEAD`), '1');
-  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), 'F-3: rank --before (bl rank)');
+  assertSubject(subjectAt(ctx.backlogDir), 'F-3', 'rank');
   const path = /** @type {any} */ (graphOfEngine(ctx, 'rank')).path;
   assert.deepEqual(git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').split('\n'), [path]);
   await pushedToOrigin(ctx.backlogDir);
@@ -81,7 +81,7 @@ test('bl-next rank --top, --bottom, --after and --remove move the unit, and the 
   assert.deepEqual(await rank(ctx, 'F-1', '--remove'), { item_id: 'F-1', rank: null });
   assert.deepEqual(chainOf(ctx), ['F-2', 'F-3']);
   assert.deepEqual(await rank(ctx, 'S-1', '--top'), { item_id: 'S-1', rank: 1 }, 'an unranked unit goes in');
-  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), 'S-1: rank --top (bl rank)');
+  assertSubject(subjectAt(ctx.backlogDir), 'S-1', 'rank');
 });
 
 for (const [ids, place, chain, places] of /** @type {const} */ ([

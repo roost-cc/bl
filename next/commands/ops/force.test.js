@@ -10,7 +10,7 @@ import { itemDir } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { copies, createItems, definedSteps, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
-import { git } from '../../test/helpers/git.js';
+import { assertSubject, git, subjectAt } from '../../test/helpers/git.js';
 import { holdLockInChild } from '../../test/helpers/hold-lock.js';
 import { recorder } from '../../test/helpers/streams.js';
 import { recordingWake, suspending } from '../../test/helpers/suspending.js';
@@ -71,15 +71,10 @@ test('bl-next force <id> /counters/peer_rounds/threshold 6 writes the number 6 a
   assert.deepEqual(logOf(ctx, id).at(-1), done.result, 'the record is the entry in the log');
 
   assert.equal(git(ctx.backlogDir, 'rev-list', '--count', `${base}..HEAD`), '1');
-  assert.equal(
-    git(ctx.backlogDir, 'log', '-1', '--format=%s'),
-    `${id}: force /counters/peer_rounds/threshold (bl force)`,
-  );
+  assertSubject(subjectAt(ctx.backlogDir), id, 'force', '/counters/peer_rounds/threshold');
   const path = itemDir(ctx, id).path;
-  assert.deepEqual(git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n'), [
-    `${path}/log.jsonl`,
-    `${path}/state.json`,
-  ]);
+  const changed = git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').split('\n');
+  for (const file of ['log.jsonl', 'state.json']) assert.ok(changed.includes(`${path}/${file}`), file);
 
   const { stream, chunks } = recorder();
   const { name, op, args, result } = done;

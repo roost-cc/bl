@@ -14,7 +14,7 @@ import { itemDir } from '../../store/items.js';
 import { itemStatusLines } from '../../test/helpers/config-fixture.js';
 import { copies, createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { fakeAgentPath } from '../../test/helpers/fake-agent.js';
-import { git } from '../../test/helpers/git.js';
+import { assertSubject, git, subjectAt } from '../../test/helpers/git.js';
 import { spawnToFiles } from '../../test/helpers/spawn-files.js';
 import { blNextEnv, utopBacklog } from '../../test/helpers/utop-backlog.js';
 import { recorder } from '../../test/helpers/streams.js';
@@ -69,40 +69,42 @@ const item = async (ctx, argv, stdin) => {
 /** The text of `get <id> <section>`. */
 const get = async (ctx, id, section, ...more) => (await item(ctx, ['get', id, section, ...more]))[0].text;
 
-/** The subject of the backlog's last commit, and the number of commits. */
-const head = (ctx) => ({
-  subject: git(ctx.backlogDir, 'log', '-1', '--format=%s'),
-  count: Number(git(ctx.backlogDir, 'rev-list', '--count', 'HEAD')),
-});
+/** The backlog's last commit. */
+const head = (ctx) => git(ctx.backlogDir, 'rev-parse', 'HEAD');
 
-/** Run `bl-next item <argv>` and check that it wrote one commit with the subject `subject`. */
-async function writes(ctx, argv, subject, stdin) {
-  const before = head(ctx).count;
+/**
+ * Run `bl-next item <action> <id> <section> …` and check that it wrote one commit whose subject
+ * names the item, the action and the section.
+ */
+async function writes(ctx, argv, stdin) {
+  const before = head(ctx);
   assert.deepEqual(await item(ctx, argv, stdin), [], argv.join(' '));
-  assert.deepEqual(head(ctx), { subject, count: before + 1 }, argv.join(' '));
+  assert.equal(git(ctx.backlogDir, 'rev-list', '--count', `${before}..HEAD`), '1', argv.join(' '));
+  const [action, id, section] = argv;
+  assertSubject(subjectAt(ctx.backlogDir), id.toUpperCase(), 'item', action, section);
 }
 
 const CRITERIA = '- [ ] one\n- [x] two\n  - [ ] nested\n';
 
 test('bl-next item set and append write the section in one commit each, with the text from stdin when not given', async () => {
   const ctx = await backlog();
-  await writes(ctx, ['set', 'S-1', 'Summary', 'The first line.'], 'S-1: item set Summary');
+  await writes(ctx, ['set', 'S-1', 'Summary', 'The first line.']);
   assert.equal(await get(ctx, 'S-1', 'Summary'), 'The first line.');
-  await writes(ctx, ['append', 's-1', 'Summary'], 'S-1: item append Summary', 'The second line.\n');
+  await writes(ctx, ['append', 's-1', 'Summary'], 'The second line.\n');
   assert.equal(await get(ctx, 'S-1', 'Summary'), 'The first line.\nThe second line.');
-  await writes(ctx, ['set', 'S-1', 'Notes'], 'S-1: item set Notes', 'From\nstdin\n');
+  await writes(ctx, ['set', 'S-1', 'Notes'], 'From\nstdin\n');
   assert.equal(await get(ctx, 'S-1', 'Notes'), 'From\nstdin');
 });
 
 test('bl-next item reset, check and uncheck write in one commit each', async () => {
   const ctx = await backlog();
-  await writes(ctx, ['set', 'S-1', 'Acceptance Criteria', CRITERIA], 'S-1: item set Acceptance Criteria');
-  await writes(ctx, ['check', 'S-1', 'Acceptance Criteria', '3'], 'S-1: item check Acceptance Criteria');
+  await writes(ctx, ['set', 'S-1', 'Acceptance Criteria', CRITERIA]);
+  await writes(ctx, ['check', 'S-1', 'Acceptance Criteria', '3']);
   assert.equal(await get(ctx, 'S-1', 'Acceptance Criteria', '--raw'), '\n\n- [ ] one\n- [x] two\n  - [x] nested\n\n');
-  await writes(ctx, ['uncheck', 'S-1', 'Acceptance Criteria', '2'], 'S-1: item uncheck Acceptance Criteria');
+  await writes(ctx, ['uncheck', 'S-1', 'Acceptance Criteria', '2']);
   assert.equal(await get(ctx, 'S-1', 'Acceptance Criteria', '2'), '- [ ] two');
-  await writes(ctx, ['set', 'S-1', 'Notes', 'Later.'], 'S-1: item set Notes');
-  await writes(ctx, ['reset', 'S-1', 'Notes'], 'S-1: item reset Notes');
+  await writes(ctx, ['set', 'S-1', 'Notes', 'Later.']);
+  await writes(ctx, ['reset', 'S-1', 'Notes']);
   assert.equal(await get(ctx, 'S-1', 'Notes'), 'None.');
 });
 

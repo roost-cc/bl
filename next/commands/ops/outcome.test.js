@@ -11,7 +11,7 @@ import { storeWrite } from '../../store/write.js';
 import { copies, createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { assertPushHoldsNoBacklogLock } from '../../test/helpers/fake-ssh.js';
 import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
-import { git, withOrigin } from '../../test/helpers/git.js';
+import { assertSubject, git, subjectAt, withOrigin } from '../../test/helpers/git.js';
 import { holdLockInChild } from '../../test/helpers/hold-lock.js';
 import { recorder } from '../../test/helpers/streams.js';
 import { recordingWake, suspending } from '../../test/helpers/suspending.js';
@@ -77,7 +77,7 @@ for (const [run, state] of /** @type {const} */ ([
     assert.deepEqual(logOf(ctx, id).at(-1), done.result, 'the record is the entry in the log');
 
     assert.equal(git(ctx.backlogDir, 'rev-list', '--count', `${base}..HEAD`), '1');
-    assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `${id}: wait_implement success (bl outcome)`);
+    assertSubject(subjectAt(ctx.backlogDir), id, 'wait_implement', 'success');
     const trailers = git(ctx.backlogDir, 'log', '-1', '--format=%(trailers:only,unfold)').trim().split('\n');
     assert.deepEqual(trailers, ['Bl-Flow: story', 'Bl-Step: wait_implement', `Bl-Item: ${id}`]);
     const path = itemDir(ctx, id).path;

@@ -42,6 +42,45 @@ export function git(cwd, ...args) {
 }
 
 /**
+ * The subject of the commit `rev` in the repo `dir`.
+ * @param {string} dir
+ * @param {string} [rev]
+ * @returns {string}
+ */
+export function subjectAt(dir, rev = 'HEAD') {
+  return git(dir, 'log', '-1', '--format=%s', rev);
+}
+
+/**
+ * Assert the parts of a commit subject that bl wrote which a reader depends on: the subject starts
+ * with `<id>: `, and holds each of `words` as a whole word. A person who reads `bl history` or
+ * `git log` looks for the id and the box or the command; code reads the trailers, never the
+ * subject. So the words between them may change, and no test fails.
+ * @param {string} subject
+ * @param {string} id
+ * @param {...string} words
+ */
+export function assertSubject(subject, id, ...words) {
+  assert.ok(subject.startsWith(`${id}: `), `${JSON.stringify(subject)} starts with ${id}: `);
+  for (const word of words) {
+    const escaped = word.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+    assert.match(subject, new RegExp(`(?<![\\w-])${escaped}(?![\\w-])`), `${JSON.stringify(subject)} holds ${word}`);
+  }
+}
+
+/**
+ * Assert the parts of the subject of a merge commit that bl made in a code repo which a reader
+ * depends on: it ends in `(<id>)`, the rule of a code commit, and it names the merged `ref`.
+ * @param {string} subject
+ * @param {string} id
+ * @param {string} ref
+ */
+export function assertMergeSubject(subject, id, ref) {
+  assert.ok(subject.endsWith(` (${id})`), `${JSON.stringify(subject)} ends in (${id})`);
+  assert.ok(subject.includes(ref), `${JSON.stringify(subject)} names ${ref}`);
+}
+
+/**
  * Write `text` to the repo-relative `path` in the repo `dir` and commit it
  * with `message`, as a change by hand would.
  * @param {string} dir

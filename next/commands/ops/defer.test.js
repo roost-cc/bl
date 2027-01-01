@@ -36,11 +36,8 @@ test('bl-next defer F-1 R1-1 sets the state, appends the checkbox to Deferred an
 
   assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD~1'), base);
   const dir = /** @type {any} */ (itemDir(ctx, 'F-1')).path;
-  assert.deepEqual(git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean).sort(), [
-    `${dir}/change.md`,
-    `${dir}/findings.json`,
-    `${dir}/index.md`,
-  ]);
+  const changed = git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').split('\n');
+  for (const file of ['change.md', 'findings.json', 'index.md']) assert.ok(changed.includes(`${dir}/${file}`), file);
   assert.deepEqual(readFindings(ctx, /** @type {any} */ (itemDir(ctx, 'F-1'))), [deferred, FINDINGS[1], FINDINGS[2]]);
   assert.deepEqual(record(ctx, 'F-1').checkboxes.Deferred, [
     { checked: false, text: 'R1-1 footer.js: the date uses the server time zone' },

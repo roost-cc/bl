@@ -15,7 +15,7 @@ import { itemDir } from '../../store/items.js';
 import { digest, signedText } from '../../store/signatures.js';
 import { storeWrite } from '../../store/write.js';
 import { contextCopies, createItems } from '../../test/helpers/engine-backlog.js';
-import { git } from '../../test/helpers/git.js';
+import { git, subjectAt } from '../../test/helpers/git.js';
 import { blSign as sign, editDocument, keyPair, signingBacklog } from '../../test/helpers/signing.js';
 import { recorder } from '../../test/helpers/streams.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
@@ -81,7 +81,8 @@ test('bl-next sign <id> "Implementation Plan" commits one signature entry by the
   assert.deepEqual({ item_id, ...logOf(ctx, id).at(-1) }, done.result, 'the record is the entry in the log');
 
   assert.equal(git(ctx.backlogDir, 'rev-list', '--count', `${base}..HEAD`), '1');
-  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `sign: ${id} "Implementation Plan" by senior-eng`);
+  const subject = subjectAt(ctx.backlogDir);
+  for (const fact of [id, 'Implementation Plan', 'senior-eng']) assert.ok(subject.includes(fact), fact);
   const trailers = git(ctx.backlogDir, 'log', '-1', '--format=%(trailers:only,unfold)').trim().split('\n');
   assert.deepEqual(trailers, [`Bl-Item: ${id}`]);
   assert.deepEqual(

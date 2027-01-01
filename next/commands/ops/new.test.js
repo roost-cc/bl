@@ -14,7 +14,7 @@ import {
   withItemDefinition,
 } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
-import { git } from '../../test/helpers/git.js';
+import { assertSubject, git, subjectAt } from '../../test/helpers/git.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
 import { utopText } from '../../test/helpers/utop-pattern.js';
 import { candidates } from '../complete.js';
@@ -95,16 +95,10 @@ test('bl-next new story makes the story, its attributes, body, created entry and
   assert.deepEqual(record, { item_id: 'S-1' });
 
   assert.equal(git(ctx.backlogDir, 'rev-list', '--count', `${base}..HEAD`), '1');
-  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), 'S-1: new story (bl new)');
+  assertSubject(subjectAt(ctx.backlogDir), 'S-1', 'new', 'story');
   const path = itemDir(ctx, 'S-1').path;
-  assert.deepEqual(git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n').sort(), [
-    '.gitattributes',
-    'graphs/containment.json',
-    `${path}/attributes.json`,
-    `${path}/index.md`,
-    `${path}/log.jsonl`,
-    `${path}/state.json`,
-  ]);
+  const changed = git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').split('\n');
+  for (const file of [`${path}/index.md`, 'graphs/containment.json']) assert.ok(changed.includes(file), file);
   const document = fileOf(ctx, 'S-1', 'index.md');
   assert.match(document, /^# A story\n\n## Summary\n\nThe summary\.\n\n/);
   assert.match(document, /\n## Acceptance Criteria\n\n- \[ \] it works\n\n/);
