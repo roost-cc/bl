@@ -93,17 +93,16 @@
  *      `status` makes the transition, unless the status is not in the arrow's
  *      derived `from` (the invocation stops) or the status gate fails (the
  *      invocation ends at `gated: <to>`, and the process suspends).
- *      The status gate reads the same view, so the wake, which
- *      reads the committed record, reads what the first check read;
+ *      The status gate reads the same view, so the wake, which reads the
+ *      committed record, reads what the first check read;
  *   7. one commit for the box, whose store write gets the view and fails
  *      when a file that the view read changed since; then the box makes a new
  *      view and checks its conditions again (`boxCommit`). The commit holds
- *      the step's staged writes, the status and the
- *      run state that follows, `active: <next node>` with `host`, or at the end
- *      the end run state and a `flow_end`. It holds no `session`, so a session
- *      id lasts only while its box runs, or until a resume of an `idle` end at
- *      the box (3) or of a `gated before` end at the box (2). Every field of
- *      `state.json` that the
+ *      the step's staged writes, the status and the run state that follows,
+ *      `active: <next node>` with `host`, or at the end the end run state and a
+ *      `flow_end`. It holds no `session`, so a session id lasts only while its
+ *      box runs, or until a resume of an `idle` end at the box (3) or of a
+ *      `gated before` end at the box (2). Every field of `state.json` that the
  *      runner does not own (`counters`, `changes`, `bases`) is kept from the
  *      last commit, and a staged `state.json` of the item replaces only the
  *      ones it gives (`keptFields`).
