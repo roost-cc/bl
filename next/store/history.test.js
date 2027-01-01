@@ -1158,10 +1158,12 @@ test('a commit cache of a lower schema version is emptied and built again with t
   const ctx = await threeItems();
   mkdirSync(join(ctx.backlogDir, '.bl'), { recursive: true });
   // The schema of version 1, of a bl from before the cache's mark, filled: item_commits references commits.
+  // Its AUTOINCREMENT makes SQLite add a table of its own, sqlite_sequence, which does not make the
+  // file another application's.
   withConnection(ctx, (db) =>
     db.exec(
       'CREATE TABLE kept (sha TEXT NOT NULL);' +
-        'CREATE TABLE commits (seq INTEGER PRIMARY KEY, entry TEXT NOT NULL);' +
+        'CREATE TABLE commits (seq INTEGER PRIMARY KEY AUTOINCREMENT, entry TEXT NOT NULL);' +
         'CREATE TABLE item_commits (path TEXT NOT NULL, seq INTEGER NOT NULL REFERENCES commits, status TEXT,' +
         ' PRIMARY KEY (path, seq)) WITHOUT ROWID;' +
         `INSERT INTO kept VALUES ('${'0'.repeat(40)}'); INSERT INTO commits VALUES (1, '{}');` +
