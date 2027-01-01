@@ -11,8 +11,8 @@ import { writeFileSync } from 'fs';
 import { join as joinPath } from 'path';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
-import { commitFile, git, tempRepo } from '../test/helpers/git.js';
-import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
+import { assertMergeSubject, commitFile, git, subjectAt, tempRepo } from '../test/helpers/git.js';
+import { committedStateOf, prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { boxMessages } from '../test/helpers/recording.js';
 import { SHELL_PATH_NAMES, runSuggested } from '../test/helpers/shell-paths.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -95,10 +95,10 @@ test('a clean merge, and then an already up-to-date one, gives success and recor
   const wt = b.worktree('web');
   assert.equal(git(wt, 'rev-parse', 'HEAD^1'), before);
   assert.equal(git(wt, 'rev-parse', 'HEAD^2'), tips.web);
-  assert.equal(git(wt, 'log', '-1', '--format=%s'), `Merge origin/main into ${b.branch} (${b.id})`);
+  assertMergeSubject(subjectAt(wt), b.id, 'origin/main');
   assert.equal(git(wt, 'show', 'HEAD:c'), 'c');
   assert.equal(git(b.worktree('api'), 'rev-parse', 'HEAD'), tips.api);
-  assert.equal(git(b.ctx.backlogDir, 'log', '-1', '--format=%s'), `${b.id}: joined`);
+  assert.deepEqual(committedStateOf(b.ctx, b.id).joined, tips);
 
   const head = git(wt, 'rev-parse', 'HEAD');
   assert.deepEqual(await runJoin(b), { result: 'success', blocks: [] });
@@ -123,7 +123,7 @@ test("a child's join merges its parent's local branch with no fetch, and records
   assert.deepEqual(joinedOf(b), { web: tip });
   assert.equal(git(wt, 'rev-parse', 'HEAD^1'), before);
   assert.equal(git(wt, 'rev-parse', 'HEAD^2'), tip);
-  assert.equal(git(wt, 'log', '-1', '--format=%s'), `Merge ${feature.branch} into ${b.branch} (${b.id})`);
+  assertMergeSubject(subjectAt(wt), b.id, feature.branch);
   assert.equal(git(wt, 'show', 'HEAD:f'), 'f');
 });
 

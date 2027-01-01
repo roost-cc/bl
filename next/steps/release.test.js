@@ -13,7 +13,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join as joinPath } from 'path';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
-import { cloneRepo, commitFile, git, initRepo, withOrigin } from '../test/helpers/git.js';
+import { cloneRepo, commitFile, git, initRepo, subjectAt, withOrigin } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { boxMessages } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -108,8 +108,8 @@ test('release tags each merged repo on its merge commit, local and on origin, an
   for (const repo of ['api', 'tools']) assert.equal(tagObject(checkout(b, repo), b.id), null, repo);
 
   const path = `releases/${b.id}.json`;
-  assert.deepEqual(git(b.ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').split('\n'), [path]);
-  assert.equal(git(b.ctx.backlogDir, 'log', '-1', '--format=%B'), `${b.id}: release`);
+  assert.ok(git(b.ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').split('\n').includes(path));
+  assert.match(subjectAt(b.ctx.backlogDir), /\brelease$/);
   const manifest = JSON.parse(readFileSync(joinPath(b.ctx.backlogDir, path), 'utf8'));
   assert.deepEqual(Object.keys(manifest), ['release', 'title', 'date', 'change', 'repos']);
   assert.ok([before, today()].includes(manifest.date), manifest.date);

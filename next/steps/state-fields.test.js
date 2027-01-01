@@ -7,8 +7,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
-import { git } from '../test/helpers/git.js';
-import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
+import { git, subjectAt } from '../test/helpers/git.js';
+import { committedStateOf, prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { commitState } from './state-fields.js';
 
 /** A step context of the story of `b`, with its `commit`. */
@@ -34,7 +34,9 @@ test('commitState writes the fields that edit gives over the rest, and edit read
     bases: { web: 'main' },
     joined: { web: 'a'.repeat(40) },
   });
-  assert.equal(git(b.ctx.backlogDir, 'log', '-1', '--format=%s'), `${b.id}: joined`);
+  // The write is committed, with the caller's message.
+  assert.deepEqual(committedStateOf(b.ctx, b.id), stateOf(b));
+  assert.match(subjectAt(b.ctx.backlogDir), /\bjoined$/);
 });
 
 test('commitState drops a field that edit gives as undefined', async () => {

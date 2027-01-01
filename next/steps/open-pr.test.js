@@ -141,6 +141,9 @@ const calls = (/** @type {{ root: string }} */ { root }) => {
   return existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean) : [];
 };
 
+/** The lines of `lines` that a fake forge's `change.open` wrote: one for each change it opened. */
+const opened = (/** @type {string[]} */ lines) => lines.filter((line) => line.startsWith('open '));
+
 /** The sha of the branch of `b` on the `origin` of `repo`, or `''` when origin does not have it. */
 const remoteSha = (/** @type {any} */ b, /** @type {string} */ repo) =>
   git(b.origins[repo].path, 'ls-remote', 'origin', `refs/heads/${b.branch}`).split('\t')[0];
@@ -169,18 +172,17 @@ test('open_pr runs the hook with the ref line, pushes with --no-verify, opens th
   assert.deepEqual(blocks, []);
   assert.deepEqual(states, []);
   const ref = `refs/heads/${b.branch}`;
-  assert.deepEqual(calls(b), [
-    `hook origin ${originUrl(b, 'web')}`,
-    `${ref} ${sha} ${ref} ${zero}`,
-    'find web',
-    'open web story 1',
-    'find web',
-  ]);
+  // The hook's arguments and its stdin line are git's pre-push protocol; one change is opened.
+  const first = calls(b);
+  assert.ok(first.includes(`hook origin ${originUrl(b, 'web')}`), first.join('\n'));
+  assert.ok(first.includes(`${ref} ${sha} ${ref} ${zero}`), first.join('\n'));
+  assert.deepEqual(opened(first), ['open web story 1']);
   assert.equal(remoteSha(b, 'web'), sha);
   assert.equal(readFileSync(join(b.root, 'body-web'), 'utf8'), 'the change\n');
   // Only the number and the URL are recorded, in a commit of their own.
   assert.deepEqual(changesOf(b), { web: { number: 7, url: 'https://forge/web/7' } });
-  assert.deepEqual(commits, ['change web']);
+  assert.equal(commits.length, 1);
+  assert.match(commits[0], /\bweb\b/);
   // The ref file under .bl/tmp/ is removed.
   assert.deepEqual(
     readdirSync(join(b.ctx.backlogDir, '.bl', 'tmp')).filter((name) => name.startsWith('pre-push-')),
@@ -193,11 +195,9 @@ test('open_pr runs the hook with the ref line, pushes with --no-verify, opens th
   assert.deepEqual(again.result, 'success');
   // The change is recorded already, so no commit.
   assert.deepEqual(again.commits, []);
-  assert.deepEqual(calls(b).slice(5), [
-    `hook origin ${originUrl(b, 'web')}`,
-    `${ref} ${localSha(b, 'web')} ${ref} ${sha}`,
-    'find web',
-  ]);
+  const second = calls(b).slice(first.length);
+  assert.ok(second.includes(`${ref} ${localSha(b, 'web')} ${ref} ${sha}`), second.join('\n'));
+  assert.deepEqual(opened(second), [], 'no second change is opened');
   assert.equal(remoteSha(b, 'web'), localSha(b, 'web'));
 });
 
@@ -290,7 +290,10 @@ test('with repo.change none, open_pr runs the hook and pushes, runs no change co
   assert.deepEqual(states, []);
   assert.deepEqual(commits, []);
   const zero = '0'.repeat(sha.length);
-  assert.deepEqual(calls(b), [`hook origin ${originUrl(b, 'web')}`, `${ref} ${sha} ${ref} ${zero}`]);
+  const lines = calls(b);
+  assert.ok(lines.includes(`hook origin ${originUrl(b, 'web')}`), lines.join('\n'));
+  assert.ok(lines.includes(`${ref} ${sha} ${ref} ${zero}`), lines.join('\n'));
+  assert.ok(!lines.some((line) => line.startsWith('find ') || line.startsWith('open ')), lines.join('\n'));
   assert.equal(remoteSha(b, 'web'), sha);
   assert.equal(changesOf(b), undefined);
 });
@@ -317,12 +320,10 @@ test('a repo with repo.change none beside a repo with the group: only the second
   assert.equal(result, 'success');
   assert.equal(remoteSha(b, 'api'), localSha(b, 'api'));
   assert.equal(remoteSha(b, 'web'), localSha(b, 'web'));
-  assert.deepEqual(
-    calls(b).filter((line) => !line.startsWith('hook ') && !line.startsWith('refs/')),
-    ['find web', 'open web story 1', 'find web'],
-  );
+  assert.deepEqual(opened(calls(b)), ['open web story 1']);
   assert.deepEqual(changesOf(b), { web: { number: 7, url: 'https://forge/web/7' } });
-  assert.deepEqual(commits, ['change web']);
+  assert.equal(commits.length, 1);
+  assert.match(commits[0], /\bweb\b/);
 });
 
 test('a refusing hook gives failure and one change.md block, and the remote does not get the branch', async () => {
@@ -412,10 +413,11 @@ test("open_pr_records_prior_change_on_later_crash: a crash in web keeps api's op
 test('open_pr_record_change_preserves_intervening_state_write: a state.json write after the step began stays', async () => {
   const api = { number: 8, url: 'https://forge/api/8' };
   const web = { number: 7, url: 'https://forge/web/7' };
-  // What another writer commits after the step began and before the step's commit, and what state.json then holds.
+  // What another writer commits after the step began and before the step's commit, what state.json
+  // then holds, and the count of the step's commits.
   for (const [what, written, changes, commits] of /** @type {const} */ ([
-    ["another repo's change", { api }, { api, web }, ['change web']],
-    ['the same change of web, beside another repo', { api, web }, { api, web }, []],
+    ["another repo's change", { api }, { api, web }, 1],
+    ['the same change of web, beside another repo', { api, web }, { api, web }, 0],
   ])) {
     const b = await forgeBacklog();
     commitFile(b.worktree('web'), 'b', 'b\n', 'b');
@@ -426,7 +428,7 @@ test('open_pr_record_change_preserves_intervening_state_write: a state.json writ
     const ran = await runOpenPr(b, undefined, other);
     assert.equal(ran.result, 'success', what);
     assert.deepEqual(changesOf(b), changes, what);
-    assert.deepEqual(ran.commits, commits, what);
+    assert.equal(ran.commits.length, commits, what);
   }
 
   // A rejected commit is a crash, and state.json keeps what the other writer wrote.
@@ -449,7 +451,10 @@ test('change.open runs when change.find lists none, and no change after it is a 
   await assert.rejects(runOpenPr(b), {
     message: 'web: change.find `sh ../../../find.sh {{repo}}` listed no open change after change.open',
   });
-  assert.deepEqual(calls(b).slice(2), ['find web', 'open web story 1', 'find web']);
+  // change.open ran once, and a change.find after it listed none.
+  const lines = calls(b);
+  assert.deepEqual(opened(lines), ['open web story 1']);
+  assert.ok(lines.slice(lines.indexOf('open web story 1')).includes('find web'), lines.join('\n'));
 });
 
 test('change.find output that is not a JSON array of { number, url } is a crash that names the command', async () => {

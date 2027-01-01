@@ -13,7 +13,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parseDocument } from 'yaml';
 import { findOnPath } from '../lib/child.js';
-import { git } from './helpers/git.js';
+import { assertMergeSubject, git, subjectAt } from './helpers/git.js';
 import { boxes, onOrigin } from './helpers/prepare-backlog.js';
 import { replaySessions } from './helpers/replay.js';
 import { beforeRetired, utopRun } from './helpers/seed-backlog.js';
@@ -328,7 +328,7 @@ async function runAndMerge(s, unit, start, released) {
   // The unit's merge commit is origin's main, the commit that flow_end lists, and the release's tag.
   const main = onOrigin(s.repo, 'refs/heads/main');
   assert.deepEqual(flowEnd(merge.stdout).commits, [{ repo: 'utop', sha: main }]);
-  assert.equal(git(s.origin, 'log', '-1', '--format=%s', 'main'), `Merge branch '${branch}' into main (${unit})`);
+  assertMergeSubject(subjectAt(s.origin, 'main'), unit, branch);
   assert.equal(git(s.origin, 'tag', '--points-at', main), released ? unit : '');
   const commits = STORIES.map((id) => {
     const sha = git(s.origin, 'log', '--format=%H', '--fixed-strings', `--grep=feat: ${id}.txt (${id})`, 'main');

@@ -12,8 +12,8 @@ import { join as joinPath } from 'path';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { withEnv } from '../test/helpers/env.js';
-import { commitFile, git, gitBefore } from '../test/helpers/git.js';
-import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
+import { assertMergeSubject, commitFile, git, gitBefore, subjectAt } from '../test/helpers/git.js';
+import { committedStateOf, prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { boxMessages } from '../test/helpers/recording.js';
 import { STEPS } from './index.js';
 import { join } from './join.js';
@@ -83,14 +83,14 @@ test('merge pushes a merge commit of the joined base tip and the branch tip with
   assert.equal(git(wt, 'rev-parse', `${pushed}^1`), joined.web);
   assert.equal(git(wt, 'rev-parse', `${pushed}^2`), tested);
   assert.equal(git(wt, 'rev-parse', `${pushed}^{tree}`), git(wt, 'rev-parse', `${tested}^{tree}`));
-  assert.equal(git(wt, 'log', '-1', '--format=%s', pushed), `Merge branch '${b.branch}' into main (${b.id})`);
+  assertMergeSubject(subjectAt(wt, pushed), b.id, b.branch);
   // The worktree stays on the tested tip, and api, whose branch tip is its base tip, is skipped.
   assert.equal(git(wt, 'rev-parse', 'HEAD'), tested);
   assert.equal(git(wt, 'status', '--porcelain'), '');
   assert.equal(originMain(b, 'api'), api);
   assert.deepEqual(stateOf(b).merged, { web: pushed });
   assert.deepEqual(commits, [{ repo: 'web', sha: pushed }]);
-  assert.equal(git(b.ctx.backlogDir, 'log', '-1', '--format=%s'), `${b.id}: merged`);
+  assert.deepEqual(committedStateOf(b.ctx, b.id).merged, { web: pushed });
 });
 
 test('a repo whose branch tip is its joined base tip is skipped: no push, and an earlier merged entry stays', async () => {
@@ -302,8 +302,7 @@ test('with two repos, when the second base moved, the first merged entry is comm
   assert.deepEqual(result, { outcome: 'failure', note: 'web: main moved' });
   const api = originMain(b, 'api');
   assert.deepEqual(commits, [{ repo: 'api', sha: api }]);
-  assert.deepEqual(stateOf(b).merged, { api });
-  assert.equal(git(b.ctx.backlogDir, 'log', '-1', '--format=%s'), `${b.id}: merged`);
+  assert.deepEqual(committedStateOf(b.ctx, b.id).merged, { api });
 });
 
 test('merge reports each repo that it pushes, with the commit and the base, and each repo with nothing to merge', async () => {

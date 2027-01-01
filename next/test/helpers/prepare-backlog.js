@@ -195,6 +195,15 @@ export const stateOf = (ctx, id) =>
   JSON.parse(readFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'state.json'), 'utf8'));
 
 /**
+ * The item's `state.json` as the commit `rev` holds it: what a step committed, not only wrote.
+ * @param {any} ctx
+ * @param {string} id
+ * @param {string} [rev]
+ */
+export const committedStateOf = (ctx, id, rev = 'HEAD') =>
+  JSON.parse(git(ctx.backlogDir, 'show', `${rev}:${itemDir(ctx, id).path}/state.json`));
+
+/**
  * The commit of `ref` on `origin` of the main checkout `path`, or `''` when it has none.
  * @param {string} path
  * @param {string} ref

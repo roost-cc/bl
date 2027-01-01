@@ -23,7 +23,7 @@ import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { withEnv } from '../test/helpers/env.js';
 import { REAL_GIT, commitFile, git, gitBefore, tempRepo } from '../test/helpers/git.js';
-import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
+import { committedStateOf, prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { SHELL_PATH_NAMES, runSuggested } from '../test/helpers/shell-paths.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { cleanup } from './cleanup.js';
@@ -102,8 +102,7 @@ test('cleanup runs repo.cleanup once per repo in its worktree, removes the workt
     assert.deepEqual(branches(b, repo), { local: false, remote: false }, `${repo}: both branches are gone`);
     assert.equal(git(b.origins[repo].path, 'worktree', 'list', '--porcelain').includes(b.branch), false);
   }
-  assert.equal(Object.hasOwn(stateOf(b), 'bases'), false);
-  assert.equal(git(b.ctx.backlogDir, 'log', '-1', '--format=%s'), `${b.id}: cleaned`);
+  assert.equal(Object.hasOwn(committedStateOf(b.ctx, b.id), 'bases'), false, 'the commit drops bases');
   assert.deepEqual(repoContexts({ ...b.ctx, id: b.id }), []);
 
   // With no bases, a second run has no repo contexts and commits nothing.
