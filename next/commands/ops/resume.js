@@ -11,7 +11,7 @@
  *     faults (`refuseFlow`): a `state.json` that is missing, cannot be read or
  *     fails its schema is one of them.
  *   - When the run state is `waiting: <box>` and the item's last log entry is
- *     no outcome for the box (`outcomeFor`), the op runs the interactive
+ *     no outcome for the box (`loggedOutcome`), the op runs the interactive
  *     session at the box in its own terminal (`openSession`), whether or not
  *     a process holds the item, and streams the entries that the session
  *     committed. The outcome is the session's, or one that
@@ -44,7 +44,7 @@
  */
 
 import { closedRefusal } from '../../engine/conditions.js';
-import { outcomeFor } from '../../engine/continuation.js';
+import { loggedOutcome } from '../../engine/continuation.js';
 import { refuseFlow, runFlow } from '../../engine/runner.js';
 import { parseRun, readRunState } from '../../engine/run-state.js';
 import { waitForWake } from '../../engine/wake.js';
@@ -53,7 +53,6 @@ import { info } from '../../lib/stderr.js';
 import { itemHolder, signalHolder } from '../../lib/lock.js';
 import { readState } from '../../store/item-json.js';
 import { existingItem } from '../../store/items.js';
-import { LOG, lastState, readJsonl } from '../../store/jsonl.js';
 import { statusOnDiskOf } from '../../store/validate.js';
 import { ITEM_ID } from '../args.js';
 import { ENTRY_RECORD_SCHEMA, flowRecords } from '../entry.js';
@@ -126,8 +125,8 @@ export const resume = {
       }
     };
     const { kind } = parseRun(readRunState(ctx, item.id, state));
-    /** The outcome logged for the wait box: the item's last log entry, when it is one (`outcomeFor`). */
-    const logged = () => outcomeFor(lastState(readJsonl(ctx, item, LOG)), /** @type {string} */ (box));
+    /** The outcome logged for the wait box: the item's last log entry, when it is one (`loggedOutcome`). */
+    const logged = () => loggedOutcome(ctx, item, /** @type {string} */ (box));
     if (kind === 'waiting' && logged() === undefined) {
       // The interactive session at the wait box.
       const list = overrides();

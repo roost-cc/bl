@@ -185,7 +185,7 @@ import { refuseWork, statusOnDiskOf } from '../store/validate.js';
 import { now, stagedView, storeWrite } from '../store/write.js';
 import { arrowsFrom, previousOf } from './arrows.js';
 import { bindConditions, closedRefusal, engineRecord, hasTerminal } from './conditions.js';
-import { outcomeFor, wayOn } from './continuation.js';
+import { loggedOutcome, wayOn } from './continuation.js';
 import { OUTCOMES, STOP } from './flow-set.js';
 import { postConditions, statusGate, stepGate } from './gates.js';
 import { applyOverrides, overriddenKeys, overrideFaults } from './overrides.js';
@@ -1021,7 +1021,7 @@ async function invoke(
        */
       const decide = async (view) => {
         const notes = stepNote === undefined ? [] : [stepNote];
-        const logged = ran ? outcomeFor(lastState(readJsonl(view, item, LOG)), box) : undefined;
+        const logged = ran ? loggedOutcome(view, item, box) : undefined;
         let decided = logged ?? stepOutcome;
         const base = { resumed: logged !== undefined, status, end: null, next: STOP, from: box };
         if (decided === null) return { ...base, outcome: null, note: noted };

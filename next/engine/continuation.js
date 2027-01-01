@@ -23,6 +23,7 @@
  */
 
 import { agentList } from '../steps/capacity.js';
+import { LOG, lastState, readJsonl } from '../store/jsonl.js';
 import { record as readRecord } from '../store/record.js';
 import { engineRecord } from './conditions.js';
 import { statusGate, stepGate } from './gates.js';
@@ -149,6 +150,17 @@ export async function heldBy(ctx, flow, state, record, { repos, overrides = [], 
  */
 export const outcomeFor = (newestState, box) =>
   newestState?.event === 'outcome' && newestState.box === box ? newestState.outcome : undefined;
+
+/**
+ * The outcome that the log of `item`, read through `ctx`, records for the box
+ * `box`: `outcomeFor` of the item's newest state entry. The runner passes its
+ * read view, so that it reads the log as the box's commit will check it.
+ * @param {import('../store/items.js').StoreContext} ctx
+ * @param {Item} item
+ * @param {string} box
+ * @returns {string|undefined}
+ */
+export const loggedOutcome = (ctx, item, box) => outcomeFor(lastState(readJsonl(ctx, item, LOG)), box);
 
 /**
  * The names of the entries of `flow` whose `from` holds `status`.
