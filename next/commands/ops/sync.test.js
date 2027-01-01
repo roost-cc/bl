@@ -9,9 +9,11 @@ import { appendFileSync, chmodSync, mkdirSync, readFileSync, renameSync, rmSync,
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { checkValue } from '../../config/check.js';
+import { attachEdge } from '../../store/graphs.js';
 import { itemDir, listItems } from '../../store/items.js';
 import { pushBacklog } from '../../store/sync.js';
-import { createItems } from '../../test/helpers/engine-backlog.js';
+import { storeWrite } from '../../store/write.js';
+import { copyBacklog, createItems } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { commitFile, git, gitBefore, holdPushes, pushedToOrigin, withOrigin } from '../../test/helpers/git.js';
 import { stderrOfAsync } from '../../test/helpers/streams.js';
@@ -625,6 +627,78 @@ test('sync_commit_off_main_does_not_claim_a_push', async () => {
       .some((line) => line.startsWith(warning)),
     pushed.chunks.join(''),
   );
+});
+
+/** @type {any} */
+let unitBacklog;
+
+/**
+ * A copy of one committed backlog with the sync line, the feature F-1 and the story S-1 in its unit, both
+ * open (`copyBacklog`).
+ */
+async function withUnit() {
+  if (unitBacklog === undefined) {
+    unitBacklog = utopBacklog({ commands: 'sync: { op: sync, help: sync the backlog }\n' });
+    const open = { status: 'draft', run: 'idle' };
+    await createItems(unitBacklog, [
+      { type: 'feature', state: open },
+      { type: 'story', state: open },
+    ]);
+    await storeWrite(unitBacklog, { message: 'chore: unit' }, (w) => attachEdge(unitBacklog, w, 'S-1', 'F-1'));
+  }
+  return copyBacklog(unitBacklog);
+}
+
+/** The rule and the item of each finding of a `StoreCheckError`, or of no error. */
+const rulesOf = async (/** @type {Promise<unknown>} */ commit) => {
+  const error = await commit.then(
+    () => null,
+    (/** @type {any} */ e) => e,
+  );
+  return (error?.findings ?? []).map((/** @type {any} */ f) => [f.item, f.rule]);
+};
+
+test('sync --commit of a hand edit that closes F-1 while its child S-1 is open commits nothing: closed-parent', async () => {
+  const ctx = await withUnit();
+  writeFileSync(join(ctx.backlogDir, itemDir(ctx, 'F-1').path, 'state.json'), '{ "status": "done", "run": "idle" }\n');
+  const before = head(ctx.backlogDir);
+  const rules = await rulesOf(run(ctx, 'sync', '--commit', '-m', 'close', '--item', 'F-1'));
+  assert.ok(
+    rules.some(([item, rule]) => item === 'F-1' && rule === 'closed-parent'),
+    JSON.stringify(rules),
+  );
+  assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
+});
+
+test('sync --commit with a --path of a graph file whose hand edit names no item commits nothing: no-item', async () => {
+  const ctx = await withUnit();
+  writeFileSync(join(ctx.backlogDir, 'graphs/containment.json'), '{ "S-1": { "unit": "F-9" } }\n');
+  const before = head(ctx.backlogDir);
+  const commit = run(ctx, 'sync', '--commit', '-m', 'move', '--item', 'S-1', '--path', 'graphs/containment.json');
+  assert.deepEqual(await rulesOf(commit), [['S-1', 'no-item']]);
+  assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
+});
+
+test('sync --commit of a hand edit to a graph file that breaks no rule commits it, beside a fault that it does not add', async () => {
+  const ctx = await withUnit();
+  // A fault that HEAD already holds: S-2 names no item.
+  const graph = join(ctx.backlogDir, 'graphs/containment.json');
+  writeFileSync(graph, '{ "S-1": { "unit": "F-1" }, "S-2": { "unit": "F-9" } }\n');
+  git(ctx.backlogDir, 'commit', '-q', '-am', 'a fault');
+  writeFileSync(graph, '{ "S-2": { "unit": "F-9" } }\n');
+  const { result } = await run(
+    ctx,
+    'sync',
+    '--commit',
+    '-m',
+    'detach',
+    '--item',
+    'S-1',
+    '--path',
+    'graphs/containment.json',
+  );
+  assert.equal(result.commit, head(ctx.backlogDir));
+  assert.equal(git(ctx.backlogDir, 'show', 'HEAD:graphs/containment.json'), '{ "S-2": { "unit": "F-9" } }');
 });
 
 test('sync --commit with nothing changed under the named paths makes no commit and pushes nothing', async () => {

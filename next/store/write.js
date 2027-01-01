@@ -756,20 +756,38 @@ function checkStaged(ctx, staged, created) {
   };
   const exists = (/** @type {string} */ id) => created.has(id) || itemDir(ctx, id) !== null;
   const graphFiles = changed.flatMap(({ graph, base, text }) => (graph === undefined ? [] : [{ graph, base, text }]));
-  const ids = items.map((item) => item.id);
-  // The closed-parent rule and the definition rules read each status as the write leaves it; the
-  // definition rules also read it as it was, which an item that the write creates does not have.
-  const statusOf = statusReader((id) => findItem(ctx, created, id), read);
-  const statusBefore = statusReader((id) => findItem(ctx, created, id), base);
-  const { findings: graphFindings, touched } = checkGraphs(
-    { ...ctx, statusOf, statusBefore, created: new Set(created.keys()) },
-    graphFiles,
-    ids,
-    exists,
-  );
-  const findings = [...items.flatMap((item) => checkItem(ctx, item, read, base, exists)), ...graphFindings];
+  const { findings: ofGraphs, touched } = graphFindings(ctx, graphFiles, items, read, base, exists, created);
+  const findings = [...items.flatMap((item) => checkItem(ctx, item, read, base, exists)), ...ofGraphs];
   if (findings.length > 0) throw new StoreCheckError(findings);
   return { changed, touched };
+}
+
+/**
+ * The graph checks (`checkGraphs`) of a change to the backlog: of the store
+ * write (`checkStaged`), and of `bl sync --commit`, which commits hand edits.
+ * The change changes the files of `items` and the graph files `graphFiles`.
+ * `read` gives each file's text as the change leaves it, and `base` as it was
+ * before. The closed-parent rule and the definition rules read each status as
+ * the change leaves it; the definition rules also read it as it was, which an
+ * item of `created` does not have.
+ *
+ * @param {StoreContext} ctx
+ * @param {Array<{ graph: Graph, base: string|null, text: string|null }>} graphFiles
+ * @param {Item[]} items
+ * @param {(path: string) => string|null} read
+ * @param {(path: string) => string|null} base
+ * @param {(id: string) => boolean} exists
+ * @param {Map<string, Item>} created  the items that the change creates, by id
+ */
+export function graphFindings(ctx, graphFiles, items, read, base, exists, created) {
+  const statusOf = statusReader((id) => findItem(ctx, created, id), read);
+  const statusBefore = statusReader((id) => findItem(ctx, created, id), base);
+  return checkGraphs(
+    { ...ctx, statusOf, statusBefore, created: new Set(created.keys()) },
+    graphFiles,
+    items.map((item) => item.id),
+    exists,
+  );
 }
 
 /** The order of ids: by prefix, then by number; the order of the `Bl-Item` trailers. */
