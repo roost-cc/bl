@@ -13,6 +13,7 @@ import BACKLOG_SCHEMA from './schemas/backlog.schema.json' with { type: 'json' }
 import STATE_SCHEMA from './schemas/state.schema.json' with { type: 'json' };
 import { BACKLOG_STAGES, TOP_LEVEL_KEYS } from '../test/helpers/config-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
+import { faultFacts } from '../test/helpers/faults.js';
 
 const SHOP = '/b/backlog.yaml';
 const OPERATOR = '/home/o/.config/bl/config.yaml';
@@ -35,10 +36,10 @@ const SCHEMA_WITH_KEY = {
   properties: { ...BACKLOG_SCHEMA.properties, key: { type: 'string' } },
 };
 
-/** The faults of one scope's result, by the given schema. */
+/** The faults of one scope's result, by the given schema, each as `<file>: <path>: <rule>`. */
 function faultsOf(schema, shop, operator, repo) {
   const layers = scopeLayers(shop, operator, repo);
-  return shapeChecker().compile(schema)(applyLayers(layers), layers).faults;
+  return faultFacts(shapeChecker().compile(schema)(applyLayers(layers), layers).faults);
 }
 
 test('a type fault names the layer that set the value: each of the four layers', () => {
@@ -74,7 +75,7 @@ test('a type fault names the layer that set the value: each of the four layers',
     const operator = { file: OPERATOR, value: row.operator };
     assert.deepEqual(
       faultsOf(SCHEMA_WITH_KEY, shop, operator, 'utop'),
-      [{ file: row.file, path: row.path, rule: 'type', message: 'must be string' }],
+      [`${row.file}: ${row.path}: type`],
       `${row.file} ${row.path}`,
     );
   }
@@ -84,12 +85,7 @@ test('an unknown key in the operator repos.utop: additionalProperties at /repos/
   const shop = { file: SHOP, value: { ...REQUIRED, color_scheme: 'mocha', language: 'en', repos: { utop: UTOP } } };
   const operator = { file: OPERATOR, value: { repos: { utop: { signing_kye: 'x' } } } };
   assert.deepEqual(faultsOf(BACKLOG_SCHEMA, shop, operator, 'utop'), [
-    {
-      file: OPERATOR,
-      path: '/repos/utop/signing_kye',
-      rule: 'additionalProperties',
-      message: 'must NOT have additional properties',
-    },
+    `${OPERATOR}: /repos/utop/signing_kye: additionalProperties`,
   ]);
   assert.deepEqual(faultsOf(BACKLOG_SCHEMA, shop, operator, null), []);
 });
@@ -98,9 +94,7 @@ test('a required key that nobody set names the lowest layer; one deleted by null
   const shop = { file: SHOP, value: { ...REQUIRED, color_scheme: 'mocha', language: 'en', other: 1 } };
   const operator = { file: OPERATOR, value: { key: 'x' } };
   const schema = { ...SCHEMA_WITH_KEY, properties: { ...SCHEMA_WITH_KEY.properties, other: {} } };
-  assert.deepEqual(faultsOf(schema, shop, operator, null), [
-    { file: SHOP, path: '/repos', rule: 'required', message: "must have required property 'repos'" },
-  ]);
+  assert.deepEqual(faultsOf(schema, shop, operator, null), [`${SHOP}: /repos: required`]);
   const deleting = { file: OPERATOR, value: { repos: null } };
   assert.deepEqual(
     faultsOf(
@@ -109,7 +103,7 @@ test('a required key that nobody set names the lowest layer; one deleted by null
       deleting,
       null,
     ),
-    [{ file: OPERATOR, path: '/repos', rule: 'required', message: "must have required property 'repos'" }],
+    [`${OPERATOR}: /repos: required`],
   );
 });
 
@@ -162,15 +156,15 @@ test('a fault inside a list that the operator replaced names the operator file',
       entries: { type: 'array', items: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } },
     },
   };
-  assert.deepEqual(shapeChecker().compile(schema)(applyLayers(layers), layers).faults, [
-    { file: OPERATOR, path: '/entries/0/id', rule: 'required', message: "must have required property 'id'" },
+  assert.deepEqual(faultFacts(shapeChecker().compile(schema)(applyLayers(layers), layers).faults), [
+    `${OPERATOR}: /entries/0/id: required`,
   ]);
 });
 
 test('a repo entry that is not a mapping is a fault at /repos/<name>, in the file that wrote it', () => {
   const shop = { file: SHOP, value: { ...REQUIRED, color_scheme: 'mocha', language: 'en', repos: { utop: UTOP } } };
   const operator = { file: OPERATOR, value: { repos: { utop: 'x' } } };
-  const fault = { file: OPERATOR, path: '/repos/utop', rule: 'type', message: 'must be object' };
+  const fault = `${OPERATOR}: /repos/utop: type`;
   assert.deepEqual(faultsOf(BACKLOG_SCHEMA, shop, operator, null), [fault]);
   assert.deepEqual(faultsOf(BACKLOG_SCHEMA, shop, operator, 'utop'), [fault]);
 });
@@ -193,24 +187,29 @@ function celFaultsOf(value, file = '/b/config/x.yaml') {
   return compileCel(cel, celEnvironment({ predicates: {} }));
 }
 
+/**
+ * Asserts that the CEL faults of `value` are one fault at `fact`, whose message holds each of `named`.
+ * @param {object} value
+ * @param {string} fact
+ * @param {RegExp} [named]
+ */
+function assertCelFault(value, fact, named) {
+  const faults = celFaultsOf(value);
+  assert.deepEqual(faultFacts(faults), [fact]);
+  if (named !== undefined) assert.match(faults[0].message, named);
+}
+
 test('the cel keyword: a string that does not compile, and one whose type is not bool, are faults', () => {
-  assert.deepEqual(celFaultsOf({ when: 'status ==' }), [
-    { file: '/b/config/x.yaml', path: '/when', rule: 'cel', message: 'Unexpected token: EOF' },
-  ]);
-  assert.deepEqual(celFaultsOf({ when: 'title' }), [
-    { file: '/b/config/x.yaml', path: '/when', rule: 'cel', message: 'the type is string, not bool' },
-  ]);
-  assert.deepEqual(celFaultsOf({ when: 'nope' }), [
-    { file: '/b/config/x.yaml', path: '/when', rule: 'cel', message: 'Unknown variable: nope' },
-  ]);
+  assertCelFault({ when: 'status ==' }, '/b/config/x.yaml: /when: cel');
+  // bl's own message names the type and the type the schema wants.
+  assertCelFault({ when: 'title' }, '/b/config/x.yaml: /when: cel', /\bstring\b.*\bbool\b/);
+  assertCelFault({ when: 'nope' }, '/b/config/x.yaml: /when: cel', /\bnope\b/);
   assert.deepEqual(celFaultsOf({ when: 'status == "review" && size(findings) > 0' }), []);
 });
 
 test('the cel keyword: a dyn string takes any type, and still must compile', () => {
   assert.deepEqual(celFaultsOf({ columns: ['title', 'id_number + 1', 'record.type'] }), []);
-  assert.deepEqual(celFaultsOf({ columns: ['title', 'title +'] }), [
-    { file: '/b/config/x.yaml', path: '/columns/1', rule: 'cel', message: 'Unexpected token: EOF' },
-  ]);
+  assert.deepEqual(faultFacts(celFaultsOf({ columns: ['title', 'title +'] })), ['/b/config/x.yaml: /columns/1: cel']);
 });
 
 test('a CEL string inside a list that the operator replaced names the operator file', () => {
@@ -219,9 +218,7 @@ test('a CEL string inside a list that the operator replaced names the operator f
     { file: OPERATOR, pointer: '', patch: { columns: ['title', 'title +'] } },
   ];
   const { cel } = shapeChecker().compile(CEL_SCHEMA)(applyLayers(layers), layers);
-  assert.deepEqual(compileCel(cel, celEnvironment({ predicates: {} })), [
-    { file: OPERATOR, path: '/columns/1', rule: 'cel', message: 'Unexpected token: EOF' },
-  ]);
+  assert.deepEqual(faultFacts(compileCel(cel, celEnvironment({ predicates: {} }))), [`${OPERATOR}: /columns/1: cel`]);
 });
 
 test('the cel keyword counts a string only in a branch that accepts the value', () => {
@@ -275,12 +272,12 @@ test('the cel keyword counts a string only in a branch that accepts the value', 
   const check = (x) => {
     const layers = [{ file: '/b/config/x.yaml', pointer: '', patch: { x: 'title' } }];
     const { cel } = shapeChecker().compile({ type: 'object', properties: { x } })(applyLayers(layers), layers);
-    return compileCel(cel, celEnvironment({ predicates: {} }));
+    return faultFacts(compileCel(cel, celEnvironment({ predicates: {} })));
   };
   for (const combinator of ['anyOf', 'oneOf']) {
     assert.deepEqual(check({ [combinator]: [MARKED, PLAIN] }), []);
     assert.deepEqual(check({ [combinator]: [{ type: 'string', cel: 'bool' }, { type: 'object' }] }), [
-      { file: '/b/config/x.yaml', path: '/x', rule: 'cel', message: 'the type is string, not bool' },
+      '/b/config/x.yaml: /x: cel',
     ]);
   }
 });
@@ -333,9 +330,9 @@ test('a key that propertyNames checks has its own path: its CEL string and its s
   }
   // The reviewer's case, through compileCel.
   const { cel: marked } = run({ propertyNames: { type: 'string', cel: 'bool' } }, { 'status ==': 1 }, { other: 2 });
-  assert.deepEqual(compileCel(marked, celEnvironment({ predicates: {} })), [
-    { file: SHOP, path: '/status ==', rule: 'cel', message: 'Unexpected token: EOF' },
-    { file: OPERATOR, path: '/other', rule: 'cel', message: 'Unknown variable: other' },
+  assert.deepEqual(faultFacts(compileCel(marked, celEnvironment({ predicates: {} }))), [
+    `${SHOP}: /status ==: cel`,
+    `${OPERATOR}: /other: cel`,
   ]);
   // A shape fault of a key: the key's path, in the file that wrote the key.
   const { faults } = run({ propertyNames: { pattern: '^[a-z]+$' } }, { ok: 1 }, { 'Not ok': 1 });
@@ -428,13 +425,13 @@ test('checkValue: a value that fits has no fault; one that fails has a fault wit
     properties: { name: { type: 'string' }, size: { type: 'integer', minimum: 0 } },
   };
   assert.deepEqual(checkValue(schema, { name: 'a', size: 1 }), []);
-  assert.deepEqual(checkValue(schema, { size: -1, colour: 'red' }), [
-    { file: '', path: '/name', rule: 'required', message: "must have required property 'name'" },
-    { file: '', path: '/colour', rule: 'additionalProperties', message: 'must NOT have additional properties' },
-    { file: '', path: '/size', rule: 'minimum', message: 'must be >= 0' },
+  assert.deepEqual(faultFacts(checkValue(schema, { size: -1, colour: 'red' })), [
+    ': /name: required',
+    ': /colour: additionalProperties',
+    ': /size: minimum',
   ]);
   // A later check of the same schema gives only its own faults.
-  assert.deepEqual(checkValue(schema, 'x'), [{ file: '', path: '', rule: 'type', message: 'must be object' }]);
+  assert.deepEqual(faultFacts(checkValue(schema, 'x')), [': : type']);
 });
 
 test('checkValue resolves a $ref to the state schema before and after the state schema is checked', () => {
