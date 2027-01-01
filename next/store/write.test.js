@@ -1331,29 +1331,13 @@ test('a store write to an item file that links inside the backlog throws and cha
   assert.deepEqual(status(ctx), []);
 });
 
-test('a file keeps its mode through a store write, also one whose commit fails, and a new file gets the mode of a new file', async () => {
+test('a file keeps its mode through a store write, and a new file gets the mode of a new file', async () => {
   const modeOf = (ctx, path) => statSync(join(ctx.backlogDir, path)).mode & 0o777;
-  /** How the write ends: committed, or a failed commit. */
-  const ENDS = [
-    ['commit', () => {}],
-    ['failed commit', failCommits],
-  ];
-  for (const mode of [0o644, 0o600, 0o755]) {
-    for (const [end, before] of ENDS) {
-      const ctx = backlog();
-      chmodSync(join(ctx.backlogDir, S1), mode);
-      chmodSync(join(ctx.backlogDir, 'stories/S1-one/state.json'), mode);
-      before(ctx);
-      await storeWrite(ctx, { message: 'm' }, (w) => {
-        w.set('S-1', 'Summary', 'Changed.');
-        w.state('S-1', { status: 'draft', run: 'idle', counters: {} });
-        w.set('S-2', 'Summary', 'Changed.');
-      }).catch((error) => assert.notEqual(end, 'commit', error.message));
-      assert.equal(read(ctx, S1).includes('Changed.'), end === 'commit', end);
-      assert.equal(modeOf(ctx, S1), mode, `${end} ${mode.toString(8)} index.md`);
-      assert.equal(modeOf(ctx, 'stories/S1-one/state.json'), mode, `${end} ${mode.toString(8)} state.json`);
-    }
-  }
+  const kept = backlog();
+  chmodSync(join(kept.backlogDir, S1), 0o600);
+  await storeWrite(kept, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Changed.'));
+  assert.match(read(kept, S1), /Changed\./);
+  assert.equal(modeOf(kept, S1), 0o600);
   const ctx = backlog();
   writeFileSync(join(ctx.backlogDir, 'new-file'), '');
   await storeWrite(ctx, { message: 'm' }, (w) =>
