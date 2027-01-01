@@ -5,9 +5,16 @@
  * `pullUndoable`, `pushBacklog`, `pushIfAhead`, `reportBacklogPull`,
  * `pushWarning`), adapted:
  *
+ * - The pull rebases in a temporary worktree that no session reads, then
+ *   moves `main` with one `git update-ref`, and the checkout follows, as a
+ *   store write does (`follow.js`). So the shared checkout never holds a
+ *   rebase: a reader sees `HEAD` on `main`, and each file as it was before
+ *   the pull, or as the rebased commit has it. A pull whose commits or whose
+ *   changed paths conflict with the checkout changes nothing.
  * - The pull calls `configureMergeDrivers` (`graphs.js`) before its
- *   rebase, so the graph files merge by key. Any conflict aborts the rebase:
- *   the rewrite's backlog has no generated file to settle by taking a side.
+ *   rebase, so the graph files merge by key. Any other conflict ends the
+ *   pull: the rewrite's backlog has no generated file to settle by taking a
+ *   side.
  * - The fetch and the push hold neither the backlog lock nor the main sync
  *   lock while they wait on the network. A push through
  *   `pushIfAhead` holds the push lock. A fetch or a push changes
@@ -15,16 +22,15 @@
  *   and a fetch adds the tags that follow the fetched commits. No store write
  *   and no view reads those refs. Only a pull that may have something to
  *   rebase, or that read a branch other than `main`, takes the backlog lock
- *   and the main sync lock, for its rebase. The retry after a push that
- *   origin refused because it moved pulls the same way.
+ *   and the main sync lock, for its rebase and its move of `main`. The retry
+ *   after a push that origin refused because it moved pulls the same way.
  * - The fetch and the push get an SSH connect timeout of `CONNECT_TIMEOUT_S`
  *   seconds, unless the operator set an SSH command of their own
  *   (`networkEnv`).
  *
  * A failed pull or push is a warning, and the command goes on from the local
- * backlog. The one exception is a pull that cannot prove that it put the
- * checkout back (`unsafe`): the command does not go on. A backlog with no
- * `origin` remote is pulled and pushed by nobody, and nothing is printed.
+ * backlog. A backlog with no `origin` remote is pulled and pushed by nobody,
+ * and nothing is printed.
  *
  * After each commit, the store write (`write.js`) and `bl sync --commit` start
  * the detached push, `bl-push` (`startPush`), and do not wait for it.
@@ -36,22 +42,37 @@
  * while it holds the backlog lock or the main sync lock.
  */
 
-import { createHash } from 'crypto';
-import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'fs';
+import { existsSync, mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
 import { join } from 'path';
-import { BL_PUSH_PATH, describeExit, git as runGit, interruptKept, raiseAfter, startDetached } from '../lib/child.js';
-import { recorderKeepDays } from '../lib/command-history.js';
-import { heldDescriptor, holderOf } from '../lib/kernel-lock.js';
-import { LOCK_DIR, LOCK_FILE, withLock } from '../lib/lock.js';
-import { LockWaitTimeout, withFileLock } from '../lib/lock-wait.js';
 import {
-  MAIN_REFSPEC,
-  ORIGIN_MAIN_REF,
-  assertMainSyncLock,
-  mainSyncLockPath,
-  withMainSyncLock,
-} from '../lib/main-sync.js';
-import { info, warn } from '../lib/stderr.js';
+  BL_PUSH_PATH,
+  describeExit,
+  git as runGit,
+  gitOut,
+  interruptKept,
+  raiseAfter,
+  startDetached,
+} from '../lib/child.js';
+import { recorderKeepDays } from '../lib/command-history.js';
+import { holderOf, lockedStdio } from '../lib/kernel-lock.js';
+import { LOCK_DIR, LOCK_FILE } from '../lib/lock.js';
+import { checkedOutBranch, committedBytes, modesOf, moveBranch } from './commit.js';
+import {
+  FOLLOWS_LATER,
+  checkoutBytes,
+  followEntry,
+  journalAdd,
+  journalSettle,
+  pathRecord,
+  same,
+  underBacklogLock,
+} from './follow.js';
+import { gitList, gitPaths, parsePorcelainZ, within } from './paths.js';
+import { digest } from './signatures.js';
+import { LockWaitTimeout, withFileLock } from '../lib/lock-wait.js';
+import { MAIN_REFSPEC, ORIGIN_MAIN_REF, assertMainSyncLock, withMainSyncLock } from '../lib/main-sync.js';
+import { warn } from '../lib/stderr.js';
 import { configureMergeDrivers } from './graphs.js';
 
 /**
@@ -72,7 +93,7 @@ export const SSH_COMMAND = `ssh -o ConnectTimeout=${CONNECT_TIMEOUT_S}`;
 
 /**
  * The environment of every git child of this module: no credential prompt
- * waits, and `git rebase --continue` opens no editor. It is read at each call,
+ * waits, and no git child opens an editor. It is read at each call,
  * so it holds the environment of the moment.
  * @returns {NodeJS.ProcessEnv}
  */
@@ -81,7 +102,7 @@ const gitEnv = () => ({ ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 't
 /**
  * `git …args` in the backlog `root`, with `env` (`gitEnv` by default).
  * SIGINT or SIGTERM that ends it ends `bl` (`lib/child.js`), or,
- * inside `raiseAfter`, once the undo has run.
+ * inside `raiseAfter`, once the pull has returned.
  * @param {string} root
  * @param {readonly string[]} args
  * @param {NodeJS.ProcessEnv} [env]
@@ -89,24 +110,20 @@ const gitEnv = () => ({ ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 't
 const git = (root, args, env = gitEnv()) => runGit(root, args, { env });
 
 /**
- * `git …args` in the backlog `root`, with `env`, for work that a bl lock
- * guards: a push or a step of a pull's rebase. Git gets the descriptor of
- * each lock of `root` that this process holds (the push lock, the backlog
- * lock, the main sync lock; `heldDescriptor`) as its descriptor 3 and up,
- * which its own children inherit. The kernel frees a lock only when every
- * copy of its descriptor is closed, so each lock lasts as long as git runs,
- * also when this process is killed first, for example a `bl-push`.
- * A `bl` process that waits for a lock then waits for git too. Git's
- * automatic maintenance is off for it: its `gc` goes on in the background
- * after git ends, and would keep the locks.
+ * `git …args` in the backlog `root`, with `env`, for work that the push lock
+ * guards: a push. When this process holds the push lock of `root`, git gets
+ * its descriptor (`heldDescriptor`) as its descriptor 3, which its own
+ * children inherit. The kernel frees a lock only when every copy of its
+ * descriptor is closed, so the lock lasts as long as git runs, also when this
+ * process is killed first, for example a `bl-push`. A `bl` process that waits
+ * for the push lock then waits for git too. Git's automatic maintenance is off
+ * for it: its `gc` goes on in the background after git ends, and would keep
+ * the lock.
  * @param {string} root
  * @param {readonly string[]} args
  * @param {NodeJS.ProcessEnv} [env]
  */
 function lockedGit(root, args, env = gitEnv()) {
-  const fds = [join(root, PUSH_LOCK_FILE), join(root, LOCK_FILE), mainSyncLockPath(root)]
-    .map(heldDescriptor)
-    .filter((fd) => fd !== undefined);
   // One more `-c maintenance.auto=false`, after any that the environment gives already.
   const n = Number(env.GIT_CONFIG_COUNT ?? 0);
   const config = {
@@ -114,7 +131,7 @@ function lockedGit(root, args, env = gitEnv()) {
     [`GIT_CONFIG_KEY_${n}`]: 'maintenance.auto',
     [`GIT_CONFIG_VALUE_${n}`]: 'false',
   };
-  return runGit(root, args, { env: { ...env, ...config }, stdio: ['ignore', 'pipe', 'pipe', ...fds] });
+  return runGit(root, args, { env: { ...env, ...config }, stdio: lockedStdio([join(root, PUSH_LOCK_FILE)]) });
 }
 
 /**
@@ -140,20 +157,22 @@ function networkEnv(root) {
  */
 const hasOrigin = (root) => existsSync(join(root, '.git')) && git(root, ['remote', 'get-url', 'origin']).status === 0;
 
-/** The branch the backlog has checked out, or `''` on a detached `HEAD`. */
-const branchOf = (/** @type {string} */ root) =>
-  String(git(root, ['symbolic-ref', '--short', '-q', 'HEAD']).stdout ?? '').trim();
-
 /**
  * A `not-main` pull when the backlog is not on `main`, else null. Off the
- * locks, a read that is not `main` may be another process's rebase, which
- * detaches `HEAD`; a caller acts on it only under the backlog lock and the
- * main sync lock.
+ * locks, a read that is not `main` may be a passing state, such as a rebase
+ * by hand; a caller acts on it only under the backlog lock and the main sync
+ * lock. When git fails to read the branch, it gives `failed` with git's
+ * message.
  * @param {string} root
  * @returns {BacklogPull | null}
  */
 function notOnMain(root) {
-  const branch = branchOf(root);
+  let branch;
+  try {
+    branch = checkedOutBranch(root);
+  } catch (e) {
+    return { state: 'failed', message: /** @type {Error} */ (e).message };
+  }
   return branch === 'main' ? null : { state: 'not-main', branch: branch || '(detached HEAD)' };
 }
 
@@ -173,7 +192,9 @@ class BacklogLockTimeout extends Error {}
  * of `root`, and give what it returns. When either lock stays taken past its
  * wait, `fn` does not run and the result is `{ state: 'lock-timeout',
  * lockPath, holder }`. For the backlog lock, `acquireLock` has then printed
- * the line that names its holder.
+ * the line that names its holder. The finish of a journal that a killed `bl`
+ * left (`underBacklogLock`) throws for its own failures, a timeout of the main
+ * sync lock in it too.
  * @template T
  * @param {string} root
  * @param {() => T} fn
@@ -181,7 +202,7 @@ class BacklogLockTimeout extends Error {}
  */
 async function withBacklogLocks(root, fn) {
   try {
-    return await withLock(root, async () => await withMainSyncLock(root, fn), {
+    return await underBacklogLock(root, async () => await withMainSyncLock(root, fn), {
       exit: () => {
         throw new BacklogLockTimeout();
       },
@@ -195,36 +216,33 @@ async function withBacklogLocks(root, fn) {
 
 /**
  * @typedef {object} BacklogPull
- * @property {"no-remote"|"not-main"|"fetch-failed"|"current"|"pulled"|"failed"|"conflict"|"lock-timeout"|"unsafe"} state
+ * @property {"no-remote"|"not-main"|"fetch-failed"|"current"|"pulled"|"failed"|"conflict"|"lock-timeout"} state
  *   `no-remote`: the backlog has no `origin` remote of its own; nothing ran.
  *   `not-main`: the checkout is not on `main`; only the fetch may have run,
  *   and nothing was rebased. `fetch-failed`:
  *   `git fetch` failed (offline, auth). `current`: `origin/main` has nothing
- *   that `main` lacks; the work tree was not touched. `pulled`: rebased onto
- *   `origin/main`. `failed`: the rebase did not start or could not finish,
- *   and the checkout is back as it was. `conflict`: a commit, or the
- *   uncommitted edits, conflicted with `origin/main`; `main` and the edits
- *   are back as they were. `lock-timeout`: another process held the backlog
- *   lock or the main sync lock past its wait. `unsafe`: a pull that did not
- *   go through could not put the checkout back (a rebase still in progress,
- *   `main` moved, unmerged paths, edits left in the stash or changed); no
- *   command may go on from it.
- * @property {string} [before] `HEAD` before the rebase (`pulled`)
- * @property {string} [head] `HEAD` after the rebase (`pulled`)
+ *   that `main` lacks; the work tree was not touched. `pulled`: `main` is
+ *   rebased onto `origin/main`, and the checkout followed it. `failed`: the
+ *   rebase did not start or could not finish, and nothing was changed.
+ *   `conflict`: a commit conflicted with `origin/main`, or an uncommitted
+ *   edit or an untracked file is in a path that the pull changes; nothing
+ *   was changed. `lock-timeout`: another process held the backlog lock or
+ *   the main sync lock past its wait.
+ * @property {string} [before] `main` before the pull (`pulled`)
+ * @property {string} [head] `main` after the pull, the rebased commit (`pulled`)
  * @property {string[]} [paths] the conflicting paths (`conflict`)
  * @property {string} [branch] the checked-out branch (`not-main`)
  * @property {string} [lockPath] the lock file (`lock-timeout`)
  * @property {number|string} [holder] the lock's holder (`lock-timeout`)
  * @property {string} [message] git's output (`fetch-failed`, `failed`,
- *   `conflict`), or what is wrong with the checkout (`unsafe`)
+ *   `conflict`)
  */
 
 /**
  * Whether `origin/main` holds commits that the local `main` lacks. A count
  * that git cannot give says yes, so the pull goes on under the locks. It
- * counts from the `main` ref, not from `HEAD`: off the locks, another
- * process's rebase may have detached `HEAD` at `origin/main` since the branch
- * was read, and `main` moves only when that rebase ends.
+ * counts from the `main` ref, which a pull moves, not from `HEAD`: a rebase
+ * by hand may have detached `HEAD` since the branch was read.
  * @param {string} root
  */
 function originBrings(root) {
@@ -233,16 +251,23 @@ function originBrings(root) {
 }
 
 /**
- * The equivalent of `git pull --rebase --autostash origin main` for the
- * backlog at `root`. It fetches `main` by its explicit
+ * The equivalent of `git pull --rebase origin main` for the backlog at
+ * `root`, with the rebase in a temporary worktree. It fetches `main` by its explicit
  * refspec (`MAIN_REFSPEC`) with no lock held, so another process can commit
  * and read while the fetch waits on the network; two fetches at once leave
  * the ref right, and the one that loses gives `fetch-failed`. When the
  * checkout is on `main` and `origin/main` brings nothing, it gives `current`
  * with no lock. Else it rebases under the backlog lock and the main sync lock
  * (`pullLocked`), which read the branch and the count again. Gives
- * `no-remote` without a fetch. Never throws for a git failure: each comes
- * back as a state.
+ * `no-remote` without a fetch. Never throws for a failure of the pull before
+ * `main` moves, of a git child or of a file read: each comes back as a state.
+ * The follow after `main`
+ * moved throws when it fails (`followEntry`), and so does a move of `main`
+ * whose outcome bl cannot know (the code `EUNCERTAIN`, `moveBranch`): its
+ * journal entry stays. The finish of a journal that a
+ * killed `bl` left, under the backlog lock (`underBacklogLock`), throws for a
+ * git failure of its follow, or when the main sync lock stays taken past its
+ * wait.
  * @param {string} root
  * @returns {Promise<BacklogPull>}
  */
@@ -250,266 +275,164 @@ export async function pullBacklog(root) {
   if (!hasOrigin(root)) return { state: 'no-remote' };
   const fetch = git(root, ['fetch', '-q', 'origin', MAIN_REFSPEC], networkEnv(root));
   if (fetch.status !== 0) return { state: 'fetch-failed', message: describeExit(fetch, 'git fetch') };
-  if (branchOf(root) === 'main' && !originBrings(root)) return { state: 'current' };
+  if (notOnMain(root) === null && !originBrings(root)) return { state: 'current' };
   return /** @type {Promise<BacklogPull>} */ (withBacklogLocks(root, () => pullLocked(root)));
 }
 
 /**
  * The rebase of a pull, for a caller that holds the backlog lock and the main
  * sync lock (`pullBacklog`), after its fetch. A checkout that is not on
- * `main`, read under the locks or just before the rebase (the operator takes
- * no lock to check out a branch), is `not-main`, and nothing is rebased. When
- * `origin/main` brings nothing (`originBrings`), no rebase runs and no edit is
- * stashed. Else it names the merge drivers
- * (`configureMergeDrivers`) and runs `git rebase --autostash origin/main`.
- * Any conflict aborts the rebase, which puts back the work tree and the
- * stashed edits. When the edits conflict with what was pulled, `main` goes
- * back to where it was and the edits come back from the stash. A pull that
- * does not go through is checked against the state it started from
- * (`restored`), and is `unsafe` when it differs.
+ * `main`, read under the locks, is `not-main`, and nothing is rebased. When
+ * `origin/main` brings nothing (`originBrings`), no rebase runs. Else:
+ *
+ * 1. It rebases `main` onto `origin/main` in a temporary worktree (`rebased`).
+ *    A rebase that stops gives `conflict` or `failed`, and the checkout, its
+ *    index and `main` were never touched.
+ * 2. For each path that differs between `main` and the rebased commit, it
+ *    compares the checkout and its index with `main` (`pullReady`). An
+ *    uncommitted edit, or an untracked file where the pull adds one, gives
+ *    `conflict` with those paths, and `main` does not move. A git child or a
+ *    file read that fails up to here gives `failed`.
+ * 3. It notes in the journal the rebased commit and, for each such path, the
+ *    hash of what the checkout holds (`journalAdd`). Then it moves `main` with
+ *    one `git update-ref`, and the checkout follows (`followEntry`).
+ *
+ * So a reader of the checkout sees `HEAD` on `main`, and each file as it was
+ * before the pull until the follow replaces it. A `bl` that a kill ends
+ * after `main` moved leaves the journal entry, and the next `bl` command
+ * finishes the follow.
  *
  * SIGINT or SIGTERM that ends one of its git children ends `bl` only once the
- * pull returns (`raiseAfter`). First the checkout goes back as the
- * pull found it. If that undo leaves the checkout `unsafe`, the pull reports
- * it (`reportPull`) before the raise, because no caller sees the result after
- * it. Throws when this process does not hold the main sync lock.
+ * pull returns (`raiseAfter`). Before `main` moves, the pull removes the
+ * temporary worktree and gives `failed`; after it, the follow ends first.
+ * Throws when this process does not hold the main sync lock.
  * @param {string} root
  * @returns {BacklogPull}
  */
 function pullLocked(root) {
   assertMainSyncLock(root);
-  return raiseAfter(() => {
-    const res = pullUndoable(root);
-    if (res.state === 'unsafe' && interruptKept()) reportPull(res, root);
-    return res;
-  });
+  return raiseAfter(() => pullUndoable(root));
 }
 
 /** @param {string} root @returns {BacklogPull} */
 function pullUndoable(root) {
+  /** @type {BacklogPull | { before: string, head: string, files: Record<string, string|null> }} */
+  let ready;
+  try {
+    ready = pullReady(root);
+  } catch (e) {
+    // A git child or a file read that fails before `main` moves changes nothing.
+    return { state: 'failed', message: /** @type {Error} */ (e).message };
+  }
+  if ('state' in ready) return ready;
+  const { before, head, files } = ready;
+  try {
+    moveBranch(root, 'refs/heads/main', head, before, 'bl pull', () => FOLLOWS_LATER);
+  } catch (e) {
+    // `main` may hold the rebased commit: its journal entry stays for the next take of the lock.
+    if (/** @type {NodeJS.ErrnoException} */ (e).code === 'EUNCERTAIN') throw e;
+    journalSettle(root, head, []);
+    return { state: 'failed', message: /** @type {Error} */ (e).message };
+  }
+  followEntry(root, head, files);
+  return { state: 'pulled', before, head };
+}
+
+/**
+ * Steps 1 and 2 of `pullLocked`, and the journal entry of step 3: gives
+ * `main` before the pull, the rebased commit and the journal's `files`, or the
+ * state that ends the pull. A path is edited when `git status` lists it, a
+ * path inside it or a directory that holds it: a change in the index or the
+ * work tree, of the bytes, the mode or the kind of entry, or an untracked
+ * file. A path is edited too when the regular file at it holds other bytes
+ * than `main` holds there, or `main` has none: an edit that git status does
+ * not list, such as one that git ignores. The journal notes the hash of the
+ * bytes that this compare read. Throws when a git child or a file read
+ * fails; `main` has not moved.
+ * @param {string} root
+ * @returns {BacklogPull | { before: string, head: string, files: Record<string, string|null> }}
+ */
+function pullReady(root) {
   const off = notOnMain(root);
   if (off) return off;
   if (!originBrings(root)) return { state: 'current' };
-  const before = git(root, ['rev-parse', 'HEAD']).stdout.trim();
-  // What a pull that does not go through has to give back.
-  const dirty = dirtySnapshot(root);
-  const index = indexState(root);
-  if (!dirty || index === null) return { state: 'failed', message: 'git status failed' };
-  const indexFile = gitPath(root, 'index');
-  const indexBytes = indexFile && existsSync(indexFile) ? readFileSync(indexFile) : null;
-  const stash = stashTip(root);
-  const back = (/** @type {BacklogPull} */ res) => {
-    putIndexBack(root, { before, stash, indexFile, indexBytes });
-    return restored(root, { before, dirty, index, stash }, res);
-  };
-  // An interrupt ended a step above, so what it read is not to be
-  // trusted. Nothing has moved yet: stop before the rebase.
+  // An interrupt ended a step above, so what it read is not to be trusted.
   if (interruptKept()) return { state: 'failed', message: 'interrupted before the rebase' };
-  // So the replay merges each graph file by key.
-  configureMergeDrivers(root);
-  // The rebase moves the checked-out branch: only `main` may move.
-  const moved = notOnMain(root);
-  if (moved) return moved;
-  const r = lockedGit(root, ['rebase', '--autostash', 'origin/main']);
-  if (r.status !== 0) {
-    if (!rebaseInProgress(root)) return back({ state: 'failed', message: describeExit(r, 'git rebase') });
-    const paths = conflictedPaths(root);
-    const abort = lockedGit(root, ['rebase', '--abort']);
-    const message =
-      describeExit(r, 'git rebase') +
-      (abort.status === 0 ? '' : `\n(git rebase --abort also failed: ${describeExit(abort, 'git rebase --abort')})`);
-    return back(paths.length === 0 ? { state: 'failed', message } : { state: 'conflict', paths, message });
-  }
-  let stashed = stashTip(root) !== stash;
-  const head = git(root, ['rev-parse', 'HEAD']).stdout.trim();
-  if (!stashed && !interruptKept()) return { state: 'pulled', before, head };
-  // An interrupt ended a step since the rebase went through, so
-  // `main` goes back where it was too. The stash is read once more: an
-  // interrupted read says nothing.
-  if (interruptKept()) stashed = stashTip(root) !== stash;
-  // Re-applying the autostash conflicted: git kept the edits in the stash
-  // and left conflict markers. Put `main` back where it was and the edits
-  // back from the stash; the pulled commits wait for the next pull.
-  if (stashed) {
-    const paths = conflictedPaths(root);
-    const reset = lockedGit(root, ['reset', '-q', '--hard', before]);
-    const pop = reset.status === 0 ? lockedGit(root, ['stash', 'pop', '-q', '--index']) : reset;
-    return back({
-      state: 'conflict',
-      paths,
-      message:
-        pop.status === 0
-          ? 'your uncommitted backlog edits conflict with what was pulled'
-          : describeExit(pop, 'git stash pop'),
-    });
-  }
-  // The edits are in the work tree: `reset --keep` moves `main` back and
-  // keeps them, or refuses, and `restored` then reports the checkout unsafe.
-  const reset = lockedGit(root, ['reset', '-q', '--keep', before]);
-  return back({
-    state: 'failed',
-    message: reset.status === 0 ? 'interrupted after the rebase' : describeExit(reset, 'git reset --keep'),
+  const before = gitOut(root, ['rev-parse', 'refs/heads/main']);
+  const rebase = rebased(root);
+  if (!('head' in rebase)) return rebase;
+  const { head } = rebase;
+  const changed = gitPaths(root, ['diff', '--name-only', '-z', '--no-renames', before, head]);
+  const listed = parsePorcelainZ(gitList(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']));
+  const modes = modesOf(root, before, changed);
+  /** @type {Record<string, string|null>} */
+  const files = pathRecord();
+  const edited = changed.filter((path) => {
+    // The bytes that the journal notes are the bytes compared with `main`: an edit that git status does
+    // not list counts, and one saved after this read makes the follow hold the file.
+    const now = checkoutBytes(root, path);
+    files[path] = now ? digest(now) : null;
+    if (listed.some((p) => within(p, path) || within(path, p))) return true;
+    // A directory, a link or a file under a file: the follow compares it when it reaches it.
+    if (now === undefined) return false;
+    if (!modes.has(path)) return now !== null;
+    return modes.get(path) === undefined || !same(now, committedBytes(root, path, before));
   });
+  if (edited.length > 0) {
+    return {
+      state: 'conflict',
+      paths: edited,
+      message: 'your uncommitted backlog edits conflict with what was pulled',
+    };
+  }
+  // An interrupt ended a step of the rebase or of the compare: `main` does not move.
+  if (interruptKept()) return { state: 'failed', message: 'interrupted before main moved' };
+  journalAdd(root, { commit: head, files });
+  return { before, head, files };
 }
 
 /**
- * The paths of `git status --porcelain=v1 -z --untracked-files=all` output. A
- * rename or a copy, in the index column or in the work-tree column, gives its
- * source as the next field; both are returned.
- * @param {string} out
- * @returns {string[]}
+ * Rebase `main` of the backlog `root` onto `origin/main` in a temporary
+ * worktree: a new directory under the system's temporary directory, checked
+ * out at `main` with `HEAD` detached and no hook. No session reads it, so the
+ * shared checkout never holds a rebase, and a git child that outlives a killed
+ * `bl` changes only that worktree. Its graph files merge by key
+ * (`configureMergeDrivers`). Gives the rebased commit, or `conflict` with the
+ * unmerged paths, or `failed`. The worktree is removed in each case. A
+ * worktree that a killed `bl` left is dropped from git's list by the `git
+ * worktree prune` of a later pull once the system removed its directory.
+ * @param {string} root
+ * @returns {{ head: string } | BacklogPull}
  */
-export function parsePorcelainZ(out) {
-  const fields = String(out ?? '')
-    .split('\0')
-    .filter((f) => f.length > 0);
-  const paths = [];
-  for (let i = 0; i < fields.length; i++) {
-    const f = fields[i];
-    const code = f.slice(0, 2);
-    paths.push(f.slice(3));
-    if (/[RC]/.test(code)) {
-      i += 1;
-      if (fields[i]) paths.push(fields[i]);
+function rebased(root) {
+  git(root, ['worktree', 'prune']);
+  const dir = mkdtempSync(join(tmpdir(), 'bl-pull-'));
+  try {
+    const add = git(root, [
+      '-c',
+      'core.hooksPath=/dev/null',
+      'worktree',
+      'add',
+      '-q',
+      '--detach',
+      dir,
+      'refs/heads/main',
+    ]);
+    if (add.status !== 0) return { state: 'failed', message: describeExit(add, 'git worktree add') };
+    configureMergeDrivers(root);
+    // `--no-update-refs`: no branch but the detached `HEAD` moves in the rebase.
+    const r = git(dir, ['rebase', '--no-update-refs', 'origin/main']);
+    if (r.status !== 0) {
+      const paths = gitPaths(dir, ['diff', '--name-only', '-z', '--diff-filter=U']);
+      const message = describeExit(r, 'git rebase');
+      return paths.length === 0 ? { state: 'failed', message } : { state: 'conflict', paths, message };
     }
+    return { head: gitOut(dir, ['rev-parse', 'HEAD']) };
+  } finally {
+    git(root, ['worktree', 'remove', '--force', dir]);
+    // The directory of a `git worktree add` that failed.
+    rmSync(dir, { recursive: true, force: true });
   }
-  return paths;
-}
-
-/**
- * The content hash of the backlog file `rel`, or a marker for a path that is
- * absent, not a file or not readable.
- * @param {string} root
- * @param {string} rel
- */
-function hashPath(root, rel) {
-  const abs = join(root, rel);
-  if (!existsSync(abs)) return '(absent)';
-  try {
-    if (!statSync(abs).isFile()) return '(dir)';
-    return createHash('sha1').update(readFileSync(abs)).digest('hex');
-  } catch {
-    return '(unreadable)';
-  }
-}
-
-/**
- * Each dirty path of the backlog → its content hash (`hashPath`), or null
- * when `git status` fails.
- * @param {string} root
- * @returns {Map<string, string> | null}
- */
-export function dirtySnapshot(root) {
-  const r = git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
-  if (r.error || r.status !== 0) return null;
-  const snap = new Map();
-  for (const p of parsePorcelainZ(r.stdout)) snap.set(p, hashPath(root, p));
-  return snap;
-}
-
-/** Whether a rebase is in progress in the backlog. */
-function rebaseInProgress(/** @type {string} */ root) {
-  for (const dir of ['rebase-merge', 'rebase-apply']) {
-    const r = git(root, ['rev-parse', '--git-path', dir]);
-    if (r.status === 0 && existsSync(join(root, r.stdout.trim()))) return true;
-  }
-  return false;
-}
-
-/** The unmerged paths of the backlog's index. */
-function conflictedPaths(/** @type {string} */ root) {
-  const r = git(root, ['diff', '--name-only', '-z', '--diff-filter=U']);
-  return String(r.stdout ?? '')
-    .split('\0')
-    .filter((p) => p.length > 0);
-}
-
-/** The stash's top commit, or `''` when there is none. */
-function stashTip(/** @type {string} */ root) {
-  return String(git(root, ['rev-parse', '-q', '--verify', 'refs/stash']).stdout ?? '').trim();
-}
-
-/** The absolute path of the repo's `.git/<name>`, or null when git cannot say. */
-function gitPath(/** @type {string} */ root, /** @type {string} */ name) {
-  const r = git(root, ['rev-parse', '--path-format=absolute', '--git-path', name]);
-  return r.status === 0 ? r.stdout.trim() : null;
-}
-
-/**
- * What the index holds beyond the work tree's content: each entry's mode,
- * blob and stage (`ls-files -s`), each path's status code (staged or not,
- * intent-to-add) and the work tree's file modes (`diff --raw`). Null when
- * git fails.
- * @param {string} root
- */
-function indexState(root) {
-  const out = [];
-  for (const args of [
-    ['ls-files', '-s', '-z'],
-    ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
-    ['diff', '--raw', '-z', '--no-renames'],
-  ]) {
-    const r = git(root, args);
-    if (r.error || r.status !== 0) return null;
-    out.push(r.stdout);
-  }
-  return out.join('\n');
-}
-
-/**
- * `git rebase --abort` re-applies the autostash unstaged, so a staged edit,
- * deletion or mode change comes back as a work-tree edit or not at all.
- * Once `main` is back at `before` with the stash as it was, write the
- * pre-pull index back; `restored` then checks it.
- * @param {string} root
- * @param {{ before: string, stash: string, indexFile: string|null, indexBytes: Buffer|null }} start
- */
-function putIndexBack(root, { before, stash, indexFile, indexBytes }) {
-  if (!indexFile || !indexBytes || rebaseInProgress(root) || stashTip(root) !== stash) return;
-  if (String(git(root, ['rev-parse', 'HEAD']).stdout ?? '').trim() !== before) return;
-  try {
-    writeFileSync(`${indexFile}.bl-pull`, indexBytes);
-    renameSync(`${indexFile}.bl-pull`, indexFile);
-  } catch {
-    // `restored` reports the staged edits as changed.
-  }
-}
-
-/**
- * @typedef {{ before: string, dirty: Map<string, string>, index: string, stash: string }} PullStart
- *   the checkout as a pull found it
- */
-
-/**
- * `res` when the checkout is back as the pull found it: on `main` at
- * `before`, no rebase in progress, nothing unmerged, the stash as it was, and
- * the same uncommitted edits (by content) and index. Else `unsafe`, naming
- * the first difference.
- * @param {string} root
- * @param {PullStart} start
- * @param {BacklogPull} res
- * @returns {BacklogPull}
- */
-function restored(root, start, res) {
-  const problem = restoreProblem(root, start);
-  if (!problem) return res;
-  return { state: 'unsafe', message: res.message ? `${problem}\n${res.message}` : problem };
-}
-
-/** @param {string} root @param {PullStart} start @returns {string|null} */
-function restoreProblem(root, { before, dirty, index, stash }) {
-  if (rebaseInProgress(root)) return 'a rebase is still in progress';
-  const branch = branchOf(root);
-  if (branch !== 'main') return `HEAD is ${branch || 'detached'}, not main`;
-  if (String(git(root, ['rev-parse', 'HEAD']).stdout ?? '').trim() !== before) {
-    return `main is no longer at ${before.slice(0, 7)}`;
-  }
-  if (conflictedPaths(root).length > 0) return 'the index has unmerged paths';
-  if (stashTip(root) !== stash) return 'git kept uncommitted edits in the stash (git stash list)';
-  const now = dirtySnapshot(root);
-  const same = now && now.size === dirty.size && [...dirty].every(([p, h]) => now.get(p) === h);
-  if (!same) return 'the uncommitted edits are not as they were before the pull';
-  return indexState(root) === index ? null : 'the staged edits are not as they were before the pull';
 }
 
 /**
@@ -550,7 +473,7 @@ export function isNonFastForwardRejection(stderr) {
  * failed push prints its one warning here (`pushWarning`), so no caller
  * repeats it, and never throws: the commit stands, and the next push carries
  * it.
- * Each `git push` keeps the locks that this process holds (`lockedGit`).
+ * Each `git push` keeps the push lock that this process holds (`lockedGit`).
  * @param {string} root
  * @returns {Promise<BacklogPush>}
  */
@@ -563,7 +486,7 @@ export async function pushBacklog(root) {
     const res =
       off.state === 'not-main'
         ? offMain(/** @type {string} */ (off.branch))
-        : { pushed: false, error: lockTimeout(off.lockPath, off.holder) };
+        : { pushed: false, error: off.state === 'failed' ? off.message : lockTimeout(off.lockPath, off.holder) };
     pushWarning(root, res);
     return res;
   }
@@ -582,7 +505,7 @@ export async function pushBacklog(root) {
 
 /**
  * `git push -q origin main` in the backlog at `root`, with `env`, under the
- * locks that this process holds (`lockedGit`): the push lock of `pushIfAhead`
+ * push lock that this process holds (`lockedGit`): the push lock of `pushIfAhead`
  * lasts as long as the push, also when its `bl-push` is killed while git
  * still runs.
  * @param {string} root
@@ -615,11 +538,9 @@ async function pushAgain(root, env) {
   if (pull.state !== 'pulled' && pull.state !== 'current') {
     const why = pull.paths?.length
       ? `conflicts in ${pull.paths.join(', ')}`
-      : pull.state === 'unsafe'
-        ? 'could not put the checkout back'
-        : pull.state === 'lock-timeout'
-          ? lockTimeout(pull.lockPath, pull.holder)
-          : `ended ${pull.state}`;
+      : pull.state === 'lock-timeout'
+        ? lockTimeout(pull.lockPath, pull.holder)
+        : `ended ${pull.state}`;
     return {
       pushed: false,
       error: `origin/main moved and the rebase onto it ${why}${pull.message ? `\n${pull.message}` : ''}`,
@@ -724,7 +645,7 @@ function pushWarning(root, p) {
   ).trim();
   if (p.paths?.length) {
     warn(
-      `backlog commit not pushed (${why}); rebase aborted, the commit and your edits are as they were. Resolve with: git -C "${root}" pull --rebase --autostash origin main`,
+      `backlog commit not pushed (${why}); nothing was changed, the commit and your edits are as they were. Resolve with: git -C "${root}" pull --rebase --autostash origin main`,
     );
     return;
   }
@@ -735,8 +656,8 @@ function pushWarning(root, p) {
 
 /**
  * Print a `pullBacklog` result. `pulled`, `current` and `no-remote` print
- * nothing. `unsafe` is an error that says the command does not go on; every
- * other state is a warning that it goes on from the local backlog.
+ * nothing. Every other state is a warning that the command goes on from the
+ * local backlog.
  * @param {BacklogPull} res
  * @param {string} root  the backlog, for the command the line gives
  */
@@ -759,16 +680,11 @@ export function reportPull(res, root) {
       return;
     case 'conflict':
       warn(
-        `backlog pull conflicts with origin/main in ${res.paths?.join(', ')}; rebase aborted, your edits are as they were, ${local}. Resolve with: git -C "${root}" pull --rebase --autostash origin main`,
+        `backlog pull conflicts with origin/main in ${res.paths?.join(', ')}; nothing was changed, your edits are as they were, ${local}. Resolve with: git -C "${root}" pull --rebase --autostash origin main`,
       );
       return;
     case 'lock-timeout':
       warn(`backlog pull ${lockTimeout(res.lockPath, res.holder)}; ${local}`);
-      return;
-    case 'unsafe':
-      info(
-        `error: backlog pull could not put the checkout back (${first(res.message)}); not running the command. Inspect with: git -C "${root}" status`,
-      );
       return;
     default:
       warn(`backlog pull failed (${first(res.message)}); ${local}`);

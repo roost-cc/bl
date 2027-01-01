@@ -28,7 +28,7 @@ const COMMANDS = { 'config/commands.yaml': "history: { op: history, help: Show a
 
 /**
  * A backlog with the stories S-1 and S-2; S-2 has a force entry in its log after created. The
- * force write runs with the recorder on, so S-2 has its git add and git commit in the command
+ * force write runs with the recorder on, so S-2 has the git lines of its commit in the command
  * history, and S-1 has no line.
  */
 async function backlog() {
@@ -91,9 +91,11 @@ test("bl-next history <id> --commands adds the item's lines of the command histo
     commands: itemCommands(ctx, [existingItem(ctx, 'S-2')]).get('S-2'),
   });
   assert.deepEqual(
-    record.commands.map(({ argv }) => argv.slice(0, 2)).filter(([, sub]) => sub === 'add' || sub === 'update-ref'),
+    record.commands
+      .map(({ argv }) => argv.slice(0, 2))
+      .filter(([, sub]) => sub === 'update-index' || sub === 'update-ref'),
     [
-      ['git', 'add'],
+      ['git', 'update-index'],
       ['git', 'update-ref'],
     ],
   );

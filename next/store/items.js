@@ -12,17 +12,19 @@
  * item's branch is its directory name, lowercased (`branchOf`).
  */
 
-import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync } from 'fs';
+import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'fs';
 import { basename, join, sep } from 'path';
 import { attribute } from '../config/check.js';
 import { pointerToken } from '../config/files.js';
 import { canonical } from '../lib/lock.js';
 import { IdError, parseId, printedId } from './ids.js';
+import { digest } from './signatures.js';
 
 /**
  * @typedef {{ backlogDir: string, config: import('../config/load.js').Configuration,
  *   taskLists: Record<string, string[]>,
  *   staged?: ReadonlyMap<string, { base: string|null, text: string }>,
+ *   reads?: Map<string, { size: number, hash: string }|null>,
  *   listings?: ReadonlyMap<string, () => DirListing>,
  *   graphTexts?: ReadonlyMap<string, () => string|null>,
  *   commit?: string, committed?: (path: string) => string|null,
@@ -32,13 +34,17 @@ import { IdError, parseId, printedId } from './ids.js';
  *   sections that its flow's `run_task_list` nodes name (`taskListSections`);
  *   `staged`, in a staged view only (`stagedView`): backlog path → the text that a box's
  *   commit will give it, which `backlogText` reads in place of the file, and `base`, the file's
- *   text when the view read it (`checkStagedView`);
+ *   text when the view read it;
+ *   `reads`, in a read view only (`readView`), and in a staged view of a read view, which shares
+ *   them: backlog path → the size and the hash of the bytes that the view first read from the
+ *   file, or null when it was not there, which a store write compares (`changedReads`);
  *   `listings`, in a listing view only (`listingView` in `graphs.js`): type → a function
  *   that gives the read of the type's `dir`, as the view made it (`dirListing`), or throws the
  *   error of that read (`dirListings`); and `graphTexts`, in a
- *   listing view only: the path of each graph file → a function that gives its text when the view
+ *   listing view: the path of each graph file → a function that gives its text when the view
  *   was made, null for no file, or throws the error of that read; every graph read of the view
- *   calls it (`graphFileText`);
+ *   calls it (`graphFileText`); the checks of `bl sync --commit` also set it, to the text that the
+ *   commit leaves;
  *   `commit` and `committed`, in a commit view only (`commitView` in `commit-view.js`):
  *   the commit that the view reads, and a function that gives the text of a file of that commit
  *   by backlog path, or null for none, which `backlogText` reads in place of the files on disk;
@@ -542,7 +548,8 @@ export function nextNumber(ctx, type) {
  * view reads no file on disk, so no link on disk is followed. A directory of
  * the commit at the path, or a file above it, is an error. In a staged
  * view (`ctx.staged`), a path that the view holds gives its staged text. A
- * path that leaves the backlog through a link is an error.
+ * path that leaves the backlog through a link is an error. In a read view
+ * (`ctx.reads`), the first read of a file from disk notes it (`readView`).
  *
  * @param {StoreContext} ctx
  * @param {string} path
@@ -553,10 +560,49 @@ export function backlogText(ctx, path) {
   checkInside(ctx, path);
   const staged = ctx.staged?.get(path);
   if (staged !== undefined) return staged.text;
+  /** @type {Buffer|null} */
+  let bytes;
   try {
-    return readFileSync(join(ctx.backlogDir, path), 'utf8');
+    bytes = readFileSync(join(ctx.backlogDir, path));
   } catch (e) {
-    if (/** @type {NodeJS.ErrnoException} */ (e).code === 'ENOENT') return null;
-    throw e;
+    if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'ENOENT') throw e;
+    bytes = null;
   }
+  if (ctx.reads !== undefined && !ctx.reads.has(path)) {
+    ctx.reads.set(path, bytes === null ? null : { size: bytes.length, hash: digest(bytes) });
+  }
+  return bytes === null ? null : bytes.toString('utf8');
+}
+
+/**
+ * A read view of `ctx`: `ctx` with empty notes (`reads`). Each read of a
+ * backlog file through it (`backlogText`) notes the file the first time: the
+ * size and the hash of its bytes, or null when the file is not there. A
+ * store write that gets the view compares the notes with the files under the
+ * backlog lock (`changedReads`), so it commits nothing that was decided on a
+ * file that another writer changed since.
+ * @template {StoreContext} C
+ * @param {C} ctx
+ * @returns {C}
+ */
+export function readView(ctx) {
+  return { ...ctx, reads: new Map() };
+}
+
+/**
+ * The paths of the notes of `ctx` (`readView`) whose files changed since the
+ * view read them. A file that appeared, went away, or has another size
+ * changed, and is not read. A file of the same size is read, and its hash
+ * decides. The unit is the whole file.
+ * @param {StoreContext} ctx
+ * @returns {string[]}
+ */
+export function changedReads(ctx) {
+  return [...(ctx.reads ?? [])].flatMap(([path, noted]) => {
+    const file = join(ctx.backlogDir, path);
+    const stat = statSync(file, { throwIfNoEntry: false });
+    if (stat === undefined || noted === null) return (stat === undefined) === (noted === null) ? [] : [path];
+    if (stat.size !== noted.size) return [path];
+    return digest(readFileSync(file)) === noted.hash ? [] : [path];
+  });
 }

@@ -2,7 +2,7 @@
 // gate, with fake steps, on a committed backlog repo.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { join } from 'path';
 import { parse, stringify } from 'yaml';
@@ -11,7 +11,9 @@ import { runChild } from '../lib/child.js';
 import { holderOf } from '../lib/kernel-lock.js';
 import { itemLockPath } from '../lib/lock.js';
 import { ALLOWED_SIGNERS } from '../lib/ssh-signature.js';
+import { JOURNAL, writeJournal } from '../store/follow.js';
 import { itemDir } from '../store/items.js';
+import { digest } from '../store/signatures.js';
 import { STEPS } from '../steps/index.js';
 import { StoreCheckError, storeWrite } from '../store/write.js';
 import {
@@ -25,11 +27,9 @@ import {
 import { startFlowChild } from '../test/helpers/flow-child-run.js';
 import { commitStoryDefinition, startedBacklog as started, utopBacklog } from '../test/helpers/utop-backlog.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
-import { withEnv } from '../test/helpers/env.js';
 import {
   commitFile as commitText,
   git,
-  gitBefore,
   pushedToOrigin,
   tempRepo,
   withOrigin as originOf,
@@ -171,6 +171,19 @@ test("runFlow takes a story from the run entry's start box to stop: one commit f
   assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'idle' });
 });
 
+test('an invocation finishes the journal that a killed bl left before it checks its item', async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const path = join(itemDir(ctx, id).path, 'state.json');
+  // `main` holds the story's state, and the checkout a text that fails the item check: a bl
+  // killed after it moved `main` and before it wrote the file leaves this.
+  writeFileSync(join(ctx.backlogDir, path), 'not json\n');
+  writeJournal(ctx.backlogDir, { entries: [{ commit: head(ctx), files: { [path]: digest('not json\n') } }], held: {} });
+  const result = await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue: fakeSteps().catalogue });
+  assert.equal(result.ended, 'stop');
+  assert.equal(existsSync(join(ctx.backlogDir, JOURNAL)), false);
+});
+
 test('the stored run state names each step before it runs: active at its box, on this host', async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'refined', run: 'idle' });
@@ -279,7 +292,7 @@ test('each recorded child of a flow invocation names its item, a store write add
   assert.deepEqual(forms.slice(step, step + 5), [
     { command: 'true', items: [id] },
     { command: 'git read-tree', items: [id, other] },
-    { command: 'git add', items: [id, other] },
+    { command: 'git update-index', items: [id, other] },
     { command: 'git update-ref', items: [id, other] },
     { command: 'git reset', items: [id, other] },
   ]);
@@ -525,7 +538,7 @@ test('runFlow_invalid_staged_files_reach_store_check: a staged file that breaks 
   }
 });
 
-test('staged_view_gate_rechecked_after_concurrent_graph_write: when another writer changes a staged graph after the status gate read the staged view, the box makes no commit, so it never commits a rank that its gate did not check', async () => {
+test('staged_view_gate_rechecked_after_concurrent_graph_write: when another writer changes a staged graph after the status gate read the staged view, the box decides again, and commits the rank that its gate checked on the new view', async () => {
   const ctx = engineBacklog(
     {
       'defined-steps.yaml': definedSteps(),
@@ -553,11 +566,11 @@ test('staged_view_gate_rechecked_after_concurrent_graph_write: when another writ
       return 'success';
     },
   });
-  const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
-  assert.ok(crash instanceof FlowCrash, String(crash));
-  assert.equal(crash.cause?.code, 'ECHANGED');
-  assert.equal(readFileSync(rank, 'utf8'), others);
-  assert.equal(stateOf(ctx, id).status, 'implemented');
+  // On the new view the story ranks third, so the gate `rank == 2` fails.
+  const result = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue });
+  assert.deepEqual(result, { ended: 'gated: done', status: 'implemented', outcome: 'success' });
+  assert.deepEqual(JSON.parse(readFileSync(rank, 'utf8')), [first, third, id]);
+  assert.equal(stateOf(ctx, id).run, 'gated: done');
 });
 
 test('box_commits_when_another_writer_ranks_another_item: when another writer changes a staged file after the staged view read it, and no condition gives another result on a new view, the box commits from the new view', async () => {
@@ -650,54 +663,71 @@ test('box_commits_when_another_writer_closes_one_failing_child: when another wri
   assert.ok(readFileSync(change, 'utf8').includes('Staged block.'));
 });
 
-test('box_commit_does_not_retry_after_its_own_write: when the store write fails with ECHANGED after it began to write the files, the box crashes and stages nothing again, so no commit holds a staged write twice', async () => {
-  const q = JSON.stringify;
-  /** @type {Array<[string, (dir: string, flag: string) => string | null, boolean]>} */
-  const cases = [
-    // [what, the shell line that `git add` runs first (or none), the staged function changes change.md in the commit]
-    [
-      'another writer appends to change.md as git add starts (commitPaths)',
-      (dir, flag) =>
-        `if [ ! -e ${q(flag)} ] && grep -q 'Staged block' ${q(join(dir, 'change.md'))}; then touch ${q(flag)}; printf '\\nOther block.\\n' >> ${q(join(dir, 'change.md'))}; fi`,
-      false,
-    ],
-    [
-      'another writer appends to log.jsonl as git add starts (commitPaths)',
-      (dir, flag) =>
-        `if [ ! -e ${q(flag)} ] && grep -q 'Staged block' ${q(join(dir, 'change.md'))}; then touch ${q(flag)}; tail -n 1 ${q(join(dir, 'log.jsonl'))} >> ${q(join(dir, 'log.jsonl'))}; fi`,
-      false,
-    ],
-    ['a file changes after the store write read it, as it writes the files (writeLocked)', () => null, true],
-  ];
-  for (const [what, before, inCommit] of cases) {
-    const ctx = backlog({ 'story.yaml': storyFlow((flow) => delete flow.statuses.done.gate) });
-    const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
-    await storeWrite(ctx, { message: 'a first block' }, (w) => w.change(id, 'First block.'));
-    const dir = itemPath(ctx, id);
-    const base = head(ctx);
-    let calls = 0;
-    const { catalogue } = fakeSteps({
-      close: (/** @type {any} */ step) => {
-        step.stage((/** @type {any} */ w) => {
-          w.change(id, 'Staged block.');
-          // The second call is the commit's: the file changes after the store write read it.
-          if (++calls === 2 && inCommit) appendFileSync(join(dir, 'change.md'), '\nOther block.\n');
-        });
-        return 'success';
-      },
-    });
-    const line = before(dir, join(mkTempDir('f182-flag-'), 'done'));
-    const run = () => runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
-    const crash =
-      line === null ? await run() : await withEnv({ PATH: `${gitBefore('add', line)}:${process.env.PATH}` }, run);
-    assert.ok(crash instanceof FlowCrash, `${what}: ${crash}`);
-    assert.equal(crash.cause?.code, 'ECHANGED', what);
-    assert.equal(calls, 2, `${what}: the staged function ran for the view and one commit only`);
-    for (const { sha } of commitsSince(ctx, base)) {
-      const text = git(ctx.backlogDir, 'show', `${sha}:${itemDir(ctx, id).path}/change.md`);
-      assert.ok(text.split('Staged block.').length - 1 <= 1, `${what}: ${sha} holds the staged block once at most`);
-    }
-  }
+test("box_rechecks_when_a_read_file_changed: when another item's state.json changed after a box's post-condition read it, the box decides again on a new view, and a post-condition that now fails gives failure, with one run of the step", async () => {
+  // The second post-condition runs a command, which reads outside the view: it closes T-1 after the
+  // first one read T-1 open, and gives the same text when it runs again. It adds a line to `runs` at
+  // each run, so the test sees that the box checked its conditions again.
+  const predicates =
+    "repos: {}\nplugin_registry:\n  predicates:\n    close_task: 'echo run >> ../runs && cp ../done.json */T1-*/state.json'\n";
+  const ctx = engineBacklog(
+    {
+      'defined-steps.yaml': definedSteps(
+        (steps) => (steps.close.after = ['children("task").all(c, !c.closed)', 'predicates.close_task()']),
+      ),
+      'story.yaml': storyFlow((flow) => {
+        delete flow.statuses.done.gate;
+        flow.steps.close.failure = { next: 'stop' };
+      }),
+    },
+    predicates,
+  );
+  writeFileSync(join(ctx.backlogDir, '..', 'done.json'), `${JSON.stringify({ status: 'done', run: 'idle' })}\n`);
+  const { id } = await storyWithTask(ctx);
+  const { catalogue, ran } = fakeSteps();
+  const base = head(ctx);
+  const result = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue });
+  // The first post-condition fails on the new view, so the box follows its failure arrow.
+  assert.deepEqual(result, { ended: 'stop', status: 'implemented', outcome: 'failure' });
+  assert.equal(ran.filter((box) => box === 'close').length, 1);
+  const commit = commitsSince(ctx, base).find(({ subject }) => subject === `${id}: close failure`);
+  assert.ok(commit !== undefined, 'the commit of close names the failure');
+  // The predicate ran on the first view and again on the new view.
+  assert.equal(readFileSync(join(ctx.backlogDir, '..', 'runs'), 'utf8'), 'run\nrun\n');
+});
+
+test("resumed_start_decides_again_on_a_changed_read: when another item's state.json changes after a resumed start's gates read it, the start decides again on a new view, commits, and runs the box", async () => {
+  // The second gate entry runs a command, which reads outside the view: the first time, it writes
+  // T-1's state.json again with the same value in other bytes, as another writer's commit would.
+  const predicates = [
+    'repos: {}',
+    'plugin_registry:',
+    '  predicates:',
+    "    touch_task: 'test -e ../touched || (touch ../touched && cp ../same.json */T1-*/state.json)'",
+    '',
+  ].join('\n');
+  const ctx = engineBacklog(
+    {
+      'defined-steps.yaml': definedSteps(),
+      'gates.yaml': `step_gates:\n  close: ['${DONE_GATE}', 'predicates.touch_task()']\n`,
+    },
+    predicates,
+  );
+  writeFileSync(
+    join(ctx.backlogDir, '..', 'same.json'),
+    `${JSON.stringify({ status: 'done', run: 'idle' }, null, 4)}\n`,
+  );
+  const [id, task] = await createItems(ctx, [
+    { type: 'story', state: { status: 'implemented', run: 'gated before: close' } },
+    { type: 'task', state: { status: 'done', run: 'idle' } },
+  ]);
+  await setGraph(ctx, 'containment', { [task]: { parent: id } });
+  const base = head(ctx);
+  const { catalogue, ran } = fakeSteps();
+
+  await runFlow(ctx, { id, by: 'operator', resume: true, catalogue });
+  assert.ok(existsSync(join(ctx.backlogDir, '..', 'touched')), 'the predicate changed the task while the start ran');
+  assert.ok(ran.includes('close'));
+  assert.ok(commitsSince(ctx, base).some(({ subject }) => subject === `${id}: resumed at close`));
 });
 
 test('changes, bases and counters survive every later box commit, and a staged state replaces only the fields it gives', async () => {
@@ -1826,6 +1856,51 @@ test('resume on interrupted: <box> with a last outcome entry for the box follows
   const { at, ...start } = logOf(ctx, id).at(-2);
   assert.deepEqual(start, { event: 'flow_start', resume: true, status: 'implemented', by: 'operator' });
   assert.deepEqual(stateOf(ctx, id), { status: 'done', run: 'idle' });
+});
+
+test('resume on waiting: <box> checks the log and the state again after the resume read them, before the box commits', async (t) => {
+  /**
+   * A waiting story with a logged success, resumed while another writer changes a file of the item
+   * once the resume read the log: the box reads its repo contexts between the two.
+   * @param {(ctx: any, id: string) => void} other
+   */
+  const resumeRacing = async (other) => {
+    const ctx = backlog();
+    const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
+    await appendLog(ctx, id, outcomeEntry('wait_implement'));
+    const base = head(ctx);
+    let calls = 0;
+    const repoContexts = () => {
+      if (++calls === 2) other(ctx, id);
+      return [];
+    };
+    const { catalogue } = fakeSteps();
+    const error = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue, repoContexts }).then(
+      () => null,
+      (e) => e,
+    );
+    assert.ok(calls >= 2, 'the other writer ran');
+    return { ctx, id, base, error };
+  };
+  await t.test('a newer outcome: the box follows it', async () => {
+    const { ctx, id, base } = await resumeRacing((c, i) =>
+      appendFileSync(
+        join(itemPath(c, i), 'log.jsonl'),
+        `${JSON.stringify({ at: AT, ...outcomeEntry('wait_implement', 'failure') })}\n`,
+      ),
+    );
+    const [first] = commitsSince(ctx, base);
+    assert.ok(first.subject.startsWith(`${id}: wait_implement failure`), first.subject);
+  });
+  await t.test('a new state: the box commits nothing, and the command fails', async () => {
+    const moved = { status: 'implemented', run: 'idle' };
+    const { ctx, id, base, error } = await resumeRacing((c, i) =>
+      writeFileSync(join(itemPath(c, i), 'state.json'), `${JSON.stringify(moved)}\n`),
+    );
+    assert.match(String(error?.message), /changed while bl ran/);
+    assert.deepEqual(commitsSince(ctx, base), []);
+    assert.deepEqual(stateOf(ctx, id), moved);
+  });
 });
 
 /** A `signature` entry, as `bl sign` writes it: no state entry. */
@@ -3221,26 +3296,6 @@ for (const source of /** @type {const} */ (['timer', 'signal', 'capacity', 'rech
   });
 }
 
-test('an unsafe pull (a rebase left in progress) stops the invocation with an error that names the backlog, and no commit', async (t) => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
-  const { bobPushes } = withOrigin(ctx);
-  bobPushes(id, { status: 'refined', run: 'idle', next: 'close' });
-  mkdirSync(join(ctx.backlogDir, '.git', 'rebase-merge'));
-  const base = head(ctx);
-  const { catalogue, ran } = fakeSteps();
-  /** @type {string[]} */
-  const printed = [];
-  t.mock.method(process.stderr, 'write', (/** @type {string} */ text) => printed.push(String(text)) > 0);
-  await assert.rejects(runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue }), {
-    message: `${id}: the pull of the backlog ${ctx.backlogDir} left its checkout unsafe; the flow does not run`,
-  });
-  t.mock.restoreAll();
-  assert.match(printed.join(''), /^error: backlog pull could not put the checkout back \(a rebase is still in/m);
-  assert.deepEqual(ran, []);
-  assert.equal(head(ctx), base, 'no commit');
-});
-
 test('a pull whose fetch fails prints its warning, and the invocation goes on from the local backlog', async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'refined', run: 'idle' });
@@ -3301,7 +3356,7 @@ test("a run writes one run_start, then a box_start and a box_end for each box, a
   assert.deepEqual(inside, [
     { kind: 'command_start', command: 'true', run, item: id, box: 'implement' },
     { kind: 'command_start', command: 'git read-tree' },
-    { kind: 'command_start', command: 'git add' },
+    { kind: 'command_start', command: 'git update-index' },
     { kind: 'command_start', command: 'git update-ref' },
     { kind: 'command_start', command: 'git reset' },
   ]);

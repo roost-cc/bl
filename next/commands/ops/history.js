@@ -13,7 +13,7 @@
  * while `git rev-parse` reads `HEAD`.
  */
 
-import { withLock } from '../../lib/lock.js';
+import { underBacklogLock } from '../../store/follow.js';
 import { commitView } from '../../store/commit-view.js';
 import { itemCommands, itemHistory, itemLogs } from '../../store/history.js';
 import { existingItem } from '../../store/items.js';
@@ -51,6 +51,8 @@ export const history = {
         ...(commands && { commands: commands.get(id) }),
       }));
     };
-    return withCommits ? records(await commitView(store)) : await withLock(store.backlogDir, () => records(store));
+    return withCommits
+      ? records(await commitView(store))
+      : await underBacklogLock(store.backlogDir, () => records(store));
   },
 };

@@ -84,8 +84,17 @@ function textOrNull(path, encoding = 'utf8') {
 }
 
 /**
+ * The start of a staging file's name for `path`: its first 48 characters. A
+ * name that the file system takes gets a suffix of about 30 bytes, so the
+ * whole staging name must stay under the 255 bytes of a file name; 48
+ * characters are 192 bytes at most.
+ * @param {string} path
+ */
+const stagingStem = (path) => Array.from(basename(path)).slice(0, 48).join('');
+
+/**
  * Write `text` to `path` atomically: stage it at
- * `<backlogRoot>/.bl/tmp/<basename>.<pid>.<random>.tmp` (`.bl/` and
+ * `<backlogRoot>/.bl/tmp/<start of basename>.<pid>.<random>.tmp` (`stagingStem`; `.bl/` and
  * `.bl/tmp/` are created when missing; a missing backlog root is not, and
  * fails with ENOENT), then rename over `path`. The staging file is
  * created exclusively (`wx`): a generated name that already exists belongs
@@ -128,17 +137,20 @@ function textOrNull(path, encoding = 'utf8') {
  * `<stats>` before the rename, as with `preserve`, but `path` itself is
  * not resolved: the caller took `<stats>` from the file it replaces.
  *
+ * With `{ mode: <number> }` the staging file takes the permission bits
+ * `<mode>` before the rename, whatever the umask gives it.
+ *
  * @param {string} backlogRoot
  * @param {string} path
  * @param {string | Buffer} text
  * @param {{ preserve?: boolean, exclusive?: boolean, unchanged?: string | Buffer,
- *   like?: import('fs').Stats }} [options]
+ *   like?: import('fs').Stats, mode?: number }} [options]
  */
 export function atomicWriteFile(
   backlogRoot,
   path,
   text,
-  { preserve = false, exclusive = false, unchanged = undefined, like = undefined } = {},
+  { preserve = false, exclusive = false, unchanged = undefined, like = undefined, mode = undefined } = {},
 ) {
   let st = like ?? null;
   if (preserve) {
@@ -160,7 +172,7 @@ export function atomicWriteFile(
   let tmp = null;
   try {
     for (let attempt = 1; ; attempt += 1) {
-      tmp = join(dir, `${basename(path)}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
+      tmp = join(dir, `${stagingStem(path)}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
       try {
         writeFileSync(tmp, text, { flag: 'wx' });
         break;
@@ -184,6 +196,7 @@ export function atomicWriteFile(
         chownSync(tmp, st.uid, st.gid);
       }
     }
+    if (mode !== undefined) chmodSync(tmp, mode);
     _hooks.beforeRename?.(tmp);
     if (unchanged !== undefined) {
       const bytes = Buffer.isBuffer(unchanged);

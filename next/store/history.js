@@ -29,8 +29,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { checkValue } from '../config/check.js';
 import { historyFiles } from '../lib/command-history.js';
-import { git } from '../lib/child.js';
-import { headOf, TRAILER } from './commit.js';
+import { headOf, isAncestor, TRAILER } from './commit.js';
 import { readCache, writeCache } from './commit-cache.js';
 import { catFile, gitOutput } from './commit-view.js';
 import { itemDirsOf } from './items.js';
@@ -315,7 +314,7 @@ export function itemHistory(ctx, items) {
   const was = cache?.kept ?? null;
   // A damaged row gives no commits: the cache is built again.
   const held = cache?.commits ?? null;
-  const kept = held !== null && was !== null && (was === head || isAncestor(ctx, was, head)) ? was : null;
+  const kept = held !== null && was !== null && (was === head || isAncestor(ctx.backlogDir, was, head)) ? was : null;
   const logged = kept === head ? null : logCommits(ctx, kept === null ? head : `${kept}..${head}`);
   // After a merge commit, git's order of an item's commits can differ from the order of the kept
   // commits and the listed ones, also within one second: the run reads every commit.
@@ -331,7 +330,7 @@ export function itemHistory(ctx, items) {
     else owner.status = /** @type {{ status: string }} */ (value).status;
   });
   // Also when a damaged row gave no commits: an older read does not replace a newer cache.
-  const ahead = kept === null && was !== null && was !== head && isAncestor(ctx, head, was);
+  const ahead = kept === null && was !== null && was !== head && isAncestor(ctx.backlogDir, head, was);
   // A `state.json` that git did not give may be an object that the repository lacks now: the cache
   // does not keep it as no file, so a later read, with the object back, reads it again.
   const unread = pairs.filter((_, i) => texts[i] === null).map(({ commit, owner }) => `${commit.sha}:${owner.path}`);
@@ -393,10 +392,6 @@ function lacksObjects(ctx, trees) {
     .split('\n')
     .some((line) => line.startsWith('?'));
 }
-
-/** Whether the commit `ancestor` is in the history of the commit `head`. A commit that git no longer has is not. */
-const isAncestor = (/** @type {StoreContext} */ ctx, /** @type {string} */ ancestor, /** @type {string} */ head) =>
-  git(ctx.backlogDir, ['merge-base', '--is-ancestor', ancestor, head]).status === 0;
 
 /**
  * The commits of `range` that change a file of an item directory of `ctx`,

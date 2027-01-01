@@ -1,11 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
 import { listingView } from './graphs.js';
-import { backlogText, branchOf, itemDir, listItems, nextNumber, prefixFaults, statusesOf } from './items.js';
+import {
+  backlogText,
+  branchOf,
+  changedReads,
+  itemDir,
+  listItems,
+  nextNumber,
+  prefixFaults,
+  readView,
+  statusesOf,
+} from './items.js';
+import { digest } from './signatures.js';
 
 const BACKLOG =
   'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n  F: feature\n  T: task\n  TH: theme\n';
@@ -252,4 +263,35 @@ test('directories whose numbers are above the safe range are no items, so two of
 
 test('an id with no known prefix is an error that names it', () => {
   assert.throws(() => itemDir(backlog({}), 'X-1'), { message: /"X-1"/ });
+});
+
+test('a read view notes the first read of each file: its size and hash, or null when absent; a commit view notes nothing', () => {
+  const ctx = backlog({ 'notes.md': 'é\n' });
+  const view = readView(ctx);
+  assert.equal(backlogText(view, 'notes.md'), 'é\n');
+  assert.equal(backlogText(view, 'gone.md'), null);
+  const noted = new Map(view.reads);
+  // A second read of a file that changed keeps the first note.
+  writeFileSync(join(ctx.backlogDir, 'notes.md'), 'other\n');
+  assert.equal(backlogText(view, 'notes.md'), 'other\n');
+  assert.deepEqual(view.reads, noted);
+  assert.deepEqual(noted.get('notes.md'), { size: 3, hash: digest('é\n') });
+  assert.equal(noted.get('gone.md'), null);
+  const committed = readView({ ...ctx, committed: () => 'committed\n' });
+  assert.equal(backlogText(committed, 'notes.md'), 'committed\n');
+  assert.equal(committed.reads?.size, 0);
+});
+
+test('changedReads gives each noted file that appeared, went away, or has another size or hash', () => {
+  const ctx = backlog({ 'same.md': 'same\n', 'gone.md': 'x\n', 'size.md': 'x\n', 'hash.md': 'x\n' });
+  const view = readView(ctx);
+  for (const path of ['same.md', 'gone.md', 'size.md', 'hash.md', 'new.md']) backlogText(view, path);
+  rmSync(join(ctx.backlogDir, 'gone.md'));
+  writeFileSync(join(ctx.backlogDir, 'new.md'), 'new\n');
+  writeFileSync(join(ctx.backlogDir, 'hash.md'), 'y\n');
+  // A file of another size is changed with no read of it, so an unreadable one is changed too.
+  writeFileSync(join(ctx.backlogDir, 'size.md'), 'longer\n');
+  chmodSync(join(ctx.backlogDir, 'size.md'), 0);
+  assert.deepEqual(changedReads(view).sort(), ['gone.md', 'hash.md', 'new.md', 'size.md']);
+  assert.deepEqual(changedReads(ctx), []);
 });

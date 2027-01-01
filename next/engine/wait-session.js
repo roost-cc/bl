@@ -57,12 +57,12 @@ import { fileFor, inSessionDir, keptSession, preAgent, renderPrompt, runSession 
 import { agentList, firstWithCapacity, profileOf } from '../steps/capacity.js';
 import { repoContexts as itemRepoContexts } from '../steps/worktrees.js';
 import { readState } from '../store/item-json.js';
-import { LOG, STATE_EVENTS, lastState, readJsonl } from '../store/jsonl.js';
+import { LOG, STATE_EVENTS, readJsonl } from '../store/jsonl.js';
 import { record as readRecord } from '../store/record.js';
 import { now } from '../store/write.js';
 import { arrowsFrom, previousOf } from './arrows.js';
 import { closedRefusal, engineRecord, hasTerminal } from './conditions.js';
-import { outcomeFor } from './continuation.js';
+import { loggedOutcome, outcomeFor } from './continuation.js';
 import { OUTCOMES, STOP } from './flow-set.js';
 import { stepGate } from './gates.js';
 import { recordOutcome } from './outcome.js';
@@ -335,7 +335,7 @@ function waitingBox(ctx, item, flow, catalogue, expected) {
   if (!waits || (expected !== undefined && box !== expected)) {
     throw new Error(`${item.id}: the run state is ${run}; a session opens only at the wait box an item waits at`);
   }
-  const logged = outcomeFor(lastState(readJsonl(ctx, item, LOG)), box);
+  const logged = loggedOutcome(ctx, item, box);
   if (logged !== undefined) throw new Error(`${item.id}: ${box} has the outcome ${logged}; no session opens`);
   return box;
 }

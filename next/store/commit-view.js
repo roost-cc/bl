@@ -9,8 +9,8 @@
  */
 
 import { describeExit, git } from '../lib/child.js';
-import { withLock } from '../lib/lock.js';
-import { headOf } from './commit.js';
+import { underBacklogLock } from './follow.js';
+import { headOf, recordsOf } from './commit.js';
 import { itemDefinition, itemTypes, keptRead, namedListing } from './items.js';
 import { keptParses } from './parse-cache.js';
 
@@ -24,8 +24,8 @@ import { keptParses } from './parse-cache.js';
  * graph files. So a file that is changed on disk and not committed does not show in it.
  *
  * 1. It takes the backlog lock, reads `HEAD` (`headOf`, `git rev-parse`), and frees the lock. A
- *    store write and a rebase of the backlog move `HEAD` under that lock, so the commit is never one
- *    that a rebase is passing through.
+ *    store write and a pull of the backlog move `main`, which `HEAD` names, under that lock, so the
+ *    commit is one that `main` holds between two of them.
  * 2. It lists every file of the commit with one `git ls-tree -r -z`.
  * 3. It gives each type's item directories from that list, under the `dir` of the type's definition,
  *    through the rule of a read of the directory on disk (`namedListing`). It checks nothing on disk,
@@ -50,8 +50,9 @@ import { keptParses } from './parse-cache.js';
  * a record, which reads the item lock of this machine (`readRunState`); the command history
  * (`.bl/history`), which git does not hold; or what a command of a shop predicate reads. A link in
  * the commit gives its text, the path that it names. While another command holds the backlog lock,
- * the view waits, and exits 1 after 60 s (`acquireLock`). A git child that fails is an error that
- * names it (`gitOutput`).
+ * the view waits, and exits 1 after 60 s (`acquireLock`). The finish of a journal that a killed
+ * `bl` left, under the lock (`underBacklogLock`), can throw too. A git child that fails is an error
+ * that names it (`gitOutput`).
  *
  * @template {StoreContext} C
  * @param {C} ctx
@@ -59,15 +60,12 @@ import { keptParses } from './parse-cache.js';
  */
 export async function commitView(ctx) {
   if (ctx.commit !== undefined) return ctx;
-  const commit = await withLock(ctx.backlogDir, () => headOf(ctx.backlogDir));
+  const commit = await underBacklogLock(ctx.backlogDir, () => headOf(ctx.backlogDir));
   // Each entry is `<mode> <type> <oid>`, a tab and the path (`git help ls-tree`, `-z`).
-  const files = String(gitOutput(ctx, ['ls-tree', '-r', '-z', commit]))
-    .split('\0')
-    .filter((entry) => entry !== '')
-    .map((entry) => {
-      const tab = entry.indexOf('\t');
-      return { oid: entry.slice(0, tab).split(' ')[2], path: entry.slice(tab + 1) };
-    });
+  const files = recordsOf(String(gitOutput(ctx, ['ls-tree', '-r', '-z', commit]))).map(({ info, path }) => ({
+    oid: info.split(' ')[2],
+    path,
+  }));
   const blobs = new Set(files.map(({ path }) => path));
   // Each directory of the commit: every path above a file.
   const trees = new Set(files.flatMap(({ path }) => pathsAbove(path)));

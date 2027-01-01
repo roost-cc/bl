@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "journal.schema.json",
+  "title": "The journal of the backlog checkout",
+  "description": "The file `.bl/journal.json` of a backlog, which `store/follow.js` reads and writes under the backlog lock. An entry says that `main` is about to move to `commit`, and that each file of `files` then has to hold what `commit` holds. `held` names each file that could not follow, because the checkout holds an edit in it, with the commit that it did not follow.",
+  "type": "object",
+  "required": ["entries", "held"],
+  "additionalProperties": false,
+  "properties": {
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["commit", "files"],
+        "additionalProperties": false,
+        "properties": {
+          "commit": { "$ref": "#/$defs/commit" },
+          "files": {
+            "type": "object",
+            "description": "Each backlog-relative path, with the SHA-256 of the text that bl expects to replace, or null for a file that bl expects to be absent.",
+            "additionalProperties": {
+              "oneOf": [{ "type": "string", "pattern": "^[0-9a-f]{64}$" }, { "type": "null" }]
+            }
+          }
+        }
+      }
+    },
+    "held": {
+      "type": "object",
+      "description": "Each backlog-relative path that could not follow, with the commit that it did not follow.",
+      "additionalProperties": { "$ref": "#/$defs/commit" }
+    }
+  },
+  "$defs": {
+    "commit": { "type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$" }
+  }
+}
