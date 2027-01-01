@@ -246,6 +246,16 @@ test('a file that another writer changes before the follow keeps its text and is
   assert.equal(existsSync(join(ctx.backlogDir, JOURNAL)), false);
 });
 
+test('a file whose bytes are not valid UTF-8 follows the commit of a store write and is not held', async () => {
+  const ctx = backlog();
+  writeFileSync(join(ctx.backlogDir, S1), Buffer.concat([Buffer.from(doc('One')), Buffer.from([0xe9, 0x0a])]));
+  git(ctx.backlogDir, 'commit', '-q', '-am', 'invalid byte');
+  await storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.'));
+  assert.match(read(ctx, S1), /Second\./);
+  assert.deepEqual(status(ctx), []);
+  assert.equal(existsSync(join(ctx.backlogDir, JOURNAL)), false);
+});
+
 test('the Bl-Item trailers name each changed item once, in id order', async () => {
   const ctx = backlog(storyFiles('stories/S10-ten', 'Ten'));
   await storeWrite(ctx, { message: 'm' }, (w) => {

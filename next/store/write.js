@@ -21,7 +21,7 @@
  * commit from the staged texts, and reads and writes no checkout file for it
  * (`commit.js` `commitTexts`). Before it moves `main` to that commit, it adds
  * an entry to the journal (`follow.js`): the commit and, for each changed
- * file, the hash of the text that the write read, or null for a new file.
+ * file, the hash of the bytes that the write read, or null for a new file.
  * Then it moves `main`, writes each file (`follow`), and drops the entry. So
  * the rule "all its changes, or nothing" holds:
  *
@@ -81,7 +81,7 @@
  * of each item: no item has a lock of its own.
  */
 
-import { lstatSync, statSync } from 'fs';
+import { lstatSync, readFileSync, statSync } from 'fs';
 import { join } from 'path';
 import { outsideBox, recordingFor } from '../lib/command-history.js';
 import { isMapping } from '../config/files.js';
@@ -778,6 +778,31 @@ function checkStaged(ctx, staged, created) {
 export const byId = (/** @type {string} */ a, /** @type {string} */ b) => a.localeCompare(b, 'en', { numeric: true });
 
 /**
+ * The hash that the journal notes for the file `path` of `root`, which the
+ * store write read as the text `base`: null for a file that was not there,
+ * else the hash of the bytes that the write read. The follow compares bytes,
+ * and a file whose bytes are not valid UTF-8 does not give the same bytes
+ * back from its decoded text. So the hash is of the file's bytes while they
+ * still decode to `base`. Else another writer changed the file after the
+ * read, and the hash of `base` makes the follow hold it.
+ * @param {string} root
+ * @param {string} path
+ * @param {string|null} base
+ * @returns {string|null}
+ */
+function readHash(root, path, base) {
+  if (base === null) return null;
+  let bytes;
+  try {
+    bytes = readFileSync(join(root, path));
+  } catch (e) {
+    if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'ENOENT') throw e;
+    return digest(base);
+  }
+  return digest(bytes.toString('utf8') === base ? bytes : base);
+}
+
+/**
  * The store write after the lock is taken (`storeWrite`): what `fn`
  * returned, and `made`, the commit it made, or null when it made none.
  *
@@ -829,7 +854,7 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
   const itemTrailers = committed.map((id) => `${TRAILER.item}: ${id}`);
   if (graphChanged) configureMergeDrivers(root);
   /** @type {Record<string, string|null>} */
-  const files = Object.fromEntries(changed.map(({ path, base }) => [path, base === null ? null : digest(base)]));
+  const files = Object.fromEntries(changed.map(({ path, base }) => [path, readHash(root, path, base)]));
   // A file keeps its mode; a new one gets the mode of a new file.
   const given = new Map(
     changed.map(({ path, base, text }) => {
