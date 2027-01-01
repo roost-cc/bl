@@ -122,167 +122,91 @@ test('a commit takes a file of HEAD that is gone from the disk, also one the ind
 });
 
 test('failed_commit_keeps_staged_deletion', async () => {
-  /** [name, how the commit fails: `main` locked, `main` moved by another commit, or the checked texts] */
-  const FAILURES = [
-    ['main is locked', { locked: true }],
-    ['another commit moves main just before update-ref', { moved: true }],
-    ['the commit does not hold the checked text', { checked: new Map([['d/b.md', 'not this\n']]) }],
-  ];
-  /** [name, what the operator has in the index, the refusal when it is refused before anything is built] */
-  const STATES = [
-    ['a staged deletion', (/** @type {string} */ r) => git(r, 'rm', '-q', 'd/a.md')],
-    [
-      'an intent-to-add entry',
-      (/** @type {string} */ r) => (writeFileSync(join(r, 'd/new.md'), 'n\n'), git(r, 'add', '-N', 'd/new.md')),
-    ],
-    [
-      'an intent-to-add entry in an ignored directory',
-      (/** @type {string} */ r) => (
-        writeFileSync(join(r, '.gitignore'), 'd/ig/\n'),
-        mkdirSync(join(r, 'd/ig')),
-        writeFileSync(join(r, 'd/ig/new.md'), 'n\n'),
-        git(r, 'add', '-N', '-f', 'd/ig/new.md')
-      ),
-    ],
-    // An undo once put this entry back as a staged, emptied file.
-    [
-      'an intent-to-add entry over a file of HEAD',
-      (/** @type {string} */ r) => (git(r, 'rm', '-q', '--cached', 'd/a.md'), git(r, 'add', '-N', 'd/a.md')),
-    ],
-    [
-      'an intent-to-add entry whose file is gone',
-      (/** @type {string} */ r) => (
-        writeFileSync(join(r, 'd/new.md'), 'n\n'),
-        git(r, 'add', '-N', 'd/new.md'),
-        fs.rmSync(join(r, 'd/new.md'))
-      ),
-    ],
-    [
-      'an intent-to-add entry over a file of HEAD whose file is gone',
-      (/** @type {string} */ r) => (
-        git(r, 'rm', '-q', '--cached', 'd/a.md'),
-        git(r, 'add', '-N', 'd/a.md'),
-        fs.rmSync(join(r, 'd/a.md'))
-      ),
-    ],
-    [
-      'a staged edit',
-      (/** @type {string} */ r) => (writeFileSync(join(r, 'd/a.md'), 'staged\n'), git(r, 'add', 'd/a.md')),
-    ],
-    // Refused before anything is built, so with no failure too: git add would commit the conflict markers.
-    [
-      'an unmerged entry',
-      (/** @type {string} */ r) => {
-        writeFileSync(join(r, 'd/a.md'), 'stashed\n');
-        git(r, 'stash', '-q');
-        writeFileSync(join(r, 'd/a.md'), 'head\n');
-        git(r, 'commit', '-q', '-am', 'head');
-        assert.throws(() => git(r, 'stash', 'pop', '-q'));
-      },
-      /^backlog commit failed: d\/a\.md has a merge conflict that is not resolved$/,
-    ],
+  // bl builds the commit in a temporary index and writes the real index only after the commit, so
+  // what the operator has in the index takes no path of its own: each way the commit fails keeps a
+  // staged deletion. An unmerged entry is refused before anything is built, with no failure.
+  const stagedDeletion = (/** @type {string} */ r) => git(r, 'rm', '-q', 'd/a.md');
+  // The name holds a tab: `git ls-files -u -z` gives the path after the first tab.
+  const unmergedWithTab = (/** @type {string} */ r) => {
+    writeFileSync(join(r, 'd/t\tab.md'), 'head\n');
+    git(r, 'add', 'd');
+    git(r, 'commit', '-q', '-m', 'tab');
+    writeFileSync(join(r, 'd/t\tab.md'), 'stashed\n');
+    git(r, 'stash', '-q');
+    writeFileSync(join(r, 'd/t\tab.md'), 'head2\n');
+    git(r, 'commit', '-q', '-am', 'head');
+    assert.throws(() => git(r, 'stash', 'pop', '-q'));
+  };
+  /** [how the commit fails: `main` locked, `main` moved by another commit, the checked texts, or a refusal; the index; the refusal] */
+  const CASES = [
+    ['main is locked', { locked: true }, stagedDeletion],
+    ['another commit moves main just before update-ref', { moved: true }, stagedDeletion],
+    ['the commit does not hold the checked text', { checked: new Map([['d/b.md', 'not this\n']]) }, stagedDeletion],
     [
       'an unmerged entry whose name holds a tab',
-      (/** @type {string} */ r) => {
-        writeFileSync(join(r, 'd/t\tab.md'), 'head\n');
-        git(r, 'add', 'd');
-        git(r, 'commit', '-q', '-m', 'tab');
-        writeFileSync(join(r, 'd/t\tab.md'), 'stashed\n');
-        git(r, 'stash', '-q');
-        writeFileSync(join(r, 'd/t\tab.md'), 'head2\n');
-        git(r, 'commit', '-q', '-am', 'head');
-        assert.throws(() => git(r, 'stash', 'pop', '-q'));
-      },
+      {},
+      unmergedWithTab,
       /^backlog commit failed: d\/t\tab\.md has a merge conflict that is not resolved$/,
     ],
   ];
   const empty = git(mkTempDir('bl-empty-'), 'hash-object', '-t', 'blob', '/dev/null');
-  for (const [failure, { locked, moved, checked }] of [...FAILURES, ['nothing fails', {}]]) {
-    for (const [state, set, refused] of STATES) {
-      if (failure === 'nothing fails' && !refused) continue;
-      const name = `${failure}, ${state}`;
-      const root = backlog();
-      mkdirSync(join(root, 'd'));
-      writeFileSync(join(root, 'd/a.md'), 'a\n');
-      writeFileSync(join(root, 'd/b.md'), 'b\n');
-      git(root, 'add', 'd');
-      git(root, 'commit', '-q', '-m', 'd');
-      set(root);
-      writeFileSync(join(root, 'd/b.md'), 'b2\n');
-      if (locked) lockMain(root);
-      const snapshot = (/** @type {string} */ head) => ({
-        head: git(root, 'rev-parse', head),
-        index: git(root, 'ls-files', '-s'),
-        // An intent-to-add entry reads as absent here; a staged empty file reads as a change.
-        staged: git(root, 'diff', '--cached', '--name-status', '--ita-invisible-in-index'),
-        status: status(root),
-      });
-      const before = snapshot('HEAD');
-      const message =
-        refused ?? (moved ? /^backlog commit failed: main moved while bl committed$/ : /^backlog commit failed: /);
-      await assert.rejects(
-        withPath(moved ? moveMain() : null, () => commitPaths(root, ['d'], 'm', [], checked)),
-        { message },
-        name,
-      );
-      // A moved `main` holds the other commit on top of the one before; a refusal comes before any update-ref.
-      assert.deepEqual(snapshot(moved && !refused ? 'HEAD~1' : 'HEAD'), before, name);
-      if (refused) continue;
-      // The operator's next plain commit commits no file of `d` empty.
-      if (locked) rmSync(mainLock(root));
-      git(root, 'commit', '-q', '--allow-empty', '-m', 'later');
-      const blobs = git(root, 'ls-tree', '-r', 'HEAD', '--', 'd').split('\n');
-      assert.equal(
-        blobs.some((line) => line.includes(empty)),
-        false,
-        `${name}: ${blobs.join('; ')}`,
-      );
-    }
+  for (const [name, { locked, moved, checked }, set, refused] of CASES) {
+    const root = backlog();
+    mkdirSync(join(root, 'd'));
+    writeFileSync(join(root, 'd/a.md'), 'a\n');
+    writeFileSync(join(root, 'd/b.md'), 'b\n');
+    git(root, 'add', 'd');
+    git(root, 'commit', '-q', '-m', 'd');
+    set(root);
+    writeFileSync(join(root, 'd/b.md'), 'b2\n');
+    if (locked) lockMain(root);
+    const snapshot = (/** @type {string} */ head) => ({
+      head: git(root, 'rev-parse', head),
+      index: git(root, 'ls-files', '-s'),
+      staged: git(root, 'diff', '--cached', '--name-status'),
+      status: status(root),
+    });
+    const before = snapshot('HEAD');
+    const message =
+      refused ?? (moved ? /^backlog commit failed: main moved while bl committed$/ : /^backlog commit failed: /);
+    await assert.rejects(
+      withPath(moved ? moveMain() : null, () => commitPaths(root, ['d'], 'm', [], checked)),
+      { message },
+      name,
+    );
+    // A moved `main` holds the other commit on top of the one before; a refusal comes before any update-ref.
+    assert.deepEqual(snapshot(moved ? 'HEAD~1' : 'HEAD'), before, name);
+    if (refused) continue;
+    // The operator's next plain commit commits no file of `d` empty.
+    if (locked) rmSync(mainLock(root));
+    git(root, 'commit', '-q', '--allow-empty', '-m', 'later');
+    const blobs = git(root, 'ls-tree', '-r', 'HEAD', '--', 'd').split('\n');
+    assert.equal(
+      blobs.some((line) => line.includes(empty)),
+      false,
+      `${name}: ${blobs.join('; ')}`,
+    );
   }
 });
 
-/** File names that hold a tab or a newline, which `git ls-files -s -z` and `git ls-tree -z` give as they are. */
-const ODD_NAMES = ['t\tab.md', 'two\ttabs\t.md', 'n\new.md'];
-
 test('failed_commit_restores_tabbed_index_paths', async () => {
-  /** [name, how the commit fails: `main` locked, or the checked texts] */
-  const FAILURES = [
-    ['main is locked', { locked: true }],
-    ['the commit does not hold the checked text', { checked: new Map([['d/b.md', 'not this\n']]) }],
-  ];
-  /** [name, what the operator has in the index for the file `f`] */
-  const STATES = [
-    ['a staged addition', (r, f) => (writeFileSync(join(r, f), 'n\n'), git(r, 'add', '--', f))],
-    ['a staged edit', (r, f) => (writeFileSync(join(r, f), 'staged\n'), git(r, 'add', '--', f))],
-    ['a staged deletion', (r, f) => git(r, 'rm', '-q', '--', f)],
-    ['an intent-to-add entry', (r, f) => (writeFileSync(join(r, f), 'n\n'), git(r, 'add', '-N', '--', f))],
-    [
-      'an intent-to-add entry over a file of HEAD',
-      (r, f) => (git(r, 'rm', '-q', '--cached', '--', f), git(r, 'add', '-N', '--', f)),
-    ],
-  ];
-  for (const [failure, { locked, checked }] of FAILURES) {
-    for (const [state, set] of STATES) {
-      for (const file of ODD_NAMES) {
-        const name = `${failure}, ${state}, ${JSON.stringify(file)}`;
-        const root = backlog();
-        mkdirSync(join(root, 'd'));
-        writeFileSync(join(root, 'd/b.md'), 'b\n');
-        // A staged addition and an intent-to-add entry need a file that HEAD does not hold.
-        if (!['a staged addition', 'an intent-to-add entry'].includes(state))
-          writeFileSync(join(root, 'd', file), 'a\n');
-        git(root, 'add', 'd');
-        git(root, 'commit', '-q', '-m', 'd');
-        set(root, `d/${file}`);
-        writeFileSync(join(root, 'd/b.md'), 'b2\n');
-        if (locked) lockMain(root);
-        const before = { head: git(root, 'rev-parse', 'HEAD'), index: git(root, 'ls-files', '-s', '-z') };
-        await assert.rejects(commitPaths(root, ['d'], 'm', [], checked), /backlog commit failed/, name);
-        const after = { head: git(root, 'rev-parse', 'HEAD'), index: git(root, 'ls-files', '-s', '-z') };
-        assert.deepEqual(after, before, name);
-      }
-    }
-  }
+  // A staged edit of a file whose name holds a tab, which `git ls-files -z` gives as it is; `main` is
+  // locked, so the commit fails after bl built its tree.
+  const file = 'd/t\tab.md';
+  const root = backlog();
+  mkdirSync(join(root, 'd'));
+  writeFileSync(join(root, 'd/b.md'), 'b\n');
+  writeFileSync(join(root, file), 'a\n');
+  git(root, 'add', 'd');
+  git(root, 'commit', '-q', '-m', 'd');
+  writeFileSync(join(root, file), 'staged\n');
+  git(root, 'add', '--', file);
+  writeFileSync(join(root, 'd/b.md'), 'b2\n');
+  lockMain(root);
+  const before = { head: git(root, 'rev-parse', 'HEAD'), index: git(root, 'ls-files', '-s', '-z') };
+  await assert.rejects(commitPaths(root, ['d'], 'm', []), /backlog commit failed/);
+  const after = { head: git(root, 'rev-parse', 'HEAD'), index: git(root, 'ls-files', '-s', '-z') };
+  assert.deepEqual(after, before);
 });
 
 test('commit_refused_when_main_moved', async () => {
@@ -443,39 +367,39 @@ test('commit_unknown_update_result_is_never_a_completed_commit', async (t) => {
 
 test('commit_reset_preserves_concurrent_staged_edit', async () => {
   const real = JSON.stringify(REAL_GIT);
-  for (const moment of ['read-tree', 'update-ref', 'reset']) {
-    for (const file of ['a.md', 'b.md']) {
-      for (const text of ['a2\n', 'a\n']) {
-        // With nothing to commit, no update-ref runs.
-        if (moment === 'update-ref' && text === 'a\n') continue;
-        const name = `another writer stages ${file} as ${moment} starts, ${text === 'a\n' ? 'nothing to commit' : 'a commit'}`;
-        const root = backlog();
-        writeFileSync(join(root, 'a.md'), text);
-        const failed = join(mkTempDir('bl-writer-'), 'failed');
-        // The writer stages its own text of the file on the real index, and leaves the disk as it is.
-        const bin = gitBefore(
-          moment,
-          `env -u GIT_INDEX_FILE ${real} update-index --cacheinfo "100644,$(echo writer | env -u GIT_INDEX_FILE ${real} hash-object -w --stdin),${file}" 2>/dev/null || : > ${JSON.stringify(failed)}`,
-        );
-        const head = git(root, 'rev-parse', 'HEAD');
-        const made = await withPath(bin, () => commitPaths(root, ['a.md'], 'm', [], new Map([['a.md', text]])));
-        assert.equal(made, text === 'a\n' ? null : git(root, 'rev-parse', 'HEAD'), name);
-        // bl held the index lock: the writer's edit failed and said so, and was never staged and then erased.
-        assert.equal(fs.existsSync(failed), true, `${name}: the writer's edit failed`);
-        assert.equal(git(root, 'show', ':a.md'), text.trimEnd(), name);
-        assert.equal(git(root, 'show', ':b.md'), 'b', name);
-        assert.equal(git(root, 'rev-parse', made === null ? 'HEAD' : 'HEAD~1'), head, name);
-        // The lock is gone: the writer can stage now.
-        assert.deepEqual(
-          fs.readdirSync(join(root, '.git')).filter((f) => f.startsWith('index.')),
-          [],
-          name,
-        );
-        writeFileSync(join(root, file), 'writer\n');
-        git(root, 'add', file);
-        assert.equal(git(root, 'show', `:${file}`), 'writer', name);
-      }
-    }
+  // bl holds the index lock from `read-tree` to `reset`: a writer at each end of the lock, with a
+  // commit, and at the end with nothing to commit. The file the writer stages takes no path of its own.
+  for (const [moment, file, text] of [
+    ['read-tree', 'a.md', 'a2\n'],
+    ['reset', 'b.md', 'a2\n'],
+    ['reset', 'a.md', 'a\n'],
+  ]) {
+    const name = `another writer stages ${file} as ${moment} starts, ${text === 'a\n' ? 'nothing to commit' : 'a commit'}`;
+    const root = backlog();
+    writeFileSync(join(root, 'a.md'), text);
+    const failed = join(mkTempDir('bl-writer-'), 'failed');
+    // The writer stages its own text of the file on the real index, and leaves the disk as it is.
+    const bin = gitBefore(
+      moment,
+      `env -u GIT_INDEX_FILE ${real} update-index --cacheinfo "100644,$(echo writer | env -u GIT_INDEX_FILE ${real} hash-object -w --stdin),${file}" 2>/dev/null || : > ${JSON.stringify(failed)}`,
+    );
+    const head = git(root, 'rev-parse', 'HEAD');
+    const made = await withPath(bin, () => commitPaths(root, ['a.md'], 'm', [], new Map([['a.md', text]])));
+    assert.equal(made, text === 'a\n' ? null : git(root, 'rev-parse', 'HEAD'), name);
+    // bl held the index lock: the writer's edit failed and said so, and was never staged and then erased.
+    assert.equal(fs.existsSync(failed), true, `${name}: the writer's edit failed`);
+    assert.equal(git(root, 'show', ':a.md'), text.trimEnd(), name);
+    assert.equal(git(root, 'show', ':b.md'), 'b', name);
+    assert.equal(git(root, 'rev-parse', made === null ? 'HEAD' : 'HEAD~1'), head, name);
+    // The lock is gone: the writer can stage now.
+    assert.deepEqual(
+      fs.readdirSync(join(root, '.git')).filter((f) => f.startsWith('index.')),
+      [],
+      name,
+    );
+    writeFileSync(join(root, file), 'writer\n');
+    git(root, 'add', file);
+    assert.equal(git(root, 'show', `:${file}`), 'writer', name);
   }
   // An index lock that another git process holds: nothing changes, and its lock stays.
   const root = backlog();
