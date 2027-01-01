@@ -502,36 +502,52 @@ test('when main does not move, the write throws, changes no file and leaves no j
 });
 
 test(
-  'a follow that cannot write a file throws that main holds the commit and keeps the journal entry; the next take of the backlog lock finishes the checkout',
+  'an error after main moved, of the follow or of the journal, throws that main holds the commit and keeps the journal entry; the next take of the backlog lock finishes the checkout',
   { skip: process.getuid?.() === 0 },
   async () => {
-    const ctx = backlog();
-    const dir = join(ctx.backlogDir, 'stories', 'S2-two');
-    chmodSync(dir, 0o555);
-    let error;
-    try {
-      error = await storeWrite(ctx, { message: 'm' }, (w) => {
-        w.set('S-1', 'Summary', 'Changed.');
-        w.set('S-2', 'Summary', 'Changed.');
-      }).then(
-        () => assert.fail('the store write did not fail'),
-        (e) => e,
+    /** [name, the directory that turns read-only, the git that makes it so or undefined for now] */
+    const CASES = [
+      ['the follow cannot write a file', (ctx) => join(ctx.backlogDir, 'stories', 'S2-two'), () => undefined],
+      [
+        'the journal cannot drop the entry',
+        (ctx) => join(ctx.backlogDir, '.bl'),
+        (dir) => gitBefore('reset', `chmod 555 ${JSON.stringify(dir)}`),
+      ],
+    ];
+    for (const [name, dirOf, gitOf] of CASES) {
+      const ctx = backlog();
+      const dir = dirOf(ctx);
+      const bin = gitOf(dir);
+      if (bin === undefined) chmodSync(dir, 0o555);
+      const path = bin === undefined ? process.env.PATH : `${bin}:${process.env.PATH}`;
+      let error;
+      try {
+        error = await withEnv({ PATH: path }, () =>
+          storeWrite(ctx, { message: 'm' }, (w) => {
+            w.set('S-1', 'Summary', 'Changed.');
+            w.set('S-2', 'Summary', 'Changed.');
+          }),
+        ).then(
+          () => assert.fail(`${name}: the store write did not fail`),
+          (e) => e,
+        );
+      } finally {
+        chmodSync(dir, 0o755);
+      }
+      const commit = head(ctx);
+      assert.match(error.message, /the next bl command finishes the checkout/, name);
+      assert.ok(error.message.includes(`main holds commit ${commit}`), `${name}: ${error.message}`);
+      assert.deepEqual(
+        readJournal(ctx.backlogDir).entries.map((entry) => entry.commit),
+        [commit],
+        name,
       );
-    } finally {
-      chmodSync(dir, 0o755);
+      await underBacklogLock(ctx.backlogDir, () => {});
+      assert.match(read(ctx, S1), /Changed\./, name);
+      assert.match(read(ctx, S2), /Changed\./, name);
+      assert.deepEqual(status(ctx), [], name);
+      assert.equal(existsSync(join(ctx.backlogDir, JOURNAL)), false, name);
     }
-    const commit = head(ctx);
-    assert.match(error.message, /the next bl command finishes the checkout/);
-    assert.ok(error.message.includes(`main holds commit ${commit}`), error.message);
-    assert.deepEqual(
-      readJournal(ctx.backlogDir).entries.map((entry) => entry.commit),
-      [commit],
-    );
-    await underBacklogLock(ctx.backlogDir, () => {});
-    assert.match(read(ctx, S1), /Changed\./);
-    assert.match(read(ctx, S2), /Changed\./);
-    assert.deepEqual(status(ctx), []);
-    assert.equal(existsSync(join(ctx.backlogDir, JOURNAL)), false);
   },
 );
 

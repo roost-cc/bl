@@ -28,9 +28,10 @@
  * - For an error before `main` moves (a check, a link, a held path, a git
  *   command that fails, a `main` that another process moved): the entry
  *   goes, and no file of the checkout changed.
- * - For an error after `main` moved (the follow cannot write a file): the
- *   entry stays, the commit stands, and the next take of the backlog lock
- *   (`underBacklogLock`) writes the files that are left.
+ * - For an error after `main` moved (the follow cannot write a file, or the
+ *   journal cannot drop the entry): the error says that `main` holds the
+ *   commit, the entry stays, the commit stands, and the next take of the
+ *   backlog lock (`underBacklogLock`) writes the files that are left.
  * - For a kill at any point: the process leaves no entry, an entry of a
  *   commit that `main` does not hold, or an entry of a commit that `main`
  *   holds, with some of its files written. The next take of the backlog lock
@@ -890,17 +891,15 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
       throw e;
     }
     const commit = /** @type {string} */ (journaled);
-    let kept;
     try {
-      kept = follow(root, commit, files, given);
+      journalSettle(root, commit, follow(root, commit, files, given));
     } catch (e) {
       throw new Error(
-        `main holds commit ${commit} of this store write, but bl could not write its files to the checkout: ` +
+        `main holds commit ${commit} of this store write, but bl could not finish its checkout: ` +
           `${/** @type {Error} */ (e).message}; the next bl command finishes the checkout`,
         { cause: e },
       );
     }
-    journalSettle(root, commit, kept);
     return { result, made };
   });
 }
