@@ -15,7 +15,14 @@ import { LOG, readJsonl } from '../store/jsonl.js';
 import { recordReader } from '../store/record.js';
 import { signedText } from '../store/signatures.js';
 import { storeWrite } from '../store/write.js';
-import { copies, createItems, engineBacklog, setGraph, withItemDefinition } from '../test/helpers/engine-backlog.js';
+import {
+  contextCopies,
+  copies,
+  createItems,
+  engineBacklog,
+  setGraph,
+  withItemDefinition,
+} from '../test/helpers/engine-backlog.js';
 import { conflictedMerge, git, tempRepo } from '../test/helpers/git.js';
 import { withEnv } from '../test/helpers/env.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
@@ -425,13 +432,13 @@ const PLAN = 'Implementation Plan';
 const SIGNED = `signed("${PLAN}", "senior-eng")`;
 
 /** A signing backlog and its one story, which the file builds once; each call gives a copy. */
-const signed = copies(async () => {
+const signed = contextCopies(async () => {
   const ctx = signingBacklog({
     allowed: [`senior-eng ${signer.pub}`, `junior ${stranger.pub}`],
     signingKey: signer.key,
   });
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'in_progress', run: 'idle' } }]);
-  return { ...ctx, id };
+  return { ctx, id };
 });
 
 /**
@@ -440,8 +447,7 @@ const signed = copies(async () => {
  * evaluates `expr` over the story's record.
  */
 async function signedStory() {
-  const ctx = await signed();
-  const { id } = ctx;
+  const { ctx, id } = await signed();
   const check = (/** @type {string} */ expr) =>
     bindConditions(ctx, id).evaluate(expr, engineRecord(ctx, recordReader(ctx)(id)));
   return { ctx, id, check };

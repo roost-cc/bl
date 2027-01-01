@@ -13,7 +13,7 @@ import { checkState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
-import { copies, createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
+import { contextCopies, copies, createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { FLOW_CHILD } from '../test/helpers/flow-child-run.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { commitFile, git } from '../test/helpers/git.js';
@@ -189,18 +189,18 @@ const SHOP = [
   '',
 ].join('\n');
 
-/** The shop backlog with the task flow of `box` and one draft task, whose id is `taskId`. */
+/** The shop backlog with the task flow of `box`, and its one draft task `id`. */
 async function shopTask(/** @type {string} */ box) {
   const ctx = engineBacklog({ 'task.yaml': taskFlow(box) }, SHOP, (config) => ({ ...CATALOGUE, ...shopSteps(config) }));
-  const [taskId] = await createItems(ctx, [{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
-  return { ...ctx, taskId };
+  const [id] = await createItems(ctx, [{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
+  return { ctx, id };
 }
 
 /** A shop step that exits 2, which its exit_codes make a failure; several tests run it. */
 const TAG_FAILS = `{ use: steps.tag_release, with: { code: 2 }, ${ARROWS} }`;
 
 /** A copy of its own of the `shopTask` of `TAG_FAILS`, which the file builds once. */
-const tagFails = copies(() => shopTask(TAG_FAILS));
+const tagFails = contextCopies(() => shopTask(TAG_FAILS));
 
 /**
  * One task of the task flow of `box` on the shop backlog, run once with `overrides`; its result and context.
@@ -208,8 +208,7 @@ const tagFails = copies(() => shopTask(TAG_FAILS));
  * @param {import('./overrides.js').Override[]} [overrides]
  */
 async function runShopTask(box, overrides = []) {
-  const ctx = await (box === TAG_FAILS ? tagFails : () => shopTask(box))();
-  const id = ctx.taskId;
+  const { ctx, id } = await (box === TAG_FAILS ? tagFails : () => shopTask(box))();
   const catalogue = { ...CATALOGUE, ...shopSteps(ctx.config) };
   const invocation = { id, by: 'operator', entry: 'run', catalogue, overrides };
   const result = await runFlow(ctx, invocation).catch((e) => e);
@@ -260,7 +259,7 @@ const RANK_LAST = '{ use: rank, with: { at: last }, success: { status: done, nex
  * S is in no feature: the box closes the item it runs on, and a feature
  * with an open story does not close.
  */
-async function buildRank(/** @type {string} */ box, /** @type {string[]} */ chain = []) {
+async function rankBacklog(/** @type {string} */ box, /** @type {string[]} */ chain = []) {
   const flows = Object.fromEntries(['feature', 'story', 'task'].map((type) => [`${type}.yaml`, taskFlow(box, type)]));
   const ctx = engineBacklog(flows, ORDER, CATALOGUE);
   const draft = { status: 'draft', run: 'idle' };
@@ -275,25 +274,18 @@ async function buildRank(/** @type {string} */ box, /** @type {string[]} */ chai
       'order',
       chain.map((key) => ids[key]),
     );
-  return { ...ctx, rankIds: ids };
+  return { ctx, ...ids };
 }
-
-/** The context of a `buildRank` backlog, and its ids F, S, X and T. */
-const asRank = (/** @type {Awaited<ReturnType<typeof buildRank>>} */ ctx) => ({ ctx, ...ctx.rankIds });
-
-/** A `buildRank` backlog, built for the call. */
-const rankBacklog = async (/** @type {string} */ box, /** @type {string[]} */ chain = []) =>
-  asRank(await buildRank(box, chain));
 
 /** Copies of their own of the `RANK_LAST` backlogs whose chain several tests start from, which the file builds once each. */
 const RANK_LAST_COPIES = {
-  none: copies(() => buildRank(RANK_LAST)),
-  X: copies(() => buildRank(RANK_LAST, ['X'])),
-  FX: copies(() => buildRank(RANK_LAST, ['F', 'X'])),
+  none: contextCopies(() => rankBacklog(RANK_LAST)),
+  X: contextCopies(() => rankBacklog(RANK_LAST, ['X'])),
+  FX: contextCopies(() => rankBacklog(RANK_LAST, ['F', 'X'])),
 };
 
 /** A copy of the `RANK_LAST` backlog whose chain is `chain` (`RANK_LAST_COPIES`). */
-const rankLast = async (/** @type {keyof typeof RANK_LAST_COPIES} */ chain) => asRank(await RANK_LAST_COPIES[chain]());
+const rankLast = (/** @type {keyof typeof RANK_LAST_COPIES} */ chain) => RANK_LAST_COPIES[chain]();
 
 /** The rank chain at HEAD. */
 const chainAtHead = (/** @type {any} */ ctx) => JSON.parse(git(ctx.backlogDir, 'show', 'HEAD:graphs/order.json'));

@@ -16,6 +16,7 @@ import { STEPS } from '../steps/index.js';
 import { StoreCheckError, storeWrite } from '../store/write.js';
 import {
   WITH_RANK,
+  contextCopies,
   copies,
   createItems,
   definedSteps,
@@ -843,25 +844,23 @@ test('a failing post-condition turns success into failure, and the commit messag
 
 test("ctx.commit commits at once, before the box's commit, so the box's post-condition reads what it wrote", async () => {
   const finding = { id: 'R1-1', round: 1, category: 'Nit', text: 'name the constant', file: '', state: 'open' };
+  /** A copy of a backlog with the feature `feature` and its story `id`. */
+  const inFeature = contextCopies(async () => {
+    const ctx = withAfter(['findings.size() == 1']);
+    const [feature, id] = await createItems(ctx, [
+      { type: 'feature', state: { status: 'draft', run: 'idle' } },
+      { type: 'story', state: { status: 'refined', run: 'idle' } },
+    ]);
+    await setGraph(ctx, 'containment', { [id]: { unit: feature } });
+    return { ctx, feature, id };
+  });
   /**
    * Run a story in the feature F-1 from prepare, with an implement step that writes F-1's findings
    * through `write`, and give the implement box's outcome and the subjects of the commits after it.
    * @param {(step: any, fn: (w: any) => void) => Promise<void>|void} write
    */
-  /** @type {string[]} the feature and the story of `inFeature` */
-  let made = [];
-  const inFeature = copies(async () => {
-    const ctx = withAfter(['findings.size() == 1']);
-    made = await createItems(ctx, [
-      { type: 'feature', state: { status: 'draft', run: 'idle' } },
-      { type: 'story', state: { status: 'refined', run: 'idle' } },
-    ]);
-    await setGraph(ctx, 'containment', { [made[1]]: { unit: made[0] } });
-    return ctx;
-  });
   const implementWriting = async (write) => {
-    const ctx = await inFeature();
-    const [feature, id] = made;
+    const { ctx, feature, id } = await inFeature();
     const base = head(ctx);
     const { catalogue } = fakeSteps({
       implement: async (/** @type {any} */ step) => {
@@ -2501,27 +2500,19 @@ test('SIGTERM to a suspended process ends it; the item keeps gated: <to>, and th
 const signer = keyPair(mkTempDir('bl-runner-keys-'), 'signer');
 const SIGNED_PLAN = 'signed("Implementation Plan", "senior-eng")';
 
-/** The story of `signGated`. */
-let signedStory = '';
-
 /**
- * A copy of a signing backlog whose step gate of implement is `SIGNED_PLAN`, and its story
- * `signedStory` in_progress with implement next.
+ * A copy of a signing backlog whose step gate of implement is `SIGNED_PLAN`, and its story `id`
+ * in_progress with implement next.
  */
-const signGated = copies(async () => {
+const signGatedStory = contextCopies(async () => {
   const ctx = signingBacklog({
     allowed: [`senior-eng ${signer.pub}`],
     signingKey: signer.key,
     flows: { 'defined-steps.yaml': definedSteps(), 'gates.yaml': `step_gates:\n  implement: ['${SIGNED_PLAN}']\n` },
   });
-  signedStory = await story(ctx, { status: 'in_progress', run: 'idle', next: 'implement' });
-  return ctx;
+  const id = await story(ctx, { status: 'in_progress', run: 'idle', next: 'implement' });
+  return { ctx, id };
 });
-
-/** A copy of the backlog of `signGated`, and its story. */
-async function signGatedStory() {
-  return { ctx: await signGated(), id: signedStory };
-}
 
 test('a step gate signed("Implementation Plan", "senior-eng") ends at gated before: implement; after bl-next sign a resume starts implement, and after a word changes the gate fails again', async () => {
   const { ctx, id } = await signGatedStory();
