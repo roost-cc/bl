@@ -683,6 +683,17 @@ test('sync --commit checks a graph file that it does not name as HEAD holds it, 
   assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
 });
 
+test('sync --commit stops, and commits nothing, when git fails to list the item directories that HEAD holds', async () => {
+  const ctx = await withUnit();
+  edit(ctx, documentOf(ctx, 'S-1'));
+  const before = head(ctx.backlogDir);
+  const failing = gitBefore('ls-tree', 'if [ "$3" = -d ]; then echo "fatal: injected" >&2; exit 128; fi');
+  await withEnv({ PATH: `${failing}:${process.env.PATH}` }, () =>
+    assert.rejects(run(ctx, 'sync', '--commit', '-m', 'edit', '--item', 'S-1'), /injected/),
+  );
+  assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
+});
+
 test('sync --commit of a graph entry that names an item only the disk holds, not the commit, commits nothing', async () => {
   const ctx = await withUnit();
   const f1 = itemDir(ctx, 'F-1').path;

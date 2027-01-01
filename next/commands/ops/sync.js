@@ -24,7 +24,7 @@ import { runBacklogStage } from '../../engine/flow-set.js';
 import { parseRun } from '../../engine/run-state.js';
 import { underBacklogLock } from '../../store/follow.js';
 import { warn } from '../../lib/stderr.js';
-import { commitPaths, committedText, TRAILER } from '../../store/commit.js';
+import { commitPaths, committedText, throwUnlessAbsent, TRAILER } from '../../store/commit.js';
 import { graphs, graphText } from '../../store/graphs.js';
 import { readState, STATE } from '../../store/item-json.js';
 import { git } from '../../lib/child.js';
@@ -145,7 +145,9 @@ async function commitNamed(ctx, { message, ids, paths }) {
     const dir = typeDir(ctx, type);
     if (!committedDirs.has(type)) {
       const listed = git(ctx.backlogDir, ['ls-tree', '-z', '-d', '--name-only', `HEAD:${dir}`]);
-      committedDirs.set(type, listed.status === 0 ? listed.stdout.split('\0').filter((name) => name !== '') : []);
+      const ok = !listed.error && listed.status === 0;
+      if (!ok) throwUnlessAbsent(ctx.backlogDir, `HEAD:${dir}`, listed, 'git ls-tree');
+      committedDirs.set(type, ok ? listed.stdout.split('\0').filter((name) => name !== '') : []);
     }
     return /** @type {string[]} */ (committedDirs.get(type)).some(
       (name) => !named(`${dir}/${name}`) && itemIdOfName(ctx, type, name)?.id === id,

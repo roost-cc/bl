@@ -584,16 +584,33 @@ export function committedText(root, path, tree = 'HEAD') {
 
 /**
  * The bytes of the entry `path` of `tree`, as git checks it out (`git
- * cat-file --filters`), or null when `tree` has no such file. No link of the
- * checkout is followed.
+ * cat-file --filters`), or null when `tree` has no such entry. No link of the
+ * checkout is followed. Throws when git fails to read an entry that `tree`
+ * has: a failed read is not an absence.
  * @param {string} root
  * @param {string} path  relative to `root`
  * @param {string} [tree]  a tree or a commit; `HEAD` when not given
  * @returns {Buffer|null}
  */
 export function committedBytes(root, path, tree = 'HEAD') {
-  const checkout = git(root, ['cat-file', '--filters', `${tree}:${path}`], { encoding: 'buffer' });
-  return checkout.status === 0 ? /** @type {Buffer} */ (/** @type {unknown} */ (checkout.stdout)) : null;
+  const rev = `${tree}:${path}`;
+  const checkout = git(root, ['cat-file', '--filters', rev], { encoding: 'buffer' });
+  if (!checkout.error && checkout.status === 0) return /** @type {Buffer} */ (/** @type {unknown} */ (checkout.stdout));
+  throwUnlessAbsent(root, rev, checkout, 'git cat-file --filters');
+  return null;
+}
+
+/**
+ * Throw why the git child `r`, which read `rev`, failed, unless `rev` names
+ * no object in `root`: git fails also for an entry that is not there, and only
+ * that failure is an absence.
+ * @param {string} root
+ * @param {string} rev
+ * @param {ReturnType<typeof git>} r
+ * @param {string} what  the command, as the error names it
+ */
+export function throwUnlessAbsent(root, rev, r, what) {
+  if (objectOf(root, rev) !== '') throw new Error(describeExit(r, `${what} ${rev}`));
 }
 
 /** The options of a git child that reads `input` on its stdin. */
