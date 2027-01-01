@@ -39,10 +39,10 @@ const inMs = (/** @type {number} */ ms) => new Date(Date.now() + ms).toISOString
 /**
  * The time from `resets` to the reset of `soon`, and to the reset of `later`, in ms. `soon` is
  * far longer than the start of a wait takes under full-suite load (a git call), and far shorter
- * than `later`.
+ * than `later`: a recheck timer halfway to `later` is far after capacity queries under load too.
  */
 const SOON_MS = 1000;
-const LATER_MS = 5000;
+const LATER_MS = 60_000;
 
 /**
  * A backlog whose agent profiles `soon`, `later` and `never` are replay profiles with no
@@ -304,9 +304,9 @@ test("a failing has_capacity() entry wakes it at the earliest resets_at of the b
       waitForWake({ ...ctx, flowSet: { ...ctx.flowSet, gateRecheckMinutes: minutes } }, { failing, agents }),
     );
   // free has capacity, so its reset counts for nothing; never gives no reset; soon is the earliest,
-  // and later (5 s) is the next. The timer (3 s) comes between them: a wake for later loses to it.
+  // and later (60 s) is the next. The timer (30 s) comes between them: a wake for later loses to it.
   resets(ctx);
-  assert.equal(await wake(CAPACITY, ['free', 'later', 'never', 'soon'], 0.05), 'capacity');
+  assert.equal(await wake(CAPACITY, ['free', 'later', 'never', 'soon'], 0.5), 'capacity');
 
   // resets_at: null adds no timer, and an entry with no has_capacity() call adds none either.
   for (const [failing, agents] of [
