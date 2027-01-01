@@ -322,7 +322,8 @@ function keptGraphTexts(ctx) {
  * - A view holds the lock for a few milliseconds, so a read command that
  *   meets the view of another read command waits about that long. While
  *   another command holds the lock for long, the command waits, and exits 1
- *   after 60 s (`acquireLock`).
+ *   after 60 s (`acquireLock`). The finish of a journal that a killed `bl`
+ *   left, under the lock (`underBacklogLock`), can throw too.
  * - A command that holds the backlog lock keeps it while it waits for a
  *   child process, and a view that the child makes waits for that lock. So a
  *   `backlog.format` command, a git hook and a git filter of the backlog run

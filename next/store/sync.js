@@ -171,7 +171,9 @@ class BacklogLockTimeout extends Error {}
  * of `root`, and give what it returns. When either lock stays taken past its
  * wait, `fn` does not run and the result is `{ state: 'lock-timeout',
  * lockPath, holder }`. For the backlog lock, `acquireLock` has then printed
- * the line that names its holder.
+ * the line that names its holder. The finish of a journal that a killed `bl`
+ * left (`underBacklogLock`) throws for its own failures, a timeout of the main
+ * sync lock in it too.
  * @template T
  * @param {string} root
  * @param {() => T} fn
@@ -239,8 +241,10 @@ function originBrings(root) {
  * checkout is on `main` and `origin/main` brings nothing, it gives `current`
  * with no lock. Else it rebases under the backlog lock and the main sync lock
  * (`pullLocked`), which read the branch and the count again. Gives
- * `no-remote` without a fetch. Never throws for a git failure: each comes
- * back as a state.
+ * `no-remote` without a fetch. Never throws for a git failure of the pull:
+ * each comes back as a state. The finish of a journal that a killed `bl` left,
+ * under the backlog lock (`underBacklogLock`), throws for a git failure of
+ * its follow, or when the main sync lock stays taken past its wait.
  * @param {string} root
  * @returns {Promise<BacklogPull>}
  */

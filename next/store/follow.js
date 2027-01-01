@@ -290,6 +290,9 @@ export async function finishJournal(root, { lockTimeoutMs } = {}) {
  * Run `fn` holding the backlog lock of `root` (`withLock`), after the journal
  * that a killed `bl` left is finished (`finishJournal`). The store and the
  * commands take the backlog lock only through here. `options` are `withLock`'s.
+ * When the finish fails, `fn` does not run and the error is thrown: a git
+ * child of the follow that fails, or a main sync lock that stays taken past
+ * its wait.
  * @template T
  * @param {string} root
  * @param {(handle: import('../lib/kernel-lock.js').LockHandle | undefined) => T | Promise<T>} fn

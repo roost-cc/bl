@@ -50,8 +50,9 @@ import { keptParses } from './parse-cache.js';
  * a record, which reads the item lock of this machine (`readRunState`); the command history
  * (`.bl/history`), which git does not hold; or what a command of a shop predicate reads. A link in
  * the commit gives its text, the path that it names. While another command holds the backlog lock,
- * the view waits, and exits 1 after 60 s (`acquireLock`). A git child that fails is an error that
- * names it (`gitOutput`).
+ * the view waits, and exits 1 after 60 s (`acquireLock`). The finish of a journal that a killed
+ * `bl` left, under the lock (`underBacklogLock`), can throw too. A git child that fails is an error
+ * that names it (`gitOutput`).
  *
  * @template {StoreContext} C
  * @param {C} ctx
