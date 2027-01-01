@@ -11,7 +11,7 @@ import { fileURLToPath } from 'url';
 import { checkValue } from '../config/check.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
-import { createItems, setGraph } from '../test/helpers/engine-backlog.js';
+import { copies, createItems, setGraph } from '../test/helpers/engine-backlog.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { blNextEnv, blNextOn, utopBacklog } from '../test/helpers/utop-backlog.js';
 import { VALIDATE_RECORD_SCHEMA } from './validate-record.js';
@@ -43,7 +43,7 @@ async function blValidate(ctx, argv = [], bin = WITH_UTOP_STEPS) {
  * A uTop backlog that passes every check: the features F-1 (open) and F-2 (closed), the
  * stories S-1 and S-2, S-1 in F-1, and S-3, whose `created` entry names S-2.
  */
-async function backlog() {
+async function buildBacklog() {
   const ctx = utopBacklog();
   await createItems(ctx, [
     { type: 'feature', state: { status: 'in_progress', run: 'idle' } },
@@ -57,6 +57,9 @@ async function backlog() {
   await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } });
   return ctx;
 }
+
+/** A copy of its own of the backlog of `buildBacklog`, which the file builds once. */
+const backlog = copies(buildBacklog);
 
 /** Write `text` to the backlog file `path` by hand, as a direct edit does. */
 const edit = (ctx, path, text) => writeFileSync(join(ctx.backlogDir, path), text);

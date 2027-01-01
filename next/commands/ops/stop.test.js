@@ -10,18 +10,22 @@ import { readRunState } from '../../engine/run-state.js';
 import { itemHolder } from '../../lib/lock.js';
 import { readState } from '../../store/item-json.js';
 import { itemDir } from '../../store/items.js';
-import { createItems, definedSteps, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { copies, createItems, definedSteps, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { startFlowChild } from '../../test/helpers/flow-child-run.js';
 import { git } from '../../test/helpers/git.js';
 import { waitUntil } from '../../test/helpers/wait-until.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
 
-/** A backlog with the uTop flow set, no step gates and a `stop` line. */
-const backlog = () =>
+/**
+ * A backlog with the uTop flow set, no step gates and a `stop` line: a copy of its own of the one
+ * build of the file.
+ */
+const backlog = copies(() =>
   engineBacklog({ 'defined-steps.yaml': definedSteps() }, 'repos: {}\n', undefined, {
     'config/commands.yaml': 'stop: { op: stop, help: end the process that holds an item }\n',
-  });
+  }),
+);
 
 /** Make one story with `state`, and give its id. */
 const story = async (ctx, state) => (await createItems(ctx, [{ type: 'story', state }]))[0];

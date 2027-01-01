@@ -16,7 +16,7 @@ import { ATTRIBUTES } from '../../store/item-json.js';
 import { itemDir } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { typeDirReads, typeDirs } from '../../test/helpers/dir-reads.js';
-import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
 import { git } from '../../test/helpers/git.js';
 import { holdLock } from '../../test/helpers/hold-lock.js';
 import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
@@ -31,7 +31,7 @@ const DONE = { status: 'done', run: 'idle' };
  * T-1 under S-1, which is under F-1; and T-2, done. `backlogYaml` ends `backlog.yaml`, after its
  * graphs list.
  */
-async function backlog(backlogYaml = 'repos: {}\n') {
+async function buildBacklog(backlogYaml = 'repos: {}\n') {
   const ctx = engineBacklog({}, backlogYaml, undefined, {
     'config/commands.yaml': 'list: { op: list, help: list the items }\n',
   });
@@ -46,6 +46,9 @@ async function backlog(backlogYaml = 'repos: {}\n') {
   await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' }, 'T-1': { parent: 'S-1' } });
   return ctx;
 }
+
+/** A copy of its own of the default backlog of `buildBacklog`, which the file builds once. */
+const backlog = copies(() => buildBacklog());
 
 /** Run `bl-next list <argv>` through `dispatch`, and give the ids of its records. */
 const ids = async (ctx, argv) => (await records(ctx, argv)).map((record) => record.item_id);
@@ -144,7 +147,7 @@ const GATED = { status: 'implemented', run: 'gated: done', held: { box: 'close',
  * and a dependency entry on T-1; S-2 gated before a box of the self_check subflow, whose entry
  * gate fails; S-3 idle; and the step gate `stepGate` on that box.
  */
-async function gatedBacklog(stepGate = 'true') {
+async function buildGated(stepGate = 'true') {
   const gates = `step_gates:\n  self_check: ['false']\n  test_unit: ['${stepGate}']\n`;
   const ctx = engineBacklog({ 'gates.yaml': gates }, 'repos: {}\n', undefined, {
     'config/commands.yaml': 'list: { op: list, help: list the items }\n',
@@ -160,6 +163,9 @@ async function gatedBacklog(stepGate = 'true') {
   return ctx;
 }
 
+/** A copy of its own of the backlog of `buildGated` with its default step gate, which the file builds once. */
+const gatedBacklog = copies(() => buildGated());
+
 test("bl-next list gives a gated item the failing entries of its status gate, a dependency entry's included", async () => {
   const ctx = await gatedBacklog();
   const [gated] = await records(ctx, ['--id', 'S-1']);
@@ -172,7 +178,7 @@ test("bl-next list gives a gated item the failing entries of its status gate, a 
 });
 
 test('bl-next list gives a gated before item the failing entries of its step gate with every entry gate', async () => {
-  const ctx = await gatedBacklog('1 == 2');
+  const ctx = await buildGated('1 == 2');
   const [before] = await records(ctx, ['--id', 'S-2']);
   assert.deepEqual(before.gates, [
     { entry: 'false', text: 'false' },
@@ -189,7 +195,7 @@ test('bl-next list gives every other record gates: [], and with --no-gate-check 
     ['S-3', 'T-1'],
   );
   // A step gate that throws shows that --no-gate-check evaluates no gate.
-  const throwing = await gatedBacklog('attributes.owner == "bl"');
+  const throwing = await buildGated('attributes.owner == "bl"');
   const unchecked = await records(throwing, ['--no-gate-check']);
   assert.deepEqual(
     unchecked.map((record) => record.item_id),
@@ -292,7 +298,7 @@ test('bl-next list --where with an absent key, or a value that is not a bool, na
 });
 
 test('bl-next list --sort rank --sort id_number orders by rank with null last, then id_number, then the default order', async () => {
-  const ctx = await backlog(WITH_RANK);
+  const ctx = await buildBacklog(WITH_RANK);
   await setGraph(ctx, 'rank', ['S-5', 'F-1', 'S-3']);
   assert.deepEqual(await ids(ctx, ['--sort', 'rank', '--sort', 'id_number']), [
     ...['S-5', 'F-1', 'S-3'],
@@ -379,12 +385,12 @@ const TREES = {
   'F-1': { done: [{ 'F-1': 'true' }] },
 };
 
-/** The backlog of `backlog` with the dependency graph `TREES`. */
-async function treeBacklog() {
+/** A copy of its own of the backlog of `backlog` with the dependency graph `TREES`, which the file builds once. */
+const treeBacklog = copies(async () => {
   const ctx = await backlog();
   await setGraph(ctx, 'dependency', TREES);
   return ctx;
-}
+});
 
 /** Run `bl-next list <argv>`, and give each record as `<id>@<depth>`. */
 const tree = async (ctx, argv) => (await records(ctx, argv)).map((record) => `${record.item_id}@${record.depth}`);

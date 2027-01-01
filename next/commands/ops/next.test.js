@@ -16,7 +16,7 @@ import { ATTRIBUTES, STATE } from '../../store/item-json.js';
 import { itemDir } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { afterFirstRead, typeDirReads, typeDirs } from '../../test/helpers/dir-reads.js';
-import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
 import { holdLock } from '../../test/helpers/hold-lock.js';
 import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
 import { dispatch } from '../dispatch.js';
@@ -26,14 +26,19 @@ const OPEN = { status: 'draft', run: 'idle' };
 const DONE = { status: 'done', run: 'idle' };
 const NOT_DONE = 'status == "done"';
 
+/** A copy of its own of a backlog with a `next` line and a rank graph, which the file builds once. */
+const empty = copies(() =>
+  engineBacklog({}, WITH_RANK, undefined, {
+    'config/commands.yaml': 'next: { op: next, help: the next unit }\n',
+  }),
+);
+
 /**
- * A backlog with a `next` line, a rank graph and the items of `specs`, made in one write.
+ * A copy of the backlog of `empty` with the items of `specs`, made in one write.
  * @param {Array<{ type: string, state: Record<string, unknown> }>} specs
  */
 async function backlog(specs) {
-  const ctx = engineBacklog({}, WITH_RANK, undefined, {
-    'config/commands.yaml': 'next: { op: next, help: the next unit }\n',
-  });
+  const ctx = empty();
   await createItems(ctx, specs);
   return ctx;
 }
@@ -75,8 +80,14 @@ const withFeatures = (/** @type {Array<{ type: string, state: Record<string, unk
   ...specs,
 ];
 
+/** A copy of its own of the backlog of `backlog` with two features and six stories, built once. */
+const sixInUnits = copies(() => backlog(withFeatures(stories(6))));
+
+/** A copy of its own of the backlog of `backlog` with two stories, built once. */
+const twoStories = copies(() => backlog(stories(2)));
+
 test('bl-next next skips a ranked unit with waits for: its blockers once each in entry order, and never gives the blockers', async () => {
-  const ctx = await backlog(withFeatures(stories(6)));
+  const ctx = await sixInUnits();
   await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-2' } });
   // F-1 waits for S-4 and S-3 under two statuses, and S-1 below it for S-2, an item of F-2's unit.
   await setGraph(ctx, 'dependency', {
@@ -152,7 +163,7 @@ test('bl-next next gives the open units that the rank chain does not hold after 
 });
 
 test('bl-next next --after goes through the units that waited for the item or an item below it; the answer has after', async () => {
-  const ctx = await backlog(withFeatures(stories(6)));
+  const ctx = await sixInUnits();
   await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' }, 'S-6': { unit: 'F-1' } });
   // S-2 waits for F-1, S-3 for S-1 below F-1, S-6 (in F-1's own unit) for F-1; S-4 waits for F-1
   // with an entry that is true; S-5 and F-2 have no edge.
@@ -219,7 +230,7 @@ test('bl-next next, to find the open units, builds no record of a closed item or
 });
 
 test('bl-next next gives no unit that another session closes between the check of the open units and the build of its record', async (t) => {
-  const ctx = await backlog(stories(2));
+  const ctx = await twoStories();
   await setGraph(ctx, 'rank', ['S-1', 'S-2']);
   // The check reads S-1's state.json as open. Then the file is as the store write of a close leaves it.
   const state = join(ctx.backlogDir, itemDir(ctx, 'S-1').path, STATE);
@@ -228,7 +239,7 @@ test('bl-next next gives no unit that another session closes between the check o
 });
 
 test('bl-next next gives the read error of a graph file that it needs, after the check of the --after id', async () => {
-  const ctx = await backlog(stories(2));
+  const ctx = await twoStories();
   // A directory in the place of the rank graph's file: no read of it succeeds.
   mkdirSync(join(ctx.backlogDir, graph(ctx, 'rank').path), { recursive: true });
   await assert.rejects(picks(ctx), { code: 'EISDIR' });
@@ -236,7 +247,7 @@ test('bl-next next gives the read error of a graph file that it needs, after the
 });
 
 test('bl-next next gives the error of an --after text that is no item id with no wait for the backlog lock, while another process holds it', async () => {
-  const ctx = await backlog(stories(2));
+  const ctx = await twoStories();
   const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));
   try {
     await assert.rejects(picks(ctx, ['--after', 'nonsense']), {
@@ -248,7 +259,7 @@ test('bl-next next gives the error of an --after text that is no item id with no
 });
 
 test('bl-next next gives no error for an item that another session creates after it read the directories', async () => {
-  const ctx = await backlog(stories(2));
+  const ctx = await twoStories();
   await setGraph(ctx, 'rank', ['S-1', 'S-2']);
   // A listing view, as `bl next` has made it when the store write of another session lands.
   const view = await listingView(ctx);

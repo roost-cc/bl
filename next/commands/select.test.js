@@ -20,7 +20,7 @@ import {
   typeDirReads,
   typeDirs,
 } from '../test/helpers/dir-reads.js';
-import { createItems, engineBacklog, setGraph, WITH_RANK } from '../test/helpers/engine-backlog.js';
+import { WITH_RANK, copies, createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { git } from '../test/helpers/git.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
@@ -32,7 +32,7 @@ const OPEN = { status: 'draft', run: 'idle' };
 const DONE = { status: 'done', run: 'idle' };
 
 /** A backlog with the open story S-1, the done story S-2 and the open task T-1. */
-async function backlog() {
+async function buildBacklog() {
   const ctx = engineBacklog();
   await createItems(ctx, [{ type: 'task', state: OPEN }]);
   await createItems(ctx, [
@@ -41,6 +41,9 @@ async function backlog() {
   ]);
   return ctx;
 }
+
+/** A copy of its own of the backlog of `buildBacklog`, which the file builds once. */
+const backlog = copies(buildBacklog);
 
 test('selectRecords with gates: true gives each record gates before --where runs; with gates: false none', async () => {
   const ctx = await backlog();
@@ -81,8 +84,9 @@ test('--where reads the record of another item with item(<id>), and an id that n
 });
 
 test('selectTimelines gives the selected items, closed ones included, with their logs and status timelines, from one git log', async (t) => {
+  // A build of its own: its commits have the date before the flow commit's.
   const ctx = await withEnv({ GIT_COMMITTER_DATE: '2026-03-01T09:00:00Z' }, async () => {
-    const made = await backlog();
+    const made = await buildBacklog();
     await createItems(made, [
       { type: 'feature', state: OPEN },
       { type: 'story', state: OPEN },
@@ -306,12 +310,7 @@ test('selectRecords gives no record that fails the closed filter or --grep, when
 
 test('selectRecords, list and next give the gates of one state of the backlog when a store write of another session commits while they run: the selection runs again', async (t) => {
   const GATED = { status: 'in_review', run: 'gated before: deliver/self_check/test_unit' };
-  // Each caller that takes its view through the run again, with the step gate graph_valid() at S-1.
-  for (const [name, run] of /** @type {Array<[string, (ctx: any) => Promise<any>]>} */ ([
-    ['selectRecords', (ctx) => selectRecords(ctx, { ids: ['S-1'], gates: true })],
-    ['list', (ctx) => list.run({ id: ['S-1'] }, ctx)],
-    ['next', (ctx) => next.run({}, ctx)],
-  ])) {
+  const gated = copies(async () => {
     const ctx = engineBacklog({ 'gates.yaml': "step_gates:\n  test_unit: ['graph_valid()']\n" }, WITH_RANK);
     await createItems(ctx, [
       { type: 'feature', state: OPEN },
@@ -320,6 +319,15 @@ test('selectRecords, list and next give the gates of one state of the backlog wh
     ]);
     await setGraph(ctx, 'containment', { 'S-2': { unit: 'F-1' } });
     await setGraph(ctx, 'rank', ['S-1', 'F-1']);
+    return ctx;
+  });
+  // Each caller that takes its view through the run again, with the step gate graph_valid() at S-1.
+  for (const [name, run] of /** @type {Array<[string, (ctx: any) => Promise<any>]>} */ ([
+    ['selectRecords', (ctx) => selectRecords(ctx, { ids: ['S-1'], gates: true })],
+    ['list', (ctx) => list.run({ id: ['S-1'] }, ctx)],
+    ['next', (ctx) => next.run({}, ctx)],
+  ])) {
+    const ctx = await gated();
     const show = async () =>
       (await run(ctx)).map((/** @type {any} */ { item_id, gates, skipped }) => ({ item_id, gates, skipped }));
     const before = await show();

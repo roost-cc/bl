@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'fs';
 import { delimiter, join } from 'path';
-import { createItems } from '../../test/helpers/engine-backlog.js';
+import { copies, createItems } from '../../test/helpers/engine-backlog.js';
 import { fakeAgentPath } from '../../test/helpers/fake-agent.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
 import { blNextOn, utopBacklog } from '../../test/helpers/utop-backlog.js';
@@ -24,10 +24,16 @@ function fakeEditor(name = 'editor') {
   return { dir, path, cwd: () => readFileSync(join(dir, 'cwd'), 'utf8').trim() };
 }
 
-/** A uTop backlog with an `edit` line in `commands.yaml`, and the draft story S-1. */
-async function backlog() {
+/** A uTop backlog with an `edit` line in `commands.yaml`, and the draft story S-1, built once. */
+const story = copies(async () => {
   const ctx = utopBacklog({ commands: 'edit: { op: edit, help: edit an item }\n' });
   await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  return ctx;
+});
+
+/** A copy of its own of the backlog of `story`, and the path of the index.md of S-1 in it. */
+async function backlog() {
+  const ctx = await story();
   return { ctx, document: join(ctx.backlogDir, /** @type {any} */ (itemDir(ctx, 'S-1')).path, DOCUMENT) };
 }
 

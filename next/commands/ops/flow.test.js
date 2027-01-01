@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from 'yaml';
 import { checkValue } from '../../config/check.js';
-import { engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { copies, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { UTOP } from '../../test/helpers/flow-fixture.js';
 import { blNextOn, utopBacklog } from '../../test/helpers/utop-backlog.js';
 import { dispatch } from '../dispatch.js';
@@ -22,6 +22,9 @@ flow-chart: { op: flow, help: the flow of an item type as a Mermaid chart }
 const VIEWS = `flow-chart:
   records_template: "flowchart TD\\n{{#records}}{{#box}}  {{flow}}_{{box}}[{{box}}]\\n{{/box}}{{/records}}{{#records}}{{#arrows}}  {{flow}}_{{box}} -->|{{outcome}}{{#status}} {{status}}{{/status}}| {{#next}}{{flow}}_{{next}}{{/next}}{{#stop}}{{flow}}_stop{{/stop}}{{#return}}{{flow}}_return_{{return}}{{/return}}\\n{{/arrows}}{{/records}}"
 `;
+
+/** A uTop backlog with the lines `COMMANDS` and the views `VIEWS`: a copy of its own of the one build of the file. */
+const backlog = copies(() => utopBacklog({ commands: COMMANDS, files: { 'config/views.yaml': VIEWS } }));
 
 /** Every flow, subflow and defined step of the uTop flow set, as the configuration writes them. */
 const CONFIG = Object.values(UTOP).reduce((all, text) => {
@@ -38,7 +41,7 @@ const printed = async (/** @type {any} */ ctx, /** @type {string[]} */ argv) => 
 };
 
 test('bl-next flow story --json gives the entries, the boxes in configuration order, then each subflow it reaches, depth-first and once, each with type story', async () => {
-  const ctx = utopBacklog({ commands: COMMANDS, files: { 'config/views.yaml': VIEWS } });
+  const ctx = backlog();
   const records = (await printed(ctx, ['flow', 'story', '--json']))
     .trimEnd()
     .split('\n')
@@ -140,7 +143,7 @@ test('bl-next flow with no type gives the records of every type in flow-set orde
 });
 
 test('a flow-chart line with a records_template view prints a Mermaid flowchart: one node per box, one edge per arrow', async () => {
-  const ctx = utopBacklog({ commands: COMMANDS, files: { 'config/views.yaml': VIEWS } });
+  const ctx = backlog();
   assert.equal(
     await printed(ctx, ['flow-chart', 'task']),
     [

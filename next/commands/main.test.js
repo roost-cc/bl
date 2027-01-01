@@ -19,7 +19,7 @@ import {
   TEMPLATES_PATH,
   withRequiredKeys,
 } from '../test/helpers/config-fixture.js';
-import { createItems } from '../test/helpers/engine-backlog.js';
+import { copies, createItems } from '../test/helpers/engine-backlog.js';
 import { fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { fakeTmux, renamedTitles } from '../test/helpers/fake-tmux.js';
 import { git } from '../test/helpers/git.js';
@@ -96,8 +96,11 @@ const WITH_UTOP_STEPS = fileURLToPath(new URL('../test/helpers/bl-next-utop-step
 /** A fake claude and codex on the PATH, which the start check needs for the uTop profiles claude and codex. */
 const UTOP_AGENTS = { PATH: fakeAgentPath('claude', 'codex') };
 
+/** A copy of its own of a `utopBacklog()`, which the file builds once. */
+const backlog = copies(() => utopBacklog());
+
 test('bl-next run <id> --json on a refined uTop story with fake steps starts at prepare, streams each log and usage entry with item_id as JSON Lines, and stops', async () => {
-  const ctx = utopBacklog();
+  const ctx = backlog();
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'refined', run: 'idle' } }]);
   const { status, stdout, stderr } = await blNextIn(dirname(ctx.backlogDir), {
     bin: WITH_UTOP_STEPS,
@@ -137,7 +140,7 @@ test('bl-next run <id> --json on a refined uTop story with fake steps starts at 
 });
 
 test('bl-next run <id> on a story whose status the entry does not start from exits 1 with the reason, and commits nothing', async () => {
-  const ctx = utopBacklog();
+  const ctx = backlog();
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
   const base = git(ctx.backlogDir, 'rev-parse', 'HEAD');
   const { status, stdout, stderr } = await blNextIn(dirname(ctx.backlogDir), {
@@ -156,7 +159,7 @@ test('bl-next run <id> on a story whose status the entry does not start from exi
 // ---------------------------------------------------------------------------
 
 test('bl-next run <id> records its git add and git update-ref in the command history, and no git read', async () => {
-  const ctx = utopBacklog();
+  const ctx = backlog();
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'refined', run: 'idle' } }]);
   const { status, stderr } = await blNextIn(dirname(ctx.backlogDir), {
     bin: WITH_UTOP_STEPS,

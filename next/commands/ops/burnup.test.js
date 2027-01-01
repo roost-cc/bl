@@ -14,7 +14,7 @@ import { storeWrite } from '../../store/write.js';
 import { cacheFile } from '../../test/helpers/commit-cache.js';
 import { itemStatusLines } from '../../test/helpers/config-fixture.js';
 import { gitChildren, reportChildren, typeDirReads } from '../../test/helpers/dir-reads.js';
-import { createItems, engineBacklog, setGraph, withItemDefinition } from '../../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog, setGraph, withItemDefinition } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { commitFile, git } from '../../test/helpers/git.js';
 import { dispatch } from '../dispatch.js';
@@ -57,15 +57,20 @@ const setStatus = (
     }),
   );
 
+/** A copy of its own of a backlog with `FILES` and no item, which the file builds once. */
+const bare = copies(() => engineBacklog({}, undefined, undefined, FILES));
+
 /**
- * A backlog over three days, each story with `attributes.points`:
+ * A copy of its own of a backlog over three days, each story with `attributes.points`:
  *
  * - 2026-03-01: S-1 (1 point), S-2 (2) and S-3 (4) made in draft; F-1 made, with S-1 and S-2 under it.
  * - 2026-03-02: a flow commit, with no log entry, sets S-1 to in_review; S-2 is forced to done.
  * - 2026-03-04: S-1 is forced to done.
+ *
+ * The file builds it once.
  */
-async function backlog() {
-  const ctx = engineBacklog({}, undefined, undefined, FILES);
+const backlog = copies(async () => {
+  const ctx = bare();
   await at('2026-03-01T09:00:00Z', async () => {
     await createItems(ctx, [
       { type: 'story', state: DRAFT },
@@ -82,7 +87,7 @@ async function backlog() {
   await setStatus(ctx, 'S-2', 'done', '2026-03-02T08:00:00Z');
   await setStatus(ctx, 'S-1', 'done', '2026-03-04T00:00:00Z');
   return ctx;
-}
+});
 
 /** The records of `bl-next burnup <argv>` on `ctx`. */
 async function burnup(ctx, /** @type {string[]} */ argv) {
@@ -138,13 +143,21 @@ test('bl-next burnup --since leaves out the earlier days, and the first kept day
 });
 
 test("bl-next burnup's days and its --since are dates in the backlog's time_zone", async () => {
-  /** The records of one story made on 2026-12-06 and set to done at 2026-12-08T03:00:00Z, in `zone`. */
-  const records = async (/** @type {string} */ zone, /** @type {string[]} */ argv = []) => {
+  /** A backlog in `zone` with one story made on 2026-12-06 and set to done at 2026-12-08T03:00:00Z. */
+  const build = async (/** @type {string} */ zone) => {
     const ctx = engineBacklog({}, `repos: {}\ntime_zone: ${zone}\n`, undefined, FILES);
     await at('2026-12-06T12:00:00Z', () => createItems(ctx, [{ type: 'story', state: DRAFT }]));
     await setStatus(ctx, 'S-1', 'done', '2026-12-08T03:00:00Z');
-    return burnup(ctx, ['--measure', '1', ...argv]);
+    return ctx;
   };
+  /** One build of each zone, and a copy of its own for each call. */
+  const zones = {
+    'America/New_York': copies(() => build('America/New_York')),
+    UTC: copies(() => build('UTC')),
+  };
+  /** The records of the story of `build` in `zone`. */
+  const records = async (/** @type {'America/New_York' | 'UTC'} */ zone, /** @type {string[]} */ argv = []) =>
+    burnup(await zones[zone](), ['--measure', '1', ...argv]);
   const made = { date: '2026-12-06', by_status: { draft: 1 } };
   assert.deepEqual(await records('America/New_York'), [made, { date: '2026-12-07', by_status: { done: 1 } }]);
   assert.deepEqual(await records('UTC'), [made, { date: '2026-12-08', by_status: { done: 1 } }]);
@@ -183,7 +196,7 @@ test('burnup sums status names that match object properties', async () => {
   // the records and in the `--json` output. The story definition gives it as a status, past the load's
   // check of a status name, so that the store write takes it.
   const status = '__proto__';
-  const ctx = withItemDefinition(engineBacklog({}, undefined, undefined, FILES), 'story', (story) => ({
+  const ctx = withItemDefinition(bare(), 'story', (story) => ({
     ...story,
     statuses: { ...story.statuses, open: [...story.statuses.open, status] },
   }));
@@ -258,7 +271,7 @@ test('bl-next burnup reads no dir of a type on disk, holds the backlog lock only
 });
 
 test('bl-next burnup and the commits of an item after a merge of two statuses in one second give the same daily totals and the same order from the commit cache as after its removal', async () => {
-  const ctx = engineBacklog({}, undefined, undefined, FILES);
+  const ctx = bare();
   await at('2030-01-31T10:00:00Z', () => createItems(ctx, [{ type: 'story', state: DRAFT }]));
   const path = `${existingItem(ctx, 'S-1').path}/state.json`;
   const state = (/** @type {string} */ status) => `${JSON.stringify({ status, run: 'idle' })}\n`;

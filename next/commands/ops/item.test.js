@@ -12,7 +12,7 @@ import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
 import { itemDir } from '../../store/items.js';
 import { itemStatusLines } from '../../test/helpers/config-fixture.js';
-import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { fakeAgentPath } from '../../test/helpers/fake-agent.js';
 import { git } from '../../test/helpers/git.js';
 import { spawnToFiles } from '../../test/helpers/spawn-files.js';
@@ -34,8 +34,11 @@ ${itemStatusLines('story')}sections:
 
 const COMMANDS = 'item: { op: item, help: read and write the sections of an item }\n';
 
-/** A backlog whose stories have the sections of `STORY`, with S-1 and S-2 open and S-3 done. */
-async function backlog() {
+/**
+ * A copy of its own of a backlog whose stories have the sections of `STORY`, with S-1 and S-2 open
+ * and S-3 done, which the file builds once.
+ */
+const backlog = copies(async () => {
   const ctx = engineBacklog({}, 'repos: {}\n', undefined, {
     'config/items/story.yaml': STORY,
     'config/commands.yaml': COMMANDS,
@@ -46,7 +49,7 @@ async function backlog() {
     { type: 'story', state: DONE },
   ]);
   return ctx;
-}
+});
 
 /**
  * Run `bl-next item <argv>` through `dispatch`, with `stdin` as its standard input, and give its
@@ -255,13 +258,22 @@ test('item_get_raw_checks_checkbox_number: get <N> gives one text or one error, 
   await assert.rejects(item(ctx, ['uncheck', 'S-2', 'Notes', '1']), { message: /^no checkbox 1 in section "Notes"/ });
 });
 
-test('item_get_raw_preserves_content_range_on_stdout: each read prints its record text, its newlines at the end too', async () => {
+/**
+ * A copy of its own of a backlog whose stories have the sections of `STORY`, with the view
+ * `{{text}}` for `item` and the open story S-1, which the file builds once.
+ */
+const textView = copies(async () => {
   const ctx = engineBacklog({}, 'repos: {}\n', undefined, {
     'config/items/story.yaml': STORY,
     'config/commands.yaml': COMMANDS,
     'config/views.yaml': 'item: { template: "{{text}}" }\n',
   });
   await createItems(ctx, [{ type: 'story', state: OPEN }]);
+  return ctx;
+});
+
+test('item_get_raw_preserves_content_range_on_stdout: each read prints its record text, its newlines at the end too', async () => {
+  const ctx = await textView();
   const context = { ...ctx, ops: OPS };
   const path = join(ctx.backlogDir, itemDir(ctx, 'S-1').path, 'index.md');
   for (const [label, document, raw] of [
@@ -331,12 +343,7 @@ test('item_get_raw_preserves_newlines_with_crlf_template: the line endings at th
 });
 
 test('item_get_number_preserves_trailing_spaces: get <N> gives the line as the file holds it, on stdout too', async () => {
-  const ctx = engineBacklog({}, 'repos: {}\n', undefined, {
-    'config/items/story.yaml': STORY,
-    'config/commands.yaml': COMMANDS,
-    'config/views.yaml': 'item: { template: "{{text}}" }\n',
-  });
-  await createItems(ctx, [{ type: 'story', state: OPEN }]);
+  const ctx = await textView();
   const context = { ...ctx, ops: OPS };
   const path = join(ctx.backlogDir, itemDir(ctx, 'S-1').path, 'index.md');
   // A Markdown hard break (two spaces), a tab, a CRLF line ending, and a last line with no newline.

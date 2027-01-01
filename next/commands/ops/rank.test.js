@@ -9,7 +9,7 @@ import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { graphOfEngine } from '../../store/graphs.js';
 import { itemDir } from '../../store/items.js';
-import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
+import { contextCopies, createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
 import { commitFile, git, pushedToOrigin, withOrigin } from '../../test/helpers/git.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
@@ -20,7 +20,7 @@ const OPEN = { status: 'draft', run: 'idle' };
  * A backlog with a `rank` line, a rank graph (unless `withRank` is false), three open features
  * ranked F-1, F-2, F-3.
  */
-async function backlog(withRank = true) {
+async function buildBacklog(withRank = true) {
   const ctx = engineBacklog({}, withRank ? WITH_RANK : undefined, undefined, {
     'config/commands.yaml': 'rank: { op: rank, help: move a unit in the rank chain }\n',
   });
@@ -33,6 +33,9 @@ async function backlog(withRank = true) {
   if (withRank) await setGraph(ctx, 'rank', ['F-1', 'F-2', 'F-3']);
   return { ctx };
 }
+
+/** A copy of its own of the ranked backlog of `buildBacklog`, which the file builds once. */
+const backlog = contextCopies(() => buildBacklog());
 
 /** Run `bl-next rank <argv>` through `dispatch`, and give its records, one for each id. */
 const ranks = async (/** @type {any} */ ctx, /** @type {string[]} */ ...argv) =>
@@ -243,7 +246,7 @@ test('bl-next rank with an id after the value of --after is a usage error, and c
 });
 
 test('bl-next rank in a backlog with no graph of the engine rank says so', async () => {
-  const { ctx } = await backlog(false);
+  const { ctx } = await buildBacklog(false);
   const base = head(ctx);
   await assert.rejects(rank(ctx, 'F-1', '--top'), {
     message: 'bl rank needs the graph of the engine rank, and backlog.yaml gives none',

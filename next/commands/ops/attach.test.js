@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
-import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { git } from '../../test/helpers/git.js';
 import { candidates } from '../complete.js';
 import { dispatch } from '../dispatch.js';
@@ -14,7 +14,7 @@ import { OPS } from './index.js';
  * A backlog with `attach` and `detach` lines in `commands.yaml`, features F-1 and F-2, a draft
  * story S-1 and a started story S-2 (`in_progress`).
  */
-async function backlog() {
+async function buildBacklog() {
   const ctx = {
     ...engineBacklog({}, 'repos: {}\n', undefined, {
       'config/commands.yaml': [
@@ -34,6 +34,9 @@ async function backlog() {
   ]);
   return ctx;
 }
+
+/** A copy of its own of the backlog of `buildBacklog`, which the file builds once. */
+const backlog = copies(buildBacklog);
 
 /** Run `bl-next <argv>` through `dispatch`, and give its record. */
 const run = async (ctx, ...argv) => /** @type {any} */ (await dispatch(argv, ctx)).result;

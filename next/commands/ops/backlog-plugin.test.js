@@ -10,7 +10,7 @@ import { setTimeout as delay } from 'timers/promises';
 import { fileURLToPath } from 'url';
 import { checkValue } from '../../config/check.js';
 import { LOCK_FILE } from '../../lib/lock.js';
-import { createItems } from '../../test/helpers/engine-backlog.js';
+import { contextCopies, createItems } from '../../test/helpers/engine-backlog.js';
 import { holdLock } from '../../test/helpers/hold-lock.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
 import { blNextOn, utopBacklog } from '../../test/helpers/utop-backlog.js';
@@ -39,6 +39,9 @@ async function backlog({ format = 'none', lint = 'none' }) {
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
   return { ctx, id };
 }
+
+/** The `backlog` whose format stage appends `formatted`, which the file builds once: a copy of its own for each call. */
+const formatting = contextCopies(() => backlog({ format: `'printf "formatted\\n" >> {{path}}'` }));
 
 /**
  * A command that appends `<path> held|free` to a new log file, by whether a process holds the
@@ -142,7 +145,7 @@ test('bl-next lint with a command that is not found prints every record, then ex
 });
 
 test('bl-next format leaves a file that a link in the backlog points to outside it as it is', async () => {
-  const { ctx } = await backlog({ format: `'printf "formatted\\n" >> {{path}}'` });
+  const { ctx } = await formatting();
   const outside = join(mkTempDir('backlog-plugin-outside-'), 'external.md');
   writeFileSync(outside, '# external\n');
   symlinkSync(outside, join(ctx.backlogDir, 'docs/link.md'));
@@ -154,7 +157,7 @@ test('bl-next format leaves a file that a link in the backlog points to outside 
 });
 
 test('backlog_plugin_format_lists_files_after_lock', async () => {
-  const { ctx } = await backlog({ format: `'printf "formatted\\n" >> {{path}}'` });
+  const { ctx } = await formatting();
   const outside = join(mkTempDir('backlog-plugin-outside-'), 'external.md');
   writeFileSync(outside, '# external\n');
   const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));

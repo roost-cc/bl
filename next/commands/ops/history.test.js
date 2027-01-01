@@ -17,7 +17,7 @@ import { commandLines, historyLineFaults, itemCommands, itemHistory, itemLogs } 
 import { existingItem } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { gitChildren, replaceBuiltin } from '../../test/helpers/dir-reads.js';
-import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { commitFile } from '../../test/helpers/git.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
@@ -27,11 +27,11 @@ import { OPS } from './index.js';
 const COMMANDS = { 'config/commands.yaml': "history: { op: history, help: Show an item's history }\n" };
 
 /**
- * A backlog with the stories S-1 and S-2; S-2 has a force entry in its log after created. The
+ * A copy of its own of a backlog with the stories S-1 and S-2; S-2 has a force entry in its log after created. The
  * force write runs with the recorder on, so S-2 has its git add and git commit in the command
- * history, and S-1 has no line.
+ * history, and S-1 has no line. The file builds it once.
  */
-async function backlog() {
+const backlog = copies(async () => {
   const ctx = engineBacklog({}, undefined, undefined, COMMANDS);
   await createItems(ctx, [
     { type: 'story', state: { status: 'draft', run: 'idle' } },
@@ -53,7 +53,7 @@ async function backlog() {
     }),
   );
   return ctx;
-}
+});
 
 /** The records of `bl-next history <argv>` on `ctx`. */
 async function history(ctx, /** @type {string[]} */ argv) {

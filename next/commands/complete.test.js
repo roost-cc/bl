@@ -14,7 +14,7 @@ import { pathToFileURL } from 'url';
 import { BL_COMPLETE } from '../test/helpers/bl-complete.js';
 import { fixture, TEMPLATES, TEMPLATES_PATH } from '../test/helpers/config-fixture.js';
 import { perType } from '../test/helpers/configured-op.js';
-import { createItems } from '../test/helpers/engine-backlog.js';
+import { copies, createItems } from '../test/helpers/engine-backlog.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { markRow, withConnection } from '../test/helpers/parse-cache.js';
@@ -36,7 +36,7 @@ run: { entry: run, help: run an item }
 `;
 
 /** A uTop backlog with the lines `COMMANDS`, an open story and a closed one. */
-async function backlog() {
+async function buildBacklog() {
   const ctx = utopBacklog({ commands: COMMANDS });
   await createItems(ctx, [
     { type: 'story', state: { status: 'draft', run: 'idle' } },
@@ -45,6 +45,9 @@ async function backlog() {
   ]);
   return { ...ctx, ops: OPS };
 }
+
+/** A copy of its own of the backlog of `buildBacklog`, which the file builds once. */
+const backlog = copies(buildBacklog);
 
 /** The words of the candidates of `line`: its last word is the current word. */
 const wordsAt = (/** @type {any} */ ctx, /** @type {string[]} */ line) =>

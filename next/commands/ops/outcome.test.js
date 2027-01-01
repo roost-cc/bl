@@ -8,7 +8,7 @@ import { holderOf } from '../../lib/kernel-lock.js';
 import { itemLockPath } from '../../lib/lock.js';
 import { itemDir } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
-import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { assertPushHoldsNoBacklogLock } from '../../test/helpers/fake-ssh.js';
 import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
 import { git, withOrigin } from '../../test/helpers/git.js';
@@ -20,11 +20,15 @@ import { dispatch } from '../dispatch.js';
 import { writeOutput } from '../output.js';
 import { OPS } from './index.js';
 
-/** A backlog with the uTop flow set and an `outcome` line in `commands.yaml` that names the op. */
-const backlog = () =>
+/**
+ * A copy of its own of a backlog with the uTop flow set and an `outcome` line in `commands.yaml`
+ * that names the op, which the file builds once.
+ */
+const backlog = copies(() =>
   engineBacklog({}, undefined, undefined, {
     'config/commands.yaml': 'outcome: { op: outcome, help: record the outcome of a box by hand }\n',
-  });
+  }),
+);
 
 /** Make one story with `state`, and give its id. */
 const story = async (ctx, state) => (await createItems(ctx, [{ type: 'story', state }]))[0];

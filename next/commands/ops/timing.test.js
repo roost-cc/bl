@@ -15,7 +15,7 @@ import { existingItem } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { cacheFile, raiseVersion } from '../../test/helpers/commit-cache.js';
 import { gitChildren, reportChildren, typeDirReads } from '../../test/helpers/dir-reads.js';
-import { createItems, engineBacklog, setGraph, withItemDefinition } from '../../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog, setGraph, withItemDefinition } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { commitFile } from '../../test/helpers/git.js';
 import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
@@ -48,15 +48,20 @@ const setStatus = (
     }),
   );
 
+/** A copy of its own of a backlog with `FILES` and no item, which the file builds once. */
+const bare = copies(() => engineBacklog({}, undefined, undefined, FILES));
+
 /**
- * A backlog of three stories and a feature, made on 2026-03-01, with S-1 under F-1:
+ * A copy of its own of a backlog of three stories and a feature, made on 2026-03-01, with S-1 under F-1:
  *
  * - S-1: a flow commit, with no log entry, sets in_progress on 2026-03-02; forced to done on 2026-03-04.
  * - S-2: forced from draft straight to done on 2026-03-03.
  * - S-3: stays in draft.
+ *
+ * The file builds it once.
  */
-async function backlog() {
-  const ctx = engineBacklog({}, undefined, undefined, FILES);
+const backlog = copies(async () => {
+  const ctx = bare();
   await at('2026-03-01T09:00:00Z', () =>
     createItems(ctx, [
       { type: 'story', state: DRAFT },
@@ -70,7 +75,7 @@ async function backlog() {
   await setStatus(ctx, 'S-2', 'done', '2026-03-03T08:00:00Z');
   await setStatus(ctx, 'S-1', 'done', '2026-03-04T00:00:00Z');
   return ctx;
-}
+});
 
 /** The records of `bl-next timing <argv>` on `ctx`. */
 async function timing(ctx, /** @type {string[]} */ argv) {
@@ -129,7 +134,7 @@ test('bl-next timing --where keeps only the matching items; --under selects as l
 });
 
 test('bl-next timing gives created from the log when it is earlier than the first timeline entry', async () => {
-  const ctx = engineBacklog({}, undefined, undefined, FILES);
+  const ctx = bare();
   await at('2026-03-05T09:00:00Z', () => createItems(ctx, [{ type: 'story', state: DRAFT }]));
   await at('2026-03-05T09:00:00Z', () =>
     storeWrite(ctx, { message: 'chore: an earlier created entry' }, (w) =>
@@ -150,7 +155,7 @@ test('timing names the item whose status property fails to evaluate', async () =
 });
 
 test('bl-next timing reads no dir of a type on disk and starts the same git children for 4 stories and for 16, with no git log when HEAD has not moved, for a type with a started property', async (t) => {
-  const ctx = engineBacklog({}, undefined, undefined, FILES);
+  const ctx = bare();
   const children = gitChildren(t, ctx);
   const dirReads = typeDirReads(t, ctx);
   let made = 0;

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'url';
 import { checkValue } from '../../config/check.js';
 import { itemDir, listItems } from '../../store/items.js';
 import { pushBacklog } from '../../store/sync.js';
-import { createItems } from '../../test/helpers/engine-backlog.js';
+import { contextCopies, createItems } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { commitFile, git, gitBefore, holdPushes, pushedToOrigin, withOrigin } from '../../test/helpers/git.js';
 import { stderrOfAsync } from '../../test/helpers/streams.js';
@@ -24,10 +24,10 @@ const KERNEL_LOCK = fileURLToPath(new URL('../../lib/kernel-lock.js', import.met
 
 /**
  * Alice's committed backlog with the `sync` line, the stage `backlog.format` (a YAML value),
- * `docs/a.md`, `docs/b.md` and `roadmap.md`, the stories of `states`, and a bare origin.
+ * `docs/a.md`, `docs/b.md` and `roadmap.md`, and the stories of `states`.
  * @param {{ format?: string, states?: Array<Record<string, unknown>> }} options
  */
-async function backlog({ format = 'none', states = [{ status: 'draft', run: 'idle' }] } = {}) {
+async function build({ format = 'none', states = [{ status: 'draft', run: 'idle' }] } = {}) {
   const ctx = utopBacklog({
     commands: 'sync: { op: sync, help: sync the backlog }\n',
     backlogYaml: `plugin_registry: { stages: { backlog.format: ${format}, backlog.lint: none } }\n`,
@@ -37,6 +37,18 @@ async function backlog({ format = 'none', states = [{ status: 'draft', run: 'idl
     ctx,
     states.map((state) => ({ type: 'story', state })),
   );
+  return { ctx, ids };
+}
+
+/** A copy of its own of the backlog of `build` with its default options, which the file builds once. */
+const built = contextCopies(() => build());
+
+/**
+ * Alice's backlog of `build`, a copy when `options` is not given, with a bare origin of its own.
+ * @param {{ format?: string, states?: Array<Record<string, unknown>> }} [options]
+ */
+async function backlog(options) {
+  const { ctx, ids } = options === undefined ? await built() : await build(options);
   return { ctx, ids, ...withOrigin(ctx.backlogDir) };
 }
 

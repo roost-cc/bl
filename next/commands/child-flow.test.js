@@ -11,7 +11,7 @@ import { BL_CHILD_PATH } from '../lib/child.js';
 import { itemHolder } from '../lib/lock.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
-import { createItems } from '../test/helpers/engine-backlog.js';
+import { contextCopies, createItems } from '../test/helpers/engine-backlog.js';
 import { fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { fakeTmux } from '../test/helpers/fake-tmux.js';
 import { git } from '../test/helpers/git.js';
@@ -54,7 +54,7 @@ const TASK_FLOW = [
  * of each run. With a `title`, the `run` line has it, and a `pass` line with it is added.
  * @param {string} [title]
  */
-async function backlog(title) {
+async function buildBacklog(title) {
   const titled = title === undefined ? '' : `, title: '${title}'`;
   const pass = title === undefined ? '' : `pass: { entry: pass, help: pass an item${titled} }\n`;
   const ctx = utopBacklog({
@@ -65,6 +65,15 @@ async function backlog(title) {
   const [parent] = await createItems(ctx, [{ type: 'feature', state: { status: 'in_progress', run: 'idle' } }]);
   return { ctx, parent };
 }
+
+/** The backlog of `buildBacklog` with no title, which the file builds once: a copy of its own for each call. */
+const untitled = contextCopies(() => buildBacklog());
+
+/**
+ * The backlog of `buildBacklog`: a copy of the one build with no `title`, else a build of its own.
+ * @param {string} [title]
+ */
+const backlog = (title) => (title === undefined ? untitled() : buildBacklog(title));
 
 /** The containment slot that names a type's parent (`engine-backlog.js`). */
 const SLOT = { story: 'unit', task: 'parent' };

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { checkValue } from '../config/check.js';
 import { STEPS } from '../engine/flow-set.js';
 import { now, storeWrite } from '../store/write.js';
-import { createItems, definedSteps, engineBacklog } from '../test/helpers/engine-backlog.js';
+import { copies, createItems, definedSteps, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
@@ -33,6 +33,9 @@ const backlog = (/** @type {Readonly<Record<string, any>>} */ catalogue) => ({
   ...engineBacklog({ 'defined-steps.yaml': definedSteps() }, 'repos: {}\n', catalogue),
   catalogue,
 });
+
+/** The `backlog` of `UTOP_STEPS`, which the file builds once: a copy of its own for each call. */
+const utopSteps = copies(() => backlog(UTOP_STEPS));
 
 test('--agent <profile> on fix reaches the boxes of the defined step fix as an override, and the other agent boxes keep their lists', async () => {
   const { catalogue, seen } = recordingAgents();
@@ -71,7 +74,7 @@ test('without --agent, fix runs each box with its own list', async () => {
 });
 
 test('an entry that the type of the item has no flow entry for is refused, naming the types whose flows have it', async () => {
-  const ctx = backlog(UTOP_STEPS);
+  const ctx = utopSteps();
   const [id] = await createItems(ctx, [{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
   assert.throws(() => runEntry('implement', { id }, /** @type {any} */ (ctx)), {
     message: `${id}: the task flow has no entry 'implement'; the flows of story have it`,
@@ -85,7 +88,7 @@ test('an entry that the type of the item has no flow entry for is refused, namin
 });
 
 test("entryOp gives the positional id and the options of every flow's entry of that name, each once, and the entry record schema", () => {
-  const ctx = backlog(UTOP_STEPS);
+  const ctx = utopSteps();
   const op = entryOp('fix', ctx.flowSet);
   // The story, feature and batch flows each declare fix's --agent alike.
   assert.deepEqual(Object.keys(op.args), ['id', '--agent']);
@@ -94,7 +97,7 @@ test("entryOp gives the positional id and the options of every flow's entry of t
 });
 
 test("each record of an entry's run holds to the entry record schema, and a record without item_id or with a field its entry lacks does not", async () => {
-  const ctx = backlog(UTOP_STEPS);
+  const ctx = utopSteps();
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'refined', run: 'idle' } }]);
   const records = await Array.fromAsync(runEntry('run', { id }, /** @type {any} */ (ctx)));
   assert.deepEqual(
