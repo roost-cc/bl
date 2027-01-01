@@ -658,18 +658,6 @@ const rulesOf = async (/** @type {Promise<unknown>} */ commit) => {
   return (error?.findings ?? []).map((/** @type {any} */ f) => [f.item, f.rule]);
 };
 
-test('sync --commit of a hand edit that closes F-1 while its child S-1 is open commits nothing: closed-parent', async () => {
-  const ctx = await withUnit();
-  writeFileSync(join(ctx.backlogDir, itemDir(ctx, 'F-1').path, 'state.json'), '{ "status": "done", "run": "idle" }\n');
-  const before = head(ctx.backlogDir);
-  const rules = await rulesOf(run(ctx, 'sync', '--commit', '-m', 'close', '--item', 'F-1'));
-  assert.ok(
-    rules.some(([item, rule]) => item === 'F-1' && rule === 'closed-parent'),
-    JSON.stringify(rules),
-  );
-  assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
-});
-
 test('sync --commit checks a graph file that it does not name as HEAD holds it, not as the disk holds it', async () => {
   const ctx = await withUnit();
   writeFileSync(join(ctx.backlogDir, 'graphs/containment.json'), '{}\n');

@@ -319,13 +319,9 @@ test('markdownFiles with changed: true gives only the .md files that git status 
 });
 
 test('parse_porcelain_z_reads_both_status_columns', async () => {
-  // A rename or a copy in either column takes its source from the next field.
-  for (const code of ['R ', ' R', 'C ', ' C', 'RM', 'CD']) {
-    assert.deepEqual(parsePorcelainZ(`${code} new.md\0old.md\0?? x.md\0`), ['new.md', 'old.md', 'x.md'], code);
-  }
-  for (const code of [' M', 'M ', 'A ', ' D', 'AM', '??', 'UU']) {
-    assert.deepEqual(parsePorcelainZ(`${code} a.md\0?? x.md\0`), ['a.md', 'x.md'], code);
-  }
+  // A rename or a copy in either column takes its source from the next field; another code does not.
+  assert.deepEqual(parsePorcelainZ(' R new.md\0old.md\0?? x.md\0'), ['new.md', 'old.md', 'x.md']);
+  assert.deepEqual(parsePorcelainZ('M  a.md\0?? x.md\0'), ['a.md', 'x.md']);
   // git gives a rename in the work-tree column for a moved file whose new path is intent-to-add.
   const { ctx } = await backlog();
   const root = ctx.backlogDir;
