@@ -12,7 +12,7 @@ import { currentContext, itemDir } from '../../store/items.js';
 import { StoreCheckError } from '../../store/write.js';
 import { createItems } from '../../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
-import { git } from '../../test/helpers/git.js';
+import { commitFile, git } from '../../test/helpers/git.js';
 import { holdLock } from '../../test/helpers/hold-lock.js';
 import { commitStoryDefinition, startedBacklog } from '../../test/helpers/utop-backlog.js';
 import { dispatch } from '../dispatch.js';
@@ -93,6 +93,26 @@ test('a store write checks the item definitions that the files hold when it take
   // A new item is written by the definition that the files hold now.
   const [made] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
   assert.match(readFileSync(join(ctx.backlogDir, itemDir(ctx, made).path, 'index.md'), 'utf8'), /^## Risk$/m);
+});
+
+test("bl force of /status refuses with no commit when the type's statuses change while it waits for the backlog lock, so that the stored status becomes one of them", async (t) => {
+  const ctx = startedBacklog(UTOP_STEPS);
+  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  // By hand: a status that the type does not give, so the force of /status is an edit.
+  const state = `${itemDir(ctx, id).path}/state.json`;
+  commitFile(ctx.backlogDir, state, `${JSON.stringify({ status: 'parked', run: 'idle' })}\n`, 'chore: park');
+  const {
+    results: [result],
+    changed,
+  } = await changeWhileWaiting(
+    t,
+    ctx,
+    [() => force.run({ id, path: '/status', value: 'draft' }, /** @type {any} */ (ctx))],
+    (definition) => definition.statuses.open.push('parked'),
+  );
+  assert.ok(result instanceof Error && result.message.includes(`${id}: its type's statuses changed`), String(result));
+  assert.equal(head(ctx), changed);
+  assert.equal(JSON.parse(readFileSync(join(ctx.backlogDir, state), 'utf8')).status, 'parked');
 });
 
 test('bl new refuses a type that another process retires while it waits for the backlog lock, with the exit of the parser that a later bl new gives, and commits nothing', async (t) => {
