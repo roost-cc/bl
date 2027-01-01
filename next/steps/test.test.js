@@ -88,11 +88,8 @@ test('a failing command gives failure, a note with the repo, and one change.md b
   assert.equal(blocks[0].unit, record(b.ctx, b.id).unit);
   const { block } = blocks[0];
   assert.match(block, /^## deliver\/test_unit: api\n\nThe command `echo .*` exited 3\.\n\n/);
-  assert.match(block, /Failure excerpt:\n\n```text\n119\n120\nError: api broke\n```/);
-  const last = block.slice(block.indexOf('Last 80 lines:'));
-  assert.match(last, /^Last 80 lines:\n\n```text\n42\n43\n/);
-  assert.match(last, /\n120\nError: api broke\n```$/);
-  assert.equal(last.split('\n').length, 80 + 4);
+  // The layout of the excerpt and of the last lines is failureSummary's; the command's output reaches the block.
+  assert.match(block, /Error: api broke/);
 });
 
 test('a scope with no command is a crash that names the repo and the scope; a missing tool is a crash', async () => {

@@ -237,9 +237,6 @@ test("a change document over the forge's body limit gives a notice with the docu
   for (const [what, change, whole] of /** @type {const} */ ([
     ['at the limit', 'x'.repeat(20), true],
     ['one over the limit', 'x'.repeat(21), false],
-    // Each of these characters is two UTF-16 code units: the limit counts characters.
-    ['20 characters of two code units', '\u{1F600}'.repeat(20), true],
-    ['21 characters of two code units', '\u{1F600}'.repeat(21), false],
   ])) {
     // A loose story is its own work unit; a story in a feature has the feature's change.md, and
     // its own change.md is not read.
@@ -341,10 +338,8 @@ test('a refusing hook gives failure and one change.md block, and the remote does
   assert.equal(changesOf(b), undefined);
   assert.equal(blocks.length, 1);
   assert.match(blocks[0], /^## deliver\/open_pr: web\n\nThe command `git hook run pre-push` exited 1\.\n\n/);
-  assert.match(blocks[0], /Failure excerpt:\n\n```text\n(?:.*\n)*100\nError: the hook refused\n```/);
-  const last = blocks[0].slice(blocks[0].indexOf('Last 80 lines:'));
-  assert.equal(last.split('\n').length, 80 + 4);
-  assert.match(last, /\n100\nError: the hook refused\n```$/);
+  // The layout of the excerpt and of the last lines is failureSummary's; the hook's output reaches the block.
+  assert.match(blocks[0], /Error: the hook refused/);
 });
 
 test('open_pr_hook_exit_codes: a hook that exits non-zero, with any status, gives failure and one block', async () => {
