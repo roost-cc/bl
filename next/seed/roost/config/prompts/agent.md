@@ -43,7 +43,8 @@ follow the same split yourself: do the work, and bring only the conclusion into 
 `bl <command> --help` gives a command's arguments. Read a command's help before you use it for
 the first time.
 
-- `bl list`, `bl view <id>` and `bl tree` read items; `bl inbox` shows what waits for the operator.
+- `bl list`, `bl view <id>` and `bl tree` read items; `bl tree <id>` shows what blocks a work unit
+  and what it blocks; `bl inbox` shows what waits for the operator.
 - `bl item describe <type>` gives an item type's sections.
 - `bl new <type> --title "<title>" [--parent <id>]… [--<attribute> <value>]…` creates an item and
   prints its id. Use it rather than writing an item's files by hand.

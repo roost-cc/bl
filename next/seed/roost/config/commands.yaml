@@ -28,7 +28,10 @@ state: { op: list, args: [--id], help: "Show an item's status and run state" }
 view: { op: list, args: [--id], help: "Show an item's page" }
 which: { op: list, args: [--id], help: "Print the path of an item's index.md" }
 change: { op: list, args: [--id], help: "Show the change document of an item's unit" }
-tree: { op: list, args: [--tree], help: Show items along the dependency graph }
+tree:
+  op: list
+  args: [--tree]
+  help: Show the dependency trees of items, or what blocks a work unit and what it blocks
 inbox:
   op: list
   # What waits for the operator: waiting and gated items, open operator tasks, open bl-owned tasks
