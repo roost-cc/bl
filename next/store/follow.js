@@ -170,13 +170,20 @@ export const same = (/** @type {Buffer|null} */ a, /** @type {Buffer|null} */ b)
 
 /**
  * Whether the checkout of `root` holds at `path` what `HEAD` holds: nothing
- * where `HEAD` has no entry, else an entry that `git diff HEAD` finds no
- * change in (its bytes, its kind and its mode).
+ * where `HEAD` has no entry; for a regular file of `HEAD`, a regular file
+ * with its bytes and its executable bit, whatever the index says; else an
+ * entry that `git diff HEAD` finds no change in (its kind and its target).
  * @param {string} root
  * @param {string} path
  */
 function settled(root, path) {
-  if (modeOf(root, 'HEAD', path) === null) return !entryAt(join(root, path));
+  const mode = modeOf(root, 'HEAD', path);
+  if (mode === null) return !entryAt(join(root, path));
+  if (mode !== undefined) {
+    const now = checkoutBytes(root, path);
+    if (!now || !now.equals(/** @type {Buffer} */ (committedBytes(root, path, 'HEAD')))) return false;
+    return ((lstatSync(join(root, path)).mode ^ mode) & 0o100) === 0;
+  }
   const r = git(root, ['diff', '--quiet', 'HEAD', '--', ...literal([path])]);
   if (r.status === 0 || r.status === 1) return r.status === 0;
   throw new Error(describeExit(r, `git diff --quiet HEAD -- ${path}`));

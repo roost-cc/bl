@@ -392,9 +392,13 @@ test('the warning of each kind of held path names why, and a drop command that s
   );
 });
 
-test('finishing the journal clears a held path that holds what HEAD holds, and keeps one that does not', async () => {
+test('finishing the journal clears a held path whose bytes are what HEAD holds, and keeps one whose bytes are not, whatever the index says', async () => {
   const { root, commit } = backlog();
   writeFileSync(join(root, 'a.md'), 'a2\n');
+  // The index has no entry for a.md, and hides the edit of b.md from git diff.
+  git(root, 'rm', '-q', '-f', '--cached', 'a.md');
+  git(root, 'reset', '-q', '--', 'b.md');
+  git(root, 'update-index', '--assume-unchanged', 'b.md');
   writeJournal(root, { entries: [], held: { 'a.md': commit, 'b.md': commit } });
   await underBacklogLock(root, () => {});
   assert.deepEqual(readJournal(root).held, { 'b.md': commit });
