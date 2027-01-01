@@ -2359,6 +2359,8 @@ test('a definition that a start refuses ends a running flow: the box commit that
     const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
     const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
     assert.ok(crash instanceof FlowCrash && crash.cause instanceof ConfigurationFaults, `${what}: ${crash}`);
+    // The crash says that the configuration changed under the process, and names the way on.
+    assert.match(crash.message, /^close: config\/.*\n.*changed while this process ran.*bl resume/s, what);
     assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'active: close', host: hostname() }, what);
   }
 });
