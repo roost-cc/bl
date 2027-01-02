@@ -28,7 +28,7 @@ import { lacks, RESULT_KINDS } from '../steps/results.js';
 import { repoCommands } from '../steps/stage.js';
 import { defined } from '../store/sections.js';
 import { fixture, load } from './helpers/config-fixture.js';
-import { engineBacklog, withItemDefinition } from './helpers/engine-backlog.js';
+import { copyBacklog, engineBacklog, withItemDefinition } from './helpers/engine-backlog.js';
 import { withEnv } from './helpers/env.js';
 import { fakeAgentPath } from './helpers/fake-agent.js';
 import { UTOP_STEPS } from './helpers/flow-fixture.js';
@@ -105,6 +105,9 @@ let builtSeed;
 /** The backlog of `seedBacklog()`, built once in the file, for a test that only reads it. */
 const seedOnce = () => (builtSeed ??= seedBacklog());
 
+/** A copy (`copyBacklog`) of the backlog of `seedOnce`, for a test that uses its directory. */
+const seedCopy = () => copyBacklog(seedOnce());
+
 /** The keywords that a seed schema must not use: each agent CLI gets the schema file alone. */
 const BANNED = ['$ref', '$defs', 'definitions', 'if', 'then', 'else', 'allOf', 'anyOf', 'oneOf', 'not'];
 
@@ -152,7 +155,7 @@ const filesOf = (/** @type {string|Record<string, string>} */ files) =>
 // kind that reads it.
 test('every seed schema loads with no fault, follows the schema rules and passes its result kind', () => {
   // The load throws on a fault of a schema file (`readSchemas`).
-  const { config, flowSet } = seedBacklog();
+  const { config, flowSet } = seedOnce();
   for (const name of SCHEMAS) {
     const loaded = config.schema(name);
     assert.ok(loaded !== undefined, `${name} loads`);
@@ -184,7 +187,7 @@ test('every seed schema loads with no fault, follows the schema rules and passes
  * fixture's profiles on `PATH`.
  */
 const boxFaults = () => {
-  const { config, flowSet } = seedBacklog();
+  const { config, flowSet } = seedOnce();
   return withEnv({ PATH: fakeAgentPath('claude', 'codex') }, () => checkAgentBoxes(config, flowSet));
 };
 
@@ -193,7 +196,7 @@ const boxFaults = () => {
 // asserts that each named file is a seed file.
 test('checkAgentBoxes gives no fault on the uTop flow set over the seed, and each named file is a seed file', () => {
   assert.deepEqual(boxFaults(), []);
-  const { flowSet } = seedBacklog();
+  const { flowSet } = seedOnce();
   const named = Object.values(flowSet.flows).flatMap((/** @type {any} */ flow) =>
     Object.values(flow.nodes)
       .filter((/** @type {any} */ node) => node.with?.prompt !== undefined)
@@ -289,7 +292,7 @@ const count = (/** @type {string} */ text, /** @type {string} */ part) => text.s
 // findings, and names the unanswered ids of a resumed session. The session at a `wait` box
 // shows a failing next step gate only with `gate`, and `retro.md` runs no `{{#bl}}`.
 test('every seed prompt renders through renderPrompt for claude and codex, with its session paths', async () => {
-  const { backlogDir, config, flowSet } = seedBacklog();
+  const { backlogDir, config, flowSet } = seedCopy();
   const repo = {
     repo: 'app',
     repo_path: join(dirname(backlogDir), 'app'),
@@ -443,7 +446,7 @@ const sh = (/** @type {string} */ command) =>
 async function renderFor(b, id, name, box) {
   const step = b.stepOf(id, box);
   const ctx = /** @type {any} */ ({
-    config: seedBacklog().config,
+    config: seedOnce().config,
     type: step.type,
     box,
     id,
@@ -591,7 +594,7 @@ test('each bl new line of the seed parses over the uTop item types', () => {
   const { config } = types.reduce((ctx, type) => {
     const { attributes } = parseYaml(utopText(`config/items/${type}.yaml`));
     return withItemDefinition(ctx, type, (definition) => ({ ...definition, attributes }));
-  }, seedBacklog());
+  }, seedOnce());
   const parse = (/** @type {string} */ line) => {
     const parser = new Parser({ prog: 'bl new' });
     addOpArgs(parser, /** @type {any} */ (newItem.configured)(config));
@@ -832,7 +835,7 @@ test('for each guard rule, the hook on a backlog with the seed partials denies w
     [],
     'the seed has a partial for each rule',
   );
-  const { backlogDir } = seedBacklog();
+  const { backlogDir } = seedCopy();
   const view = { roost_dir: shellWord(dirname(backlogDir)), backlog_dir: shellWord(backlogDir) };
   // An empty operator directory, so the shop's partials are the ones read.
   const xdg = mkTempDir('bl-seed-xdg-');
