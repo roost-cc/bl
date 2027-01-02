@@ -21,8 +21,8 @@ import {
   createItems,
   definedSteps,
   engineBacklog,
-  keyedCopies,
   setGraph,
+  storyCopies,
 } from '../test/helpers/engine-backlog.js';
 import { startFlowChild } from '../test/helpers/flow-child-run.js';
 import { commitStoryDefinition, startedBacklog as started } from '../test/helpers/utop-backlog.js';
@@ -73,19 +73,8 @@ const mergedClose = copies(() => buildBacklog({ 'gates.yaml': 'step_gates:\n  cl
 /** Make one story with `state`, and give its id. */
 const story = async (ctx, state) => (await createItems(ctx, [{ type: 'story', state }]))[0];
 
-/**
- * For the fixture `fixture` (a `copies`), a copy of its own with one story of the state it is
- * given, and the story's id: the file builds each state once (`keyedCopies`).
- * @param {() => any} fixture
- */
-const withStory = (fixture) =>
-  keyedCopies(async (/** @type {Record<string, unknown>} */ state) => {
-    const ctx = fixture();
-    return { ctx, id: await story(ctx, state) };
-  });
-
-/** A copy of `backlog()` with one story of the state it is given (`withStory`). */
-const backlogStory = withStory(backlog);
+/** A copy of `backlog()` with one story of the state it is given (`storyCopies`). */
+const backlogStory = storyCopies(backlog);
 
 /**
  * The uTop test catalogue with fake steps: each records its box in `ran`, and gives the outcome
@@ -774,7 +763,7 @@ test('a failing step gate ends at gated before: <box> without running the step; 
 const selfCheckGated = copies(() =>
   buildBacklog({ 'gates.yaml': 'step_gates:\n  self_check: [\'children("task").size() == 0\']\n' }),
 );
-const selfCheckGatedStory = withStory(selfCheckGated);
+const selfCheckGatedStory = storyCopies(selfCheckGated);
 
 /** A fake step that makes a task child of the story in its box's commit, and succeeds. */
 const addTask = (/** @type {any} */ step) => {
@@ -1250,7 +1239,7 @@ const routedAlerts = copies(() => alerting({}, ROUTES));
 
 /** A copy of `alerting({}, BELL_ROUTES)`, which the file builds once. */
 const bellAlerts = copies(() => alerting({}, BELL_ROUTES));
-const bellAlertsStory = withStory(bellAlerts);
+const bellAlertsStory = storyCopies(bellAlerts);
 
 test('a failing step gate sends one gated alert to the channels of its classes and of gated, joined, and no ended alert', async () => {
   const gate = `step_gates:\n  close: [{ condition: 'false', class: needs_operator_action }, 'status == "merged"']\n`;
@@ -1445,7 +1434,7 @@ const bothSides = copies(() =>
     }),
   }),
 );
-const bothSidesStory = withStory(bothSides);
+const bothSidesStory = storyCopies(bothSides);
 
 test('a return node is never active, and a status on the arrow into it and one on the caller arrow are both made (case 4)', async () => {
   const { ctx, id } = await bothSidesStory({ status: 'in_progress', run: 'idle' });

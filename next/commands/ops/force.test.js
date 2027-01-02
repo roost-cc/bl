@@ -7,7 +7,7 @@ import { STEPS } from '../../engine/flow-set.js';
 import { holderOf } from '../../lib/kernel-lock.js';
 import { itemLockPath, LOCK_FILE } from '../../lib/lock.js';
 import { itemDir } from '../../store/items.js';
-import { copies, createItems, definedSteps, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { copies, createItems, definedSteps, engineBacklog, storyCopies } from '../../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
 import { assertSubject, git, subjectAt } from '../../test/helpers/git.js';
 import { holdLockInChild } from '../../test/helpers/hold-lock.js';
@@ -29,8 +29,8 @@ const backlog = copies(() =>
   }),
 );
 
-/** Make one story with `state`, and give its id. */
-const story = async (ctx, state) => (await createItems(ctx, [{ type: 'story', state }]))[0];
+/** A copy of `backlog()` with one story of the state it is given (`storyCopies`). */
+const backlogStory = storyCopies(backlog);
 
 /** Run `bl-next force <argv>` through `dispatch`, and give the record. */
 const force = async (ctx, ...argv) =>
@@ -51,8 +51,7 @@ const logOf = (ctx, id) =>
 const COUNTED = { status: 'in_progress', run: 'idle', counters: { peer_rounds: { value: 1 } } };
 
 test('bl-next force <id> /counters/peer_rounds/threshold 6 writes the number 6 and a force entry with no from in one commit, and prints the entry', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, COUNTED);
+  const { ctx, id } = await backlogStory(COUNTED);
   const base = head(ctx);
   const done = /** @type {import('../dispatch.js').Run} */ (
     await dispatch(['force', id, '/counters/peer_rounds/threshold', '6', 'more rounds'], { ...ctx, ops: OPS })
@@ -83,8 +82,7 @@ test('bl-next force <id> /counters/peer_rounds/threshold 6 writes the number 6 a
 });
 
 test('bl-next force of a path that exists gives its value before in from; with no note, the note is empty', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, COUNTED);
+  const { ctx, id } = await backlogStory(COUNTED);
   const { at, ...entry } = await force(ctx, id, '/counters/peer_rounds/value', '2');
   assert.deepEqual(entry, {
     event: 'force',
@@ -119,8 +117,7 @@ test('force_concurrent_distinct_paths_preserve_both_changes', async () => {
       [1, 2],
     ],
   ])) {
-    const ctx = backlog();
-    const id = await story(ctx, { ...COUNTED, counters: { peer_rounds: counter } });
+    const { ctx, id } = await backlogStory({ ...COUNTED, counters: { peer_rounds: counter } });
     // Both calls start before either writes, in one process.
     const entries = await Promise.all(calls.map(([path, value]) => force(ctx, id, path, value)));
     assert.deepEqual(stateOf(ctx, id).counters.peer_rounds, state, name);
@@ -135,8 +132,7 @@ test('force_concurrent_distinct_paths_preserve_both_changes', async () => {
 });
 
 test('bl-next force <id> /status done sets the status, as a string', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'implemented', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'implemented', run: 'idle' });
   const { at, ...entry } = await force(ctx, id, '/status', 'done', 'closed by hand');
   assert.deepEqual(entry, {
     event: 'force',
@@ -176,8 +172,7 @@ test('bl-next force sets a status of the item definition on an item of a type wi
 });
 
 test('bl-next force of /status on a story whose status its type does not give passes though the story has a definition fault; any other path is refused', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'draft', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'draft', run: 'idle' });
   const dir = join(ctx.backlogDir, itemDir(ctx, id).path);
   // By hand: a section that the type does not define, and a status that the type does not give.
   writeFileSync(join(dir, 'index.md'), `${fileOf(ctx, id, 'index.md')}\n## Old\n\nx\n`);
@@ -197,8 +192,7 @@ test('bl-next force of /status on a story whose status its type does not give pa
 });
 
 test('bl-next force of /status refuses with no commit when another process changes the status after the force read it and before it holds the backlog lock', async (t) => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'draft', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'draft', run: 'idle' });
   // By hand: a status that the type does not give, so the force decides that its change is an edit.
   const dir = join(ctx.backlogDir, itemDir(ctx, id).path);
   const setStatus = (/** @type {string} */ status, /** @type {string} */ message) => {
@@ -227,8 +221,7 @@ test('bl-next force of /status refuses with no commit when another process chang
 });
 
 test('bl-next force <path> null removes the value at the path, and the entry has to: null', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { ...COUNTED, counters: { peer_rounds: { value: 1, threshold: 6 } } });
+  const { ctx, id } = await backlogStory({ ...COUNTED, counters: { peer_rounds: { value: 1, threshold: 6 } } });
   const { at, ...entry } = await force(ctx, id, '/counters/peer_rounds/threshold', 'null');
   assert.deepEqual(entry, {
     event: 'force',
@@ -263,8 +256,7 @@ for (const [what, argv, message] of [
   ['a path that is no JSON Pointer', ['status', 'done'], /cannot add status/],
 ]) {
   test(`bl-next force refuses ${what}, writes nothing and names the fault`, async () => {
-    const ctx = backlog();
-    const id = await story(ctx, { ...COUNTED, run: 'gated before: close' });
+    const { ctx, id } = await backlogStory({ ...COUNTED, run: 'gated before: close' });
     const base = head(ctx);
     const state = fileOf(ctx, id, 'state.json');
     await assert.rejects(force(ctx, id, ...argv), { message });
@@ -282,8 +274,7 @@ test('bl-next force on an item that does not exist names it, with no commit', as
 });
 
 test('bl-next force refuses an active item while a process holds its lock, and changes it once none does', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'in_progress', run: 'active: wait_implement', host: hostname() });
+  const { ctx, id } = await backlogStory({ status: 'in_progress', run: 'active: wait_implement', host: hostname() });
   const child = await holdLockInChild(itemLockPath(ctx.backlogDir, id));
   const base = head(ctx);
   try {
@@ -301,8 +292,7 @@ test('bl-next force refuses an active item while a process holds its lock, and c
 });
 
 test('bl-next force changes a suspended item, and its process reads the change at its next wake', async (t) => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
+  const { ctx, id } = await backlogStory({ status: 'in_progress', run: 'waiting: wait_implement' });
   const { runs, wake } = recordingWake();
   // A resume finds the wait box with no outcome, and suspends with the item lock.
   const run = suspending(t, ctx, { id, resume: true, catalogue: { ...UTOP_STEPS, wait: STEPS.wait }, wake });
@@ -336,7 +326,9 @@ test("a process suspended at a gate ends with closedRefusal's message when bl-ne
   const ctx = engineBacklog(flows, undefined, undefined, {
     'config/commands.yaml': 'force: { op: force, help: set one value of an item state.json by hand }\n',
   });
-  const id = await story(ctx, { status: 'in_progress', run: 'idle', next: 'implement' });
+  const [id] = await createItems(ctx, [
+    { type: 'story', state: { status: 'in_progress', run: 'idle', next: 'implement' } },
+  ]);
   const { runs, wake } = recordingWake();
   const run = suspending(t, ctx, { id, resume: true, catalogue: UTOP_STEPS, wake });
   await waitUntil(() => (runs.length === 1 ? true : undefined), 'the suspend at the gate');

@@ -7,7 +7,7 @@ import { STEPS } from '../../engine/flow-set.js';
 import { holderOf } from '../../lib/kernel-lock.js';
 import { itemLockPath, LOCK_FILE } from '../../lib/lock.js';
 import { itemDir } from '../../store/items.js';
-import { copies, createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { copies, engineBacklog, storyCopies } from '../../test/helpers/engine-backlog.js';
 import { assertPushHoldsNoBacklogLock } from '../../test/helpers/fake-ssh.js';
 import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
 import { assertSubject, git, subjectAt, withOrigin } from '../../test/helpers/git.js';
@@ -30,8 +30,8 @@ const backlog = copies(() =>
   }),
 );
 
-/** Make one story with `state`, and give its id. */
-const story = async (ctx, state) => (await createItems(ctx, [{ type: 'story', state }]))[0];
+/** A copy of `backlog()` with one story of the state it is given (`storyCopies`). */
+const backlogStory = storyCopies(backlog);
 
 /** Run `bl-next outcome <argv>` through `dispatch`. */
 const outcome = (ctx, ...argv) => dispatch(['outcome', ...argv], { ...ctx, ops: OPS });
@@ -56,8 +56,7 @@ for (const [run, state] of /** @type {const} */ ([
   ['interrupted: wait_implement', { status: 'in_progress', run: 'active: wait_implement', host: hostname() }],
 ])) {
   test(`bl-next outcome <id> success "<note>" on ${run} commits the outcome entry with the trailers of the box, and prints that entry`, async (t) => {
-    const ctx = backlog();
-    const id = await story(ctx, state);
+    const { ctx, id } = await backlogStory(state);
     if (run.startsWith('active')) {
       // A live process runs the box, so the run state reads active, not interrupted.
       const child = await holdLockInChild(itemLockPath(ctx.backlogDir, id));
@@ -94,23 +93,20 @@ for (const [run, state] of /** @type {const} */ ([
 }
 
 test('bl-next outcome with no note writes an entry with no note', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
+  const { ctx, id } = await backlogStory({ status: 'in_progress', run: 'waiting: wait_implement' });
   const done = /** @type {import('../dispatch.js').Run} */ (await outcome(ctx, id, 'failure'));
   const { at, ...entry } = /** @type {any} */ (done.result);
   assert.deepEqual(entry, { event: 'outcome', box: 'wait_implement', outcome: 'failure', by: 'operator' });
 });
 
 test('bl-next outcome starts bl-push, which pushes its commit with neither the backlog lock nor the main sync lock held', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
+  const { ctx, id } = await backlogStory({ status: 'in_progress', run: 'waiting: wait_implement' });
   const { origin } = withOrigin(ctx.backlogDir);
   await assertPushHoldsNoBacklogLock(ctx.backlogDir, origin, () => outcome(ctx, id, 'success'));
 });
 
 test('bl-next outcome refuses an outcome other than success and failure, with no commit', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
+  const { ctx, id } = await backlogStory({ status: 'in_progress', run: 'waiting: wait_implement' });
   const base = head(ctx);
   const refused = /** @type {import('../dispatch.js').Exit} */ (await outcome(ctx, id, 'maybe'));
   assert.equal(refused.status, 2);
@@ -124,8 +120,7 @@ for (const [run, state] of [
   ['gated before: close', { status: 'implemented', run: 'gated before: close' }],
 ]) {
   test(`bl-next outcome refuses an item at ${run}, with the reason and no commit`, async () => {
-    const ctx = backlog();
-    const id = await story(ctx, state);
+    const { ctx, id } = await backlogStory(state);
     const base = head(ctx);
     await assert.rejects(outcome(ctx, id, 'success'), {
       message: `${id}: the run state is ${run}; an outcome is for a box that is active, interrupted or waiting`,
@@ -135,8 +130,7 @@ for (const [run, state] of [
 }
 
 test("bl-next outcome on a closed item that waits at a box refuses with closedRefusal's message and no commit", async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'done', run: 'waiting: wait_implement' });
+  const { ctx, id } = await backlogStory({ status: 'done', run: 'waiting: wait_implement' });
   const base = head(ctx);
   await assert.rejects(outcome(ctx, id, 'success'), {
     message: `${id} is closed (status done); no flow runs on a closed item; bl force ${id} /status <open status> reopens it`,
@@ -149,8 +143,7 @@ test('bl-next outcome reads the run state again in its store write: another proc
     ['idle', 'the run state is idle; an outcome is for a box that is active, interrupted or waiting'],
     ['waiting: close', 'the run state changed to waiting: close; no outcome is recorded'],
   ]) {
-    const ctx = backlog();
-    const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
+    const { ctx, id } = await backlogStory({ status: 'in_progress', run: 'waiting: wait_implement' });
     // The outcome reads waiting, then waits for the lock while the other process changes the run state.
     const recorded = changeWhileWaiting(
       t,
@@ -179,8 +172,7 @@ test('bl-next outcome on an item that does not exist names it, with no commit', 
 });
 
 test("bl-next outcome on a waiting item wakes its suspended process, which follows the outcome's arrow", async (t) => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
+  const { ctx, id } = await backlogStory({ status: 'in_progress', run: 'waiting: wait_implement' });
   const { runs, wake } = recordingWake();
   // A resume finds the wait box with no outcome, and suspends with the item lock.
   const run = suspending(t, ctx, { id, resume: true, catalogue: { ...UTOP_STEPS, wait: STEPS.wait }, wake });

@@ -192,6 +192,19 @@ export function keyedCopies(build) {
 }
 
 /**
+ * For the fixture `fixture` (a `copies`), a copy of its own with one story of the state it is
+ * given, and the story's id: each state is built once (`keyedCopies`).
+ * @param {() => any} fixture
+ * @returns {(state: Record<string, unknown>) => Promise<{ ctx: any, id: string }>}
+ */
+export const storyCopies = (fixture) =>
+  keyedCopies(async (state) => {
+    const ctx = await fixture();
+    const [id] = await createItems(ctx, [{ type: 'story', state }]);
+    return { ctx, id };
+  });
+
+/**
  * `ctx` with the item definition of `type` replaced by `edit(definition)`, for a test whose
  * definition only it needs, for example a property that fails to evaluate.
  * @template {{ config: any }} C
