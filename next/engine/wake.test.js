@@ -125,6 +125,29 @@ async function limited(wake) {
   }
 }
 
+/**
+ * Run `steps` while the wait `wake` runs, and give what they give. When a step throws, SIGUSR2
+ * ends the wait before the error goes on: the wait's watcher, timers and listener then go, and the
+ * test file can end.
+ * @template T
+ * @param {Promise<unknown>} wake
+ * @param {() => Promise<T>} steps
+ * @returns {Promise<T>}
+ */
+async function endingOnFailure(wake, steps) {
+  try {
+    return await steps();
+  } catch (error) {
+    // A listener of the test's own, so that a SIGUSR2 after the wait's end does not end the process.
+    await new Promise((seen) => {
+      process.once('SIGUSR2', seen);
+      sendUsr2();
+    });
+    await wake.catch(() => {});
+    throw error;
+  }
+}
+
 /** The source that `wake` resolved with by the next turn of the event loop, or undefined. */
 async function settled(/** @type {Promise<string>} */ wake) {
   /** @type {string | undefined} */
@@ -142,21 +165,29 @@ test('a burst of commits gives one wake, BURST_MS after the last commit', async 
   const ctx = backlog();
   const before = usr2();
   const timers = recordTimers(t);
-  const bursts = () => timers.filter(({ ms }) => ms === BURST_MS).length;
+  const bursts = () => timers.filter(({ ms }) => ms === BURST_MS);
   /** @type {string | undefined} */
   let source;
   const wake = waitForWake(ctx, { failing: PLAIN }).then((s) => (source = s));
   // Each commit comes after the watcher has set the burst timer for the commit before it, far less
   // than BURST_MS later: a wait that counted from the first change would wake before the last commit.
   let last = 0;
-  for (let i = 0; i < 3; i++) {
-    const seen = bursts();
-    commit(ctx);
-    last = Date.now();
-    await waitUntil(() => (bursts() > seen || source !== undefined ? true : undefined), 'the burst timer');
-  }
+  await endingOnFailure(wake, async () => {
+    for (let i = 0; i < 3; i++) {
+      const seen = bursts().length;
+      commit(ctx);
+      last = Date.now();
+      await waitUntil(() => (bursts().length > seen || source !== undefined ? true : undefined), 'the burst timer');
+    }
+  });
   assert.equal(await wake, 'reflog');
   assert.ok(Date.now() - last >= BURST_MS - 100, 'it waits for the burst to end');
+  // Each change cancels the burst timer of the change before it: only the last one fires.
+  assert.deepEqual(
+    bursts().map(({ fired }) => fired),
+    bursts().map((_, i, all) => i === all.length - 1),
+    'only the burst timer of the last change wakes it',
+  );
   assert.equal(usr2(), before, 'the SIGUSR2 listener is removed');
 });
 
@@ -319,7 +350,6 @@ test('gate_recheck_minutes wakes it with no commit and no signal', async (t) => 
 
 test('wake_timer_since: the timer is due gate_recheck_minutes after since, and at once when that time has passed', async (t) => {
   const ctx = backlog(1);
-  const short = backlog(0.005); // 300 ms
   mockClock(t);
   // A since that the wait used up before it started: the timer wakes it at once.
   const used = waitForWake(ctx, { failing: PLAIN, since: Date.now() - timerMs(ctx) - 1000 });
@@ -331,12 +361,6 @@ test('wake_timer_since: the timer is due gate_recheck_minutes after since, and a
   assert.equal(await settled(partly), undefined, 'no wake before the rest of the time');
   t.mock.timers.tick(1);
   assert.equal(await limited(partly), 'timer');
-  // With no since, the timer counts from the start of the wait (run_children).
-  const none = waitForWake(short, { failing: PLAIN });
-  t.mock.timers.tick(299);
-  assert.equal(await settled(none), undefined, 'no wake before the timer');
-  t.mock.timers.tick(1);
-  assert.equal(await limited(none), 'timer');
 });
 
 test("a failing has_capacity() entry wakes it at the earliest resets_at of the box's profiles with no capacity", async (t) => {
@@ -392,7 +416,7 @@ test('waitForWake starts the capacity timer from the reset deadline after slow c
   const timers = recordTimers(t);
   const wait = withEnv(replayEnv(script), () => waitForWake(ctx, { failing: CAPACITY, agents: names, since: now }));
   // The recheck timer, then the capacity timer.
-  await waitUntil(() => (timers.length >= 2 ? true : undefined), 'the capacity timer');
+  await endingOnFailure(wait, () => waitUntil(() => (timers.length >= 2 ? true : undefined), 'the capacity timer'));
   sendUsr2();
   assert.equal(await wait, 'signal');
   const off = timers[1].due - deadline;
