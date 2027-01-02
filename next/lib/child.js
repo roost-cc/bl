@@ -24,7 +24,8 @@
  * raised (no listener runs during a synchronous wait) does not apply. A child
  * that a signal ended is a failed child for its caller. `opts.signal` (an
  * `AbortSignal`) sends SIGTERM to the child, then SIGKILL if it still runs
- * `SIGKILL_AFTER_MS` (10 s) later, and the wait returns when the child exits.
+ * `opts.sigkillAfter` ms later (by default `SIGKILL_AFTER_MS`, 10 s), and the
+ * wait returns when the child exits.
  * The module's `exit` listener sends SIGTERM to every long child that is
  * still running. `bl` does not wait for it and sends no SIGKILL, so a child
  * that handles or ignores SIGTERM can outlive `bl`.
@@ -143,7 +144,8 @@ let kept = null;
 
 /**
  * How long a long child may run after its stop signal sends it SIGTERM, in ms,
- * before `runLongChild` sends it SIGKILL. A process scope's
+ * before `runLongChild` sends it SIGKILL, when the caller gives no
+ * `sigkillAfter`. A process scope's
  * `TimeoutStopSec` is the same time (`process-scope.js`).
  */
 export const SIGKILL_AFTER_MS = 10_000;

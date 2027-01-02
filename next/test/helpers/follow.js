@@ -26,7 +26,7 @@ export async function followOnce(follow) {
 
 /**
  * A follow that runs until `stop()`: `seen` holds each event as it comes,
- * `until(n)` waits (up to 5 s) for `n` of them, and `stop()` aborts the
+ * `until(n)` waits (up to the time limit of `waitUntil`) for `n` of them, and `stop()` aborts the
  * signal and waits for the follow's end.
  * @param {(signal: AbortSignal) => AsyncIterable<object>} follow
  */
