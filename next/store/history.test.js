@@ -20,7 +20,7 @@ import { recorded, recordingFor, withRecorder } from '../lib/command-history.js'
 import { cacheFile, raiseVersion, withConnection } from '../test/helpers/commit-cache.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { gitCalls } from '../test/helpers/dir-reads.js';
-import { copies, createItems, engineBacklog, keyedCopies } from '../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog, itemsCopies, keyedCopies } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { commitFile, git } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -125,13 +125,7 @@ const draftStory = (ctx, /** @type {string} */ date) =>
   at(date, () => createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]));
 
 /** A copy of `backlog()` with the items `specs`, which the file builds once for each `specs`. */
-const itemsBacklog = keyedCopies(
-  async (/** @type {Array<{ type: string, state: Record<string, unknown> }>} */ specs) => {
-    const ctx = backlog();
-    await createItems(ctx, specs);
-    return { ctx };
-  },
-);
+const itemsBacklog = itemsCopies(backlog);
 
 /** A copy of `backlog()` with the draft story of `draftStory` at `date`, built once for each date. */
 const draftAt = keyedCopies(async (/** @type {string} */ date) => {
