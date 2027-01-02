@@ -354,7 +354,7 @@ test('a read process that meets the listing view of another read process waits w
 });
 
 for (const outcome of ['commit', 'fail']) {
-  test(`a listing view that is made in the middle of a store write of another session waits for the backlog lock: its graph files and directories are of one state, ${outcome === 'commit' ? 'after the commit' : 'before a write that fails and puts its files back'}`, async (t) => {
+  test(`a listing view that is made in the middle of a store write of another session waits for the backlog lock: its graph files and directories are of one state, ${outcome === 'commit' ? 'after the commit' : 'after a write whose follow fails, which the view finishes'}`, async (t) => {
     const ctx = await featureAndStory();
     const state = joined;
     const head = git(ctx.backlogDir, 'rev-parse', 'HEAD');
