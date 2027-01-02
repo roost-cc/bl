@@ -99,6 +99,17 @@ test('atomicWriteFile stages in <backlog>/.bl/tmp and replaces the target', () =
   }
 });
 
+test('atomicWriteFile writes a file whose name is as long as a file name can be', () => {
+  const { root } = backlog();
+  const target = join(root, 'story', `${'é'.repeat(125)}.md`);
+  try {
+    atomicWriteFile(root, target, 'long\n');
+    assert.equal(readFileSync(target, 'utf8'), 'long\n');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('atomicWriteFile: a write stopped between staging and rename keeps the old bytes and leaves no stray .tmp', () => {
   const { root, target } = gitBacklog();
   _hooks.beforeRename = () => {
@@ -445,6 +456,18 @@ test('atomicWriteFile with unchanged bytes compares them byte for byte, and like
     atomicWriteFile(root, target, 'x\n', { unchanged: Buffer.from([0xff]), like });
     assert.equal(readFileSync(target, 'utf8'), 'x\n');
     assert.equal(statSync(target).mode & 0o7777, 0o600);
+  } finally {
+    _hooks.beforeRename = null;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('atomicWriteFile with mode gives the staged file those permission bits before the rename', () => {
+  const { root, target } = backlog();
+  try {
+    _hooks.beforeRename = (tmp) => assert.equal(statSync(tmp).mode & 0o7777, 0o755, 'before the rename');
+    atomicWriteFile(root, target, '#!/bin/sh\n', { mode: 0o755 });
+    assert.equal(statSync(target).mode & 0o7777, 0o755);
   } finally {
     _hooks.beforeRename = null;
     rmSync(root, { recursive: true, force: true });

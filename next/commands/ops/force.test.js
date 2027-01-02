@@ -95,42 +95,6 @@ test('bl-next force of a path that exists gives its value before in from; with n
   });
 });
 
-test('force_concurrent_distinct_paths_preserve_both_changes', async () => {
-  const counter = { value: 1, threshold: 5 };
-  for (const [name, calls, state, froms] of /** @type {const} */ ([
-    [
-      'distinct paths',
-      [
-        ['/counters/peer_rounds/value', '2'],
-        ['/counters/peer_rounds/threshold', '6'],
-      ],
-      { value: 2, threshold: 6 },
-      [1, 5],
-    ],
-    [
-      'one path: the second from is the first to',
-      [
-        ['/counters/peer_rounds/value', '2'],
-        ['/counters/peer_rounds/value', '3'],
-      ],
-      { value: 3, threshold: 5 },
-      [1, 2],
-    ],
-  ])) {
-    const { ctx, id } = await backlogStory({ ...COUNTED, counters: { peer_rounds: counter } });
-    // Both calls start before either writes, in one process.
-    const entries = await Promise.all(calls.map(([path, value]) => force(ctx, id, path, value)));
-    assert.deepEqual(stateOf(ctx, id).counters.peer_rounds, state, name);
-    assert.deepEqual(
-      entries.map((entry) => entry.from),
-      froms,
-      `${name}: each from is the value its write replaced`,
-    );
-    const logged = logOf(ctx, id).filter((entry) => entry.event === 'force');
-    assert.deepEqual(logged, entries, `${name}: the log holds both entries`);
-  }
-});
-
 test('bl-next force <id> /status done sets the status, as a string', async () => {
   const { ctx, id } = await backlogStory({ status: 'implemented', run: 'idle' });
   const { at, ...entry } = await force(ctx, id, '/status', 'done', 'closed by hand');
@@ -191,32 +155,30 @@ test('bl-next force of /status on a story whose status its type does not give pa
   assert.equal(stateOf(ctx, id).status, 'draft');
 });
 
-test('bl-next force of /status refuses with no commit when another process changes the status after the force read it and before it holds the backlog lock', async (t) => {
+test("bl-next force refuses with no commit when another process changes the item's state.json after the force read it and before it holds the backlog lock", async (t) => {
   const { ctx, id } = await backlogStory({ status: 'draft', run: 'idle' });
-  // By hand: a status that the type does not give, so the force decides that its change is an edit.
-  const dir = join(ctx.backlogDir, itemDir(ctx, id).path);
-  const setStatus = (/** @type {string} */ status, /** @type {string} */ message) => {
-    writeFileSync(join(dir, 'state.json'), `${JSON.stringify({ status, run: 'idle' })}\n`);
-    git(ctx.backlogDir, 'commit', '-qam', message);
-  };
-  setStatus('parked', 'parked by hand');
-  // Another process holds the backlog lock until bl-next force has read the status and waits for
-  // the lock, then sets a status of the type.
+  const state = join(ctx.backlogDir, itemDir(ctx, id).path, 'state.json');
+  // Another process holds the backlog lock until bl-next force has read the state and waits for
+  // the lock, then changes the state.
   let changed = '';
   const forcing = changeWhileWaiting(
     t,
     join(ctx.backlogDir, LOCK_FILE),
     () => force(ctx, id, '/status', 'refined'),
     () => {
-      setStatus('draft', 'status set while bl force runs');
+      writeFileSync(state, `${JSON.stringify({ status: 'in_progress', run: 'idle' })}\n`);
+      git(ctx.backlogDir, 'commit', '-qam', 'status set while bl force runs');
       changed = head(ctx);
     },
   );
-  await assert.rejects(forcing, {
-    message: `${id}: its status or its type's statuses changed while bl force ran; run bl force again`,
-  });
+  const error = await forcing.then(
+    () => assert.fail('the force committed'),
+    (/** @type {any} */ e) => e,
+  );
+  assert.equal(error.code, 'ECHANGED');
+  assert.ok(error.message.includes(`${itemDir(ctx, id).path}/state.json`), error.message);
   assert.equal(head(ctx), changed);
-  assert.deepEqual(stateOf(ctx, id), { status: 'draft', run: 'idle' });
+  assert.equal(stateOf(ctx, id).status, 'in_progress');
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
 });
 

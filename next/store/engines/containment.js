@@ -338,6 +338,34 @@ export function workUnit(value, id, ctx) {
 }
 
 /**
+ * The work units of the item `id`: the item itself when it is its own work unit (`workUnit`), then
+ * each work unit above it on any containment path, each once. So a story in two features has both,
+ * and an item of no work type has the work units above it. The walk goes up one level at a time,
+ * through every slot, in slot order (`slotParents`), and reads each item once, so a containment
+ * cycle (which the kind rule refuses) ends it.
+ * @param {Containment} value  a value that passes `schema`
+ * @param {string} id  an id in its printed form, of an item type
+ * @param {StoreContext} ctx
+ * @returns {string[]}
+ */
+export function workUnits(value, id, ctx) {
+  /** @type {string[]} */
+  const found = [];
+  const seen = new Set([id]);
+  for (let level = [id]; level.length > 0;) {
+    for (const item of level) if (workUnit(value, item, ctx) === item) found.push(item);
+    level = level.flatMap((item) =>
+      slotParents(value, item, ctx).filter((parent) => {
+        if (seen.has(parent) || printedType(ctx, parent) === undefined) return false;
+        seen.add(parent);
+        return true;
+      }),
+    );
+  }
+  return found;
+}
+
+/**
  * The faults of the entries of `ids`, each an existing item of one of the
  * graph's node types, by the per-item rules: each slot of the entry is a
  * slot of the child's type (`slot`); a slot holds an id when its `max` is at

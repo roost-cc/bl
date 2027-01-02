@@ -59,6 +59,14 @@ const FILES = {
  */
 export const BACKLOG_YAML = FILES['backlog.yaml'];
 
+/**
+ * The `files` of `engineBacklog` for a story that may be in two features: its slot `unit` holds a
+ * list of up to two features, so each story's entry in the containment graph is a list.
+ */
+export const STORY_IN_TWO_FEATURES = {
+  'config/items/story.yaml': `dir: stories\n${itemStatusLines('story')}parents:\n  - { name: unit, types: [feature], min: 0, max: 2 }\n`,
+};
+
 /** An end of `backlog.yaml` for `engineBacklog`: a rank graph `rank` after the graphs list. */
 export const WITH_RANK = '  - { name: rank, engine: rank, nodes: [feature, story] }\nrepos: {}\n';
 

@@ -28,7 +28,7 @@ const COMMANDS = { 'config/commands.yaml': "history: { op: history, help: Show a
 
 /**
  * A copy of its own of a backlog with the stories S-1 and S-2; S-2 has a force entry in its log after created. The
- * force write runs with the recorder on, so S-2 has its git add and git commit in the command
+ * force write runs with the recorder on, so S-2 has the git lines of its commit in the command
  * history, and S-1 has no line. The file builds it once.
  */
 const backlog = copies(async () => {

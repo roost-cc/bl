@@ -34,7 +34,7 @@ import { quote } from 'shell-quote';
 import { fileURLToPath } from 'url';
 import { checkValue, tokensOf } from '../config/check.js';
 import { git } from '../lib/child.js';
-import { withLock } from '../lib/lock.js';
+import { underBacklogLock } from './follow.js';
 import { headOf } from './commit.js';
 import { definitionFindings } from './definition-rules.js';
 import * as containment from './engines/containment.js';
@@ -306,9 +306,9 @@ function keptGraphTexts(ctx) {
  *   lookup still searches the kept items for its id (`itemDir`).
  * - It reads each graph file once, when it is made, and answers every graph
  *   read from that text (`graphFileText`).
- * - It makes these reads under the backlog lock (`withLock`), which a store
- *   write holds from its first file to its commit, or to the last file that
- *   it puts back. So the graph files and the directories of one view are of
+ * - It makes these reads under the backlog lock (`underBacklogLock`), which a store
+ *   write holds from its read, through its commit, to the end of its follow
+ *   (`follow.js`). So the graph files and the directories of one view are of
  *   one state of the backlog: the state before a store write of another
  *   session, or the state after it. The view frees the lock before any file
  *   of an item is read. A caller that holds the lock already keeps it.
@@ -316,13 +316,16 @@ function keptGraphTexts(ctx) {
  *   the view out of a store write of its own process. The view therefore
  *   waits for the end of each store write of its process that is queued or
  *   runs for the backlog (`pendingWrite`), and makes its reads when there is
- *   none: after the commit, or after the write put its files back. A view
+ *   none: after the commit and its follow, or after a write that failed. A
+ *   failed write changed no file, or left `main` with its commit and a
+ *   journal entry that the view's own take of the lock finishes. A view
  *   that is made inside the `fn` of a store write does not wait: that write
  *   has written no file yet.
  * - A view holds the lock for a few milliseconds, so a read command that
  *   meets the view of another read command waits about that long. While
  *   another command holds the lock for long, the command waits, and exits 1
- *   after 60 s (`acquireLock`).
+ *   after 60 s (`acquireLock`). The finish of a journal that a killed `bl`
+ *   left, under the lock (`underBacklogLock`), can throw too.
  * - A command that holds the backlog lock keeps it while it waits for a
  *   child process, and a view that the child makes waits for that lock. So a
  *   `backlog.format` command, a git hook and a git filter of the backlog run
@@ -353,7 +356,7 @@ export async function listingView(ctx) {
   for (;;) {
     await pendingWrite(ctx.backlogDir);
     // A store write of this process can start while the view waits for the lock: then no read, and one more wait.
-    const view = await withLock(ctx.backlogDir, () =>
+    const view = await underBacklogLock(ctx.backlogDir, () =>
       pendingWrite(ctx.backlogDir) === undefined
         ? { ...ctx, listings: dirListings(ctx), graphTexts: keptGraphTexts(ctx), parses: keptParses() }
         : null,
@@ -760,6 +763,35 @@ export function graphValues(ctx, staged = () => undefined) {
  * @returns {string|null}
  */
 export const workUnit = (ctx, graphs, id) => containment.workUnit(graphs('containment'), id, ctx);
+
+/**
+ * The work units of the item `id` by the containment graph of `graphs`
+ * (`containment.workUnits`): the item itself when it is a work unit, then
+ * every work unit above it on any containment path. A dependency entry lifts
+ * to these work units of its two items (`unitDependencies`, `waitingUnits`).
+ * @param {StoreContext} ctx
+ * @param {GraphValues} graphs
+ * @param {string} id  an id in its printed form
+ * @returns {string[]}
+ */
+export const workUnitsOf = (ctx, graphs, id) => containment.workUnits(graphs('containment'), id, ctx);
+
+/**
+ * The work units that a dependency entry of `gated` on `item` joins: it gives
+ * one edge from each work unit of `gated` (`from`) to each work unit of `item`
+ * (`to`). It gives null when the two share a work unit, so an entry inside a
+ * work unit and a self-entry join none: they are an ordering, not a block.
+ * @param {StoreContext} ctx
+ * @param {GraphValues} graphs
+ * @param {string} gated  the item that holds the entry
+ * @param {string} item  the item that the entry names
+ * @returns {{ from: string[], to: string[] } | null}
+ */
+export function entryUnits(ctx, graphs, gated, item) {
+  const from = workUnitsOf(ctx, graphs, gated);
+  const to = workUnitsOf(ctx, graphs, item);
+  return to.some((unit) => from.includes(unit)) ? null : { from, to };
+}
 
 /**
  * The work parent of the item `id` by the containment graph of `graphs`

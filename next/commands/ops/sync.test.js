@@ -5,13 +5,15 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs';
+import { appendFileSync, chmodSync, cpSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { checkValue } from '../../config/check.js';
+import { attachEdge } from '../../store/graphs.js';
 import { itemDir, listItems } from '../../store/items.js';
 import { pushBacklog } from '../../store/sync.js';
-import { contextCopies, createItems } from '../../test/helpers/engine-backlog.js';
+import { storeWrite } from '../../store/write.js';
+import { contextCopies, copyBacklog, createItems, withItemDefinition } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { commitFile, git, gitBefore, holdPushes, pushedToOrigin, withOrigin } from '../../test/helpers/git.js';
 import { stderrOfAsync } from '../../test/helpers/streams.js';
@@ -571,31 +573,163 @@ test('sync_commit_rejects_blank_message_as_usage', async () => {
   assert.equal(result.commit, head(ctx.backlogDir));
 });
 
+test('sync --commit on a detached HEAD commits nothing, keeps the edit and names git status', async () => {
+  const { ctx, ids } = await backlog();
+  git(ctx.backlogDir, 'checkout', '-q', '--detach');
+  const file = join(ctx.backlogDir, documentOf(ctx, ids[0]));
+  edit(ctx, documentOf(ctx, ids[0]));
+  const text = readFileSync(file, 'utf8');
+  const before = head(ctx.backlogDir);
+  await assert.rejects(run(ctx, 'sync', '--commit', '-m', 'detached', '--item', ids[0]), (error) => {
+    assert.ok(error.message.includes(ctx.backlogDir), error.message);
+    assert.match(error.message, /no branch.*git -C \S+ status/);
+    return true;
+  });
+  assert.equal(head(ctx.backlogDir), before);
+  assert.equal(readFileSync(file, 'utf8'), text);
+});
+
 test('sync_commit_off_main_does_not_claim_a_push', async () => {
-  for (const [checkout, branch] of [
-    [['-b', 'topic'], 'topic'],
-    [['--detach'], '(detached HEAD)'],
-  ]) {
-    const { ctx, ids } = await backlog();
-    git(ctx.backlogDir, 'checkout', '-q', ...checkout);
-    edit(ctx, documentOf(ctx, ids[0]));
-    const before = head(ctx.backlogDir, 'origin/main');
-    const out = await blNextOn(ctx, ['sync', '--commit', '-m', 'off main', '--item', ids[0]]);
-    assert.equal(out.status, 0, out.stderr);
-    assert.notEqual(head(ctx.backlogDir), before, `${branch}: the commit is made`);
-    // The command does not wait for its push, so its warning is lost; a push names it.
-    const pushed = await stderrOfAsync(() => pushBacklog(ctx.backlogDir));
-    assert.equal(pushed.value.pushed, false, branch);
-    assert.equal(git(ctx.backlogDir, 'ls-remote', 'origin', 'refs/heads/main').split('\t')[0], before, branch);
-    const warning = `warning: backlog commit not pushed: the backlog is on ${branch}, not main`;
-    assert.ok(
-      pushed.chunks
-        .join('')
-        .split('\n')
-        .some((line) => line.startsWith(warning)),
-      pushed.chunks.join(''),
-    );
+  const { ctx, ids } = await backlog();
+  git(ctx.backlogDir, 'checkout', '-q', '-b', 'topic');
+  edit(ctx, documentOf(ctx, ids[0]));
+  const before = head(ctx.backlogDir, 'origin/main');
+  const out = await blNextOn(ctx, ['sync', '--commit', '-m', 'off main', '--item', ids[0]]);
+  assert.equal(out.status, 0, out.stderr);
+  assert.notEqual(head(ctx.backlogDir), before, 'the commit is made');
+  // The command does not wait for its push, so its warning is lost; a push names it.
+  const pushed = await stderrOfAsync(() => pushBacklog(ctx.backlogDir));
+  assert.equal(pushed.value.pushed, false);
+  assert.equal(git(ctx.backlogDir, 'ls-remote', 'origin', 'refs/heads/main').split('\t')[0], before);
+  const warning = 'warning: backlog commit not pushed: the backlog is on topic, not main';
+  assert.ok(
+    pushed.chunks
+      .join('')
+      .split('\n')
+      .some((line) => line.startsWith(warning)),
+    pushed.chunks.join(''),
+  );
+});
+
+/** @type {any} */
+let unitBacklog;
+
+/**
+ * A copy of one committed backlog with the sync line, the feature F-1 and the story S-1 in its unit, both
+ * open (`copyBacklog`).
+ */
+async function withUnit() {
+  if (unitBacklog === undefined) {
+    unitBacklog = utopBacklog({ commands: 'sync: { op: sync, help: sync the backlog }\n' });
+    const open = { status: 'draft', run: 'idle' };
+    await createItems(unitBacklog, [
+      { type: 'feature', state: open },
+      { type: 'story', state: open },
+    ]);
+    await storeWrite(unitBacklog, { message: 'chore: unit' }, (w) => attachEdge(unitBacklog, w, 'S-1', 'F-1'));
   }
+  return copyBacklog(unitBacklog);
+}
+
+/** The rule and the item of each finding of a `StoreCheckError`, or of no error. */
+const rulesOf = async (/** @type {Promise<unknown>} */ commit) => {
+  const error = await commit.then(
+    () => null,
+    (/** @type {any} */ e) => e,
+  );
+  return (error?.findings ?? []).map((/** @type {any} */ f) => [f.item, f.rule]);
+};
+
+test('sync --commit checks a graph file that it does not name as HEAD holds it, not as the disk holds it', async () => {
+  const ctx = await withUnit();
+  writeFileSync(join(ctx.backlogDir, 'graphs/containment.json'), '{}\n');
+  writeFileSync(join(ctx.backlogDir, itemDir(ctx, 'F-1').path, 'state.json'), '{ "status": "done", "run": "idle" }\n');
+  const before = head(ctx.backlogDir);
+  const rules = await rulesOf(run(ctx, 'sync', '--commit', '-m', 'close', '--item', 'F-1'));
+  assert.ok(
+    rules.some(([item, rule]) => item === 'F-1' && rule === 'closed-parent'),
+    JSON.stringify(rules),
+  );
+  assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
+});
+
+test('sync --commit reads the status of an item that it does not name as HEAD holds it, also when its directory is gone from the disk', async () => {
+  const ctx = await withUnit();
+  rmSync(join(ctx.backlogDir, itemDir(ctx, 'S-1').path), { recursive: true });
+  writeFileSync(join(ctx.backlogDir, itemDir(ctx, 'F-1').path, 'state.json'), '{ "status": "done", "run": "idle" }\n');
+  const before = head(ctx.backlogDir);
+  const rules = await rulesOf(run(ctx, 'sync', '--commit', '-m', 'close', '--item', 'F-1'));
+  assert.ok(
+    rules.some(([item, rule]) => item === 'F-1' && rule === 'closed-parent'),
+    JSON.stringify(rules),
+  );
+  assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
+});
+
+test('sync --commit stops, and commits nothing, when git fails to list the item directories that HEAD holds', async () => {
+  const ctx = await withUnit();
+  edit(ctx, documentOf(ctx, 'S-1'));
+  const before = head(ctx.backlogDir);
+  const failing = gitBefore('ls-tree', 'if [ "$3" = -d ]; then echo "fatal: injected" >&2; exit 128; fi');
+  await withEnv({ PATH: `${failing}:${process.env.PATH}` }, () =>
+    assert.rejects(run(ctx, 'sync', '--commit', '-m', 'edit', '--item', 'S-1'), /injected/),
+  );
+  assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
+});
+
+test('sync --commit of a graph entry that names an item only the disk holds, not the commit, commits nothing', async () => {
+  const ctx = await withUnit();
+  const f1 = itemDir(ctx, 'F-1').path;
+  cpSync(join(ctx.backlogDir, f1), join(ctx.backlogDir, dirname(f1), 'F9-copy'), { recursive: true });
+  writeFileSync(join(ctx.backlogDir, 'graphs/containment.json'), '{ "S-1": { "unit": "F-9" } }\n');
+  const before = head(ctx.backlogDir);
+  const commit = run(ctx, 'sync', '--commit', '-m', 'move', '--item', 'S-1', '--path', 'graphs/containment.json');
+  assert.deepEqual(await rulesOf(commit), [['S-1', 'no-item']]);
+  assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
+});
+
+test('sync --commit of a graph file removed by hand checks the empty graph, and refuses a fault that the removal adds', async () => {
+  // S-1 must have a parent: a removal of the graph leaves it with none.
+  const ctx = withItemDefinition(await withUnit(), 'story', (story) => ({
+    ...story,
+    parents: story.parents.map((/** @type {any} */ slot) => ({ ...slot, min: 1 })),
+  }));
+  rmSync(join(ctx.backlogDir, 'graphs/containment.json'));
+  const before = head(ctx.backlogDir);
+  const commit = run(ctx, 'sync', '--commit', '-m', 'rm', '--item', 'S-1', '--path', 'graphs/containment.json');
+  assert.deepEqual(await rulesOf(commit), [['S-1', 'slot-count']]);
+  assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
+});
+
+test('sync --commit with a --path of a graph file whose hand edit names no item commits nothing: no-item', async () => {
+  const ctx = await withUnit();
+  writeFileSync(join(ctx.backlogDir, 'graphs/containment.json'), '{ "S-1": { "unit": "F-9" } }\n');
+  const before = head(ctx.backlogDir);
+  const commit = run(ctx, 'sync', '--commit', '-m', 'move', '--item', 'S-1', '--path', 'graphs/containment.json');
+  assert.deepEqual(await rulesOf(commit), [['S-1', 'no-item']]);
+  assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
+});
+
+test('sync --commit of a hand edit to a graph file that breaks no rule commits it, beside a fault that it does not add', async () => {
+  const ctx = await withUnit();
+  // A fault that HEAD already holds: S-2 names no item.
+  const graph = join(ctx.backlogDir, 'graphs/containment.json');
+  writeFileSync(graph, '{ "S-1": { "unit": "F-1" }, "S-2": { "unit": "F-9" } }\n');
+  git(ctx.backlogDir, 'commit', '-q', '-am', 'a fault');
+  writeFileSync(graph, '{ "S-2": { "unit": "F-9" } }\n');
+  const { result } = await run(
+    ctx,
+    'sync',
+    '--commit',
+    '-m',
+    'detach',
+    '--item',
+    'S-1',
+    '--path',
+    'graphs/containment.json',
+  );
+  assert.equal(result.commit, head(ctx.backlogDir));
+  assert.equal(git(ctx.backlogDir, 'show', 'HEAD:graphs/containment.json'), '{ "S-2": { "unit": "F-9" } }');
 });
 
 test('sync --commit with nothing changed under the named paths makes no commit and pushes nothing', async () => {

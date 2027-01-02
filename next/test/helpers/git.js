@@ -151,9 +151,8 @@ export function withOrigin(dir) {
 /**
  * Wait (`waitUntil`) until the `main` of the clone `dir`'s `origin` is the
  * clone's `main`: a store write and `bl sync --commit` push through the
- * detached `bl-push`, which ends after they return. It reads `main`,
- * not `HEAD`, at each check: during the rebase of a refused push, `HEAD` is
- * detached on `origin/main`, and `main` moves when the rebase ends.
+ * detached `bl-push`, which ends after they return. It reads `main` at each
+ * check.
  * @param {string} dir
  * @returns {Promise<string>}  the commit
  */
@@ -227,7 +226,8 @@ export function gitBefore(command, before) {
 
 /**
  * A new directory with a `git` whose `update-ref` exits 128, after it moved the ref when `moves` is true,
- * and whose `rev-parse … HEAD` then fails: a commit whose outcome bl cannot know.
+ * and whose `rev-parse … HEAD` or `rev-parse … refs/heads/main` then fails: a commit whose outcome bl
+ * cannot know.
  * @param {boolean} moves
  * @returns {string}  the directory
  */
@@ -240,7 +240,7 @@ export function gitUnknownUpdate(moves) {
     [
       '#!/bin/sh',
       `if [ "$1" = update-ref ]; then ${moves ? `${real} "$@" && ` : ''}: > ${mark}; exit 128; fi`,
-      `if [ "$1" = rev-parse ] && [ -e ${mark} ] && [ "$4" = HEAD ]; then echo injected >&2; exit 128; fi`,
+      `if [ "$1" = rev-parse ] && [ -e ${mark} ] && [ "$4" = HEAD -o "$4" = refs/heads/main ]; then echo injected >&2; exit 128; fi`,
       `exec ${real} "$@"`,
     ].join('\n'),
     { mode: 0o755 },

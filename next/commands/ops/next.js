@@ -15,15 +15,16 @@
  *    units that the chain does not hold, by `id_prefix`, then `id_number`.
  * 3. Candidates: the open units in unit order; with `--after <id>`, only the
  *    work units of the items that wait for `<id>` or an item below it
- *    (`dependencyEdges`), without `<id>`'s own unit.
+ *    (`waitingUnits`): an entry whose two items share a work unit gives none.
  * 4. The reason of a candidate U: `held: <run state>` when a live process
  *    holds it: its run state is `active`, or it is `gated`,
  *    `gated before` or `waiting` and a process holds its item lock.
  *    Otherwise `waits for: <ids>` when it has blockers: the open work units
- *    named by the unmet entries of U, each once, in entry order. The unmet
+ *    of the unmet entries of U, each once, in entry order. The unmet
  *    entries are the dependency entries, under any status, of U and of each
- *    item below U, that name an item outside U and are not true
- *    (`failingDependencies`). Otherwise none.
+ *    item below U, whose named item shares no work unit with the item that
+ *    holds the entry, and that are not true (`unitDependencies`, which
+ *    `bl tree <id>` reads too). Otherwise none.
  * 5. The choice: each candidate with a reason is skipped; the first one
  *    without is the answer, and the op stops there.
  *
@@ -34,14 +35,14 @@
  */
 
 import { engineRecord, itemClosed } from '../../engine/conditions.js';
-import { failingDependencies } from '../../engine/gates.js';
+import { unitDependencies } from '../../engine/gates.js';
 import { HELD_KINDS, parseRun } from '../../engine/run-state.js';
 import { itemHolder } from '../../lib/lock.js';
-import { dependencyEntries, descendantsOf, graphValues, onListingView, workUnit } from '../../store/graphs.js';
+import { graphValues, onListingView, workUnit } from '../../store/graphs.js';
 import { existingItem, idOf, listItems } from '../../store/items.js';
 import { recordReader } from '../../store/record.js';
 import { recordSchemaWith } from '../select.js';
-import { byId, dependencyEdges, list } from './list.js';
+import { byId, dependencyEdges, list, waitingUnits } from './list.js';
 
 /** The `list` record with `skipped` and `after`. */
 const SCHEMA = recordSchemaWith('next-record.schema.json', {
@@ -96,30 +97,20 @@ export const next = {
       ];
       let candidates = order;
       if (last !== null) {
-        const { waitedBy } = dependencyEdges(graphs);
-        const own = workUnit(ctx, graphs, last);
-        const waiting = new Set(
-          [last, ...descendantsOf(graphs, last)]
-            .flatMap((id) => waitedBy.get(id) ?? [])
-            .map((id) => workUnit(ctx, graphs, id)),
-        );
-        candidates = order.filter((id) => id !== own && waiting.has(id));
+        const waiting = waitingUnits(ctx, graphs, dependencyEdges(graphs).waitedBy, last);
+        candidates = order.filter((id) => waiting.has(id));
       }
 
       /** The reason to skip the open unit `id`, or null. */
       const reason = async (/** @type {string} */ id) => {
         const record = /** @type {Record<string, any>} */ (open.get(id));
         if (held(ctx.backlogDir, record)) return `held: ${record.run}`;
-        const blockers = new Set();
-        for (const item of [id, ...descendantsOf(graphs, id)]) {
-          const entries = dependencyEntries(graphs, item).filter((e) => workUnit(ctx, graphs, e.item) !== id);
-          if (entries.length === 0) continue;
-          const gated = item === id ? record : engineRecord(ctx, read(item));
-          for (const { entry } of await failingDependencies(ctx, gated, entries)) {
-            const unit = workUnit(ctx, graphs, /** @type {{ item: string }} */ (entry).item);
-            if (unit !== null && open.has(unit)) blockers.add(unit);
-          }
-        }
+        const recordOf = (/** @type {string} */ item) => (item === id ? record : engineRecord(ctx, read(item)));
+        const blockers = new Set(
+          (await unitDependencies(ctx, graphs, id, /** @type {any} */ (recordOf)))
+            .filter(({ unmet, unit }) => unmet && unit !== null && open.has(unit))
+            .map(({ unit }) => unit),
+        );
         return blockers.size === 0 ? null : `waits for: ${[...blockers].join(', ')}`;
       };
 

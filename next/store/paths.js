@@ -19,7 +19,6 @@ import { existsSync, statSync } from 'fs';
 import { join } from 'path';
 import { git } from '../lib/child.js';
 import { checkInside, existingItem, itemIdOfName, itemTypes, typeDir } from './items.js';
-import { parsePorcelainZ } from './sync.js';
 
 /** @typedef {import('./items.js').StoreContext} StoreContext */
 
@@ -27,7 +26,8 @@ import { parsePorcelainZ } from './sync.js';
 export class PathRefused extends Error {}
 
 /** Whether the backlog-relative `path` is `dir` or inside it. */
-const within = (path, dir) => path === dir || path.startsWith(`${dir}/`);
+export const within = (/** @type {string} */ path, /** @type {string} */ dir) =>
+  path === dir || path.startsWith(`${dir}/`);
 
 /**
  * Each of `paths` as a pathspec that git reads as the file or directory it
@@ -39,6 +39,19 @@ const within = (path, dir) => path === dir || path.startsWith(`${dir}/`);
 export const literal = (paths) => paths.map((p) => `:(literal)${p}`);
 
 /**
+ * Why `--path` refuses the name `p` by its spelling, or `null`: a name that
+ * starts with a colon reads as a git pathspec, and glob characters read as a
+ * pattern.
+ * @param {string} p
+ * @returns {string|null}
+ */
+export function spellingProblem(p) {
+  if (p.startsWith(':')) return 'is a git pathspec, not a path';
+  if (/[*?[\]\\]/.test(p)) return 'holds glob characters';
+  return null;
+}
+
+/**
  * Why the `--path` value `p` is refused, or `null` when it names one backlog
  * file or directory that is not item data.
  * @param {StoreContext} ctx
@@ -47,8 +60,8 @@ export const literal = (paths) => paths.map((p) => `:(literal)${p}`);
  */
 function pathProblem(ctx, p) {
   if (p === '') return 'is empty';
-  if (p.startsWith(':')) return 'is a git pathspec, not a path';
-  if (/[*?[\]\\]/.test(p)) return 'holds glob characters';
+  const spelling = spellingProblem(p);
+  if (spelling !== null) return spelling;
   if (p.startsWith('/')) return 'is absolute, not relative to the backlog';
   const segments = p.split('/');
   if (segments.some((s) => s === '' || s === '.' || s === '..')) return 'is not a normalized relative path';
@@ -154,10 +167,35 @@ export function committablePaths(ctx, paths) {
  * @throws {Error} when git cannot list the files
  */
 export function pathsListed(root, paths, args) {
-  const files = gitList(root, ['ls-files', '-z', ...args, '--', ...literal(paths)])
-    .split('\0')
-    .filter(Boolean);
+  const files = gitPaths(root, ['ls-files', '-z', ...args, '--', ...literal(paths)]);
   return paths.filter((p) => files.some((f) => within(f, p)));
+}
+
+/**
+ * The paths of the `-z` listing of `git …args` in the backlog at `root`, each
+ * as git wrote it (`gitList`). A name whose bytes are not UTF-8 has no string
+ * that names the same file, so it is an error: bl acts on no path it cannot
+ * name.
+ * @param {string} root
+ * @param {readonly string[]} args
+ * @returns {string[]}
+ * @throws {Error} when git fails, or lists a name that is not UTF-8
+ */
+export function gitPaths(root, args) {
+  const out = /** @type {Buffer} */ (/** @type {unknown} */ (gitList(root, args, { encoding: 'buffer' })));
+  /** @type {string[]} */
+  const paths = [];
+  for (let start = 0; start < out.length;) {
+    const nul = out.indexOf(0, start);
+    const bytes = out.subarray(start, nul === -1 ? out.length : nul);
+    start += bytes.length + 1;
+    const path = bytes.toString('utf8');
+    if (!Buffer.from(path, 'utf8').equals(bytes)) {
+      throw new Error(`git ${args[0]} in ${root} lists a file name that is not UTF-8: ${JSON.stringify(path)}`);
+    }
+    if (path.length > 0) paths.push(path);
+  }
+  return paths;
 }
 
 /**
@@ -198,6 +236,30 @@ export function markdownFiles(ctx, paths, { changed }) {
   const listed = changed ? parsePorcelainZ(out) : out.split('\0');
   const files = listed.filter((f) => f.endsWith('.md') && existsSync(join(ctx.backlogDir, f)) && inside(ctx, f));
   return [...new Set(files)].sort();
+}
+
+/**
+ * The paths of `git status --porcelain=v1 -z --untracked-files=all` output. A
+ * rename or a copy, in the index column or in the work-tree column, gives its
+ * source as the next field; both are returned.
+ * @param {string} out
+ * @returns {string[]}
+ */
+export function parsePorcelainZ(out) {
+  const fields = String(out ?? '')
+    .split('\0')
+    .filter((f) => f.length > 0);
+  const paths = [];
+  for (let i = 0; i < fields.length; i++) {
+    const f = fields[i];
+    const code = f.slice(0, 2);
+    paths.push(f.slice(3));
+    if (/[RC]/.test(code)) {
+      i += 1;
+      if (fields[i]) paths.push(fields[i]);
+    }
+  }
+  return paths;
 }
 
 /** Whether the backlog file `path` resolves, through its links, inside the backlog. */

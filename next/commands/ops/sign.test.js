@@ -246,20 +246,23 @@ for (const { name, options, argv, edit, reason } of REFUSALS) {
   });
 }
 
-test('sign_rechecks_section_under_lock_before_log_append: a section edit that commits while bl-next sign signs makes it refuse, with no signature entry', async (t) => {
+// Another process holds the backlog lock until bl-next sign has read the document, signed the
+// section and waits for the lock, then edits the Summary. The store write compares the whole
+// document that the op read, so an edit of a section that the op does not sign makes it refuse too.
+test('bl-next sign refuses, with no signature entry, when a commit edits the Summary of the document while it signs', async (t) => {
   const { ctx, id } = await backlog();
-  // Another process holds the backlog lock until bl-next sign has read the section, signed it and
-  // waits for the lock, then edits the section.
   const signing = changeWhileWaiting(
     t,
     join(ctx.backlogDir, LOCK_FILE),
     () => sign(ctx, id, 'Implementation Plan'),
-    () =>
-      editDocument(ctx, id, (text) =>
-        text.replace('## Implementation Plan\n', '## Implementation Plan\n\n1. Read it.\n'),
-      ),
+    () => editDocument(ctx, id, (text) => text.replace('## Summary\n', '## Summary\n\nEdited.\n')),
   );
-  await assert.rejects(signing, { message: `${id}: "Implementation Plan" changed while bl sign signed it` });
+  const error = await signing.then(
+    () => assert.fail('the op signed'),
+    (/** @type {any} */ e) => e,
+  );
+  assert.equal(error.code, 'ECHANGED');
+  assert.ok(error.message.includes(`${itemDir(ctx, id).path}/${DOCUMENT}`), error.message);
   assert.deepEqual(
     logOf(ctx, id).filter(({ event }) => event === 'signature'),
     [],

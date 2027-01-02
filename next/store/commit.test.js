@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs, { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import fs, { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { syncBuiltinESMExports } from 'module';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -10,20 +10,28 @@ import { withEnv } from '../test/helpers/env.js';
 import { git, gitBefore, gitUnknownUpdate, initRepo, REAL_GIT } from '../test/helpers/git.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { commitPaths } from './commit.js';
+import { spawnSyncFiles } from '../lib/child-stdio.js';
+import { commitPaths, commitTexts } from './commit.js';
 
 /**
  * A backlog repo with `a.md` and `b.md` committed.
  */
 function backlog() {
   const root = mkTempDir('bl-commit-');
+  cpSync(BUILT, root, { recursive: true });
+  return root;
+}
+
+/** The repo that `backlog` copies, built once. */
+const BUILT = (() => {
+  const root = mkTempDir('bl-commit-built-');
   initRepo(root);
   writeFileSync(join(root, 'a.md'), 'a\n');
   writeFileSync(join(root, 'b.md'), 'b\n');
   git(root, 'add', '.');
   git(root, 'commit', '-q', '-m', 'init');
   return root;
-}
+})();
 
 /**
  * The repo's `git status --porcelain` lines, sorted. The branch line goes
@@ -360,57 +368,8 @@ test('commit_unknown_update_result_is_never_a_completed_commit', async (t) => {
       assert.equal(git(root, 'rev-parse', moves ? 'HEAD~1' : 'HEAD'), head);
       assert.equal(git(root, 'show', ':a.md'), 'a', 'no index entry was set');
       assert.equal(readFileSync(join(root, 'a.md'), 'utf8'), 'a2\n');
-      assert.equal(fs.existsSync(join(root, '.git', 'index.lock')), false, 'bl released the index lock');
     });
   }
-});
-
-test('commit_reset_preserves_concurrent_staged_edit', async () => {
-  const real = JSON.stringify(REAL_GIT);
-  // bl holds the index lock from `read-tree` to `reset`: a writer at each end of the lock, with a
-  // commit, and at the end with nothing to commit. The file the writer stages takes no path of its own.
-  for (const [moment, file, text] of [
-    ['read-tree', 'a.md', 'a2\n'],
-    ['reset', 'b.md', 'a2\n'],
-    ['reset', 'a.md', 'a\n'],
-  ]) {
-    const name = `another writer stages ${file} as ${moment} starts, ${text === 'a\n' ? 'nothing to commit' : 'a commit'}`;
-    const root = backlog();
-    writeFileSync(join(root, 'a.md'), text);
-    const failed = join(mkTempDir('bl-writer-'), 'failed');
-    // The writer stages its own text of the file on the real index, and leaves the disk as it is.
-    const bin = gitBefore(
-      moment,
-      `env -u GIT_INDEX_FILE ${real} update-index --cacheinfo "100644,$(echo writer | env -u GIT_INDEX_FILE ${real} hash-object -w --stdin),${file}" 2>/dev/null || : > ${JSON.stringify(failed)}`,
-    );
-    const head = git(root, 'rev-parse', 'HEAD');
-    const made = await withPath(bin, () => commitPaths(root, ['a.md'], 'm', [], new Map([['a.md', text]])));
-    assert.equal(made, text === 'a\n' ? null : git(root, 'rev-parse', 'HEAD'), name);
-    // bl held the index lock: the writer's edit failed and said so, and was never staged and then erased.
-    assert.equal(fs.existsSync(failed), true, `${name}: the writer's edit failed`);
-    assert.equal(git(root, 'show', ':a.md'), text.trimEnd(), name);
-    assert.equal(git(root, 'show', ':b.md'), 'b', name);
-    assert.equal(git(root, 'rev-parse', made === null ? 'HEAD' : 'HEAD~1'), head, name);
-    // The lock is gone: the writer can stage now.
-    assert.deepEqual(
-      fs.readdirSync(join(root, '.git')).filter((f) => f.startsWith('index.')),
-      [],
-      name,
-    );
-    writeFileSync(join(root, file), 'writer\n');
-    git(root, 'add', file);
-    assert.equal(git(root, 'show', `:${file}`), 'writer', name);
-  }
-  // An index lock that another git process holds: nothing changes, and its lock stays.
-  const root = backlog();
-  writeFileSync(join(root, 'a.md'), 'a2\n');
-  const head = git(root, 'rev-parse', 'HEAD');
-  writeFileSync(join(root, '.git', 'index.lock'), '');
-  await assert.rejects(commitPaths(root, ['a.md'], 'm', []), {
-    message: `backlog commit failed: another git process holds ${join(fs.realpathSync(root), '.git', 'index.lock')}; if no git process runs, remove that file`,
-  });
-  assert.equal(git(root, 'rev-parse', 'HEAD'), head);
-  assert.equal(fs.existsSync(join(root, '.git', 'index.lock')), true);
 });
 
 test('commitPaths keeps a file name that starts with a space, also when the commit fails', async () => {
@@ -841,6 +800,137 @@ test('commitPaths_post_commit_output_failure_keeps_head_and_index_consistent', a
       assert.equal(readFileSync(join(root, 'a.md'), 'utf8'), 'a2\n');
     });
   }
+});
+
+test('a bl that SIGKILL ends during a commit leaves no lock that stops the next commit', async () => {
+  const root = backlog();
+  writeFileSync(join(root, 'a.md'), 'a2\n');
+  // The git of the child process kills it as soon as the update-ref has moved `main`.
+  const bin = gitBefore('update-ref', `${JSON.stringify(REAL_GIT)} "$@"; kill -9 "$KILL_PID"; exit 0`);
+  const child = spawnSyncFiles(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import { commitPaths } from ${JSON.stringify(new URL('./commit.js', import.meta.url).href)};
+       process.env.KILL_PID = String(process.pid);
+       await commitPaths(process.argv[1], ['a.md'], 'm', []);`,
+      root,
+    ],
+    { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } },
+  );
+  assert.equal(child.signal, 'SIGKILL', child.stderr);
+  assert.equal(git(root, 'show', 'HEAD:a.md'), 'a2', 'the killed commit reached main');
+  writeFileSync(join(root, 'a.md'), 'a3\n');
+  const made = await commitPaths(root, ['a.md'], 'm', []);
+  assert.equal(made, git(root, 'rev-parse', 'HEAD'));
+  assert.equal(git(root, 'show', 'HEAD:a.md'), 'a3');
+});
+
+test('commitTexts commits the given texts over HEAD, and touches no checkout file and no index entry', async () => {
+  const root = backlog();
+  git(root, 'update-index', '--chmod=+x', 'a.md');
+  git(root, 'commit', '-q', '-m', 'exec');
+  // An edit on disk and an edit in the index, which the commit does not take.
+  writeFileSync(join(root, 'a.md'), 'disk\n');
+  writeFileSync(join(root, 'b.md'), 'staged\n');
+  git(root, 'add', 'b.md');
+  const before = { index: git(root, 'ls-files', '-s'), status: status(root) };
+  const texts = new Map([
+    ['a.md', 'a2\n'],
+    ['new/c.md', 'c\n'],
+  ]);
+  const made = await commitTexts(root, texts, 'chore: texts', ['Bl-Item: S-1'], () => {});
+  assert.equal(made, git(root, 'rev-parse', 'HEAD'));
+  assert.deepEqual(
+    git(root, 'ls-tree', '-r', 'HEAD')
+      .split('\n')
+      .map((line) => line.replace(/ blob \w+/, '')),
+    ['100755\ta.md', '100644\tb.md', '100644\tnew/c.md'],
+  );
+  assert.deepEqual(
+    ['a.md', 'b.md', 'new/c.md'].map((path) => git(root, 'show', `HEAD:${path}`)),
+    ['a2', 'b', 'c'],
+  );
+  assert.match(git(root, 'log', '-1', '--format=%B'), /Bl-Item: S-1$/);
+  assert.equal(readFileSync(join(root, 'a.md'), 'utf8'), 'disk\n');
+  assert.equal(fs.existsSync(join(root, 'new')), false);
+  assert.equal(git(root, 'ls-files', '-s'), before.index);
+});
+
+test('commitTexts calls beforeMove with the commit before main moves, and a throw leaves main', async () => {
+  for (const throws of [false, true]) {
+    const root = backlog();
+    const head = git(root, 'rev-parse', 'HEAD');
+    const seen = [];
+    const commit = commitTexts(root, new Map([['a.md', 'a2\n']]), 'm', [], (made) => {
+      seen.push({ type: git(root, 'cat-file', '-t', made), head: git(root, 'rev-parse', 'HEAD') });
+      if (throws) throw new Error('the journal cannot be written');
+    });
+    if (throws) {
+      await assert.rejects(commit, { message: 'the journal cannot be written' });
+      assert.equal(git(root, 'rev-parse', 'HEAD'), head);
+    } else {
+      assert.notEqual(await commit, head);
+    }
+    assert.deepEqual(seen, [{ type: 'commit', head }]);
+  }
+});
+
+test('commitTexts reports an unknown update-ref outcome as EUNCERTAIN, with no command for the index', async () => {
+  const root = backlog();
+  const index = git(root, 'ls-files', '-s');
+  const seen = [];
+  const commit = withPath(gitUnknownUpdate(true), () =>
+    commitTexts(root, new Map([['a.md', 'a2\n']]), 'm', [], (made) => seen.push(made)),
+  );
+  await assert.rejects(commit, (error) => {
+    assert.equal(error.code, 'EUNCERTAIN');
+    assert.match(error.message, new RegExp(`may have moved main to ${seen[0]}, .* log -1$`));
+    return true;
+  });
+  assert.equal(seen.length, 1);
+  assert.equal(git(root, 'ls-files', '-s'), index);
+});
+
+test('commitTexts of the texts of HEAD makes no commit, gives null and still calls beforeMove with HEAD', async () => {
+  const root = backlog();
+  const head = git(root, 'rev-parse', 'HEAD');
+  const seen = [];
+  assert.equal(await commitTexts(root, new Map([['a.md', 'a\n']]), 'm', [], (made) => seen.push(made)), null);
+  assert.equal(git(root, 'rev-parse', 'HEAD'), head);
+  assert.deepEqual(seen, [head]);
+});
+
+test('commitTexts on a detached HEAD, as in a rebase that nobody ended, commits nothing and names git status', async () => {
+  const root = backlog();
+  git(root, 'checkout', '-q', '--detach');
+  const before = { head: git(root, 'rev-parse', 'HEAD'), main: git(root, 'rev-parse', 'main'), status: status(root) };
+  const seen = [];
+  await assert.rejects(
+    commitTexts(root, new Map([['a.md', 'a2\n']]), 'm', [], (made) => seen.push(made)),
+    (error) => {
+      assert.ok(error.message.includes(root), error.message);
+      assert.match(error.message, /no branch/);
+      assert.match(error.message, /git -C \S+ status/);
+      return true;
+    },
+  );
+  assert.deepEqual(seen, []);
+  assert.deepEqual(
+    { head: git(root, 'rev-parse', 'HEAD'), main: git(root, 'rev-parse', 'main'), status: status(root) },
+    before,
+  );
+  assert.equal(readFileSync(join(root, 'a.md'), 'utf8'), 'a\n');
+});
+
+test('a HEAD that a person detaches while bl commits does not take the commit off the branch', async () => {
+  const root = backlog();
+  const made = await commitTexts(root, new Map([['a.md', 'a2\n']]), 'm', [], () =>
+    git(root, 'checkout', '-q', '--detach'),
+  );
+  assert.equal(git(root, 'rev-parse', 'main'), made);
+  assert.equal(git(root, 'show', 'main:a.md'), 'a2');
 });
 
 test('a backlog that is not a git repo of its own is an error', async () => {

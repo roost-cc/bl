@@ -24,7 +24,7 @@ The stories of {{item_id}} now:
 3. For each dependency, write one entry on the later story, so that it starts only after the
    earlier story is implemented:
    `bl depend <later story> in_progress <earlier story> 'status == "implemented"'`. Check
-   `bl tree <later story>` first, and write no entry that is already there.
+   `bl tree --id <later story>` first, and write no entry that is already there.
 4. Write no entry that would make a cycle. If two stories each need the other's change, write no
    entry for them, and escalate (see **When you are blocked**): the cut of the stories is wrong.
 5. Commit the backlog with an `--item` for each story that got an entry (see **Commits**). If you

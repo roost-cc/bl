@@ -140,12 +140,47 @@ function configStamp(backlogDir, operator) {
 }
 
 /**
+ * The last line of the error of a start that `renewer` made again and that failed. The process
+ * started on another configuration, so the fault can be a key or a name that a newer bl wrote and
+ * the code of this process does not know: a new process of the installed bl then reads it.
+ */
+const CHANGED =
+  'The configuration changed while this process ran. If a newer bl wrote it, run the command again; ' +
+  'bl resume <id> continues a flow that crashed.';
+
+/**
+ * The last line of the error of a scan of the files that failed. The scan did not finish, so it
+ * does not say whether the files changed: the cause can also be the process, for example one that
+ * has no file descriptor left.
+ */
+const UNREAD =
+  'This process could not scan the configuration files for a change. When they can be read, run the ' +
+  'command again; bl resume <id> continues a flow that crashed.';
+
+/**
+ * `fn()`, or its error with `line` as the last line of the message.
+ * @template T
+ * @param {string} line
+ * @param {() => T} fn
+ * @returns {T}
+ */
+function withLastLine(line, fn) {
+  try {
+    return fn();
+  } catch (error) {
+    /** @type {Error} */ (error).message += `\n${line}`;
+    throw error;
+  }
+}
+
+/**
  * The `current` of a start: what `start` gives from the files as they are now, made by `again`
  * with every check of the start, or null when no file that the start reads has changed since the
  * call to `renewer` (`configStamp`). A process that runs or waits long, such as a flow, calls it
  * so that its checks and its store writes judge an item by the item definitions of today; a
- * definition that the start refuses throws its `ConfigurationFaults`. It makes the start again
- * once for each new stamp.
+ * definition that the start refuses throws its `ConfigurationFaults`. A start made again that
+ * fails throws its own error, with `CHANGED` as the last line of the message; a scan of the files
+ * that fails throws its own error with `UNREAD`. It makes the start again once for each new stamp.
  * @param {string} backlogDir
  * @param {string} operator  the operator's configuration directory
  * @param {() => Started} again
@@ -156,9 +191,9 @@ export function renewer(backlogDir, operator, again) {
   /** @type {{ stamp: string, started: Started }|null} */
   let renewed = null;
   return () => {
-    const now = configStamp(backlogDir, operator);
+    const now = withLastLine(UNREAD, () => configStamp(backlogDir, operator));
     if (now === stamp) return null;
-    if (renewed?.stamp !== now) renewed = { stamp: now, started: again() };
+    if (renewed?.stamp !== now) renewed = { stamp: now, started: withLastLine(CHANGED, again) };
     return renewed.started;
   };
 }

@@ -53,7 +53,7 @@ const edgeOp = (verb, words, edge) => ({
   run: async (args, ctx) => {
     const child = existingItem(ctx, /** @type {string} */ (args.child)).id;
     const parent = existingItem(ctx, /** @type {string} */ (args.parent)).id;
-    return await storeWrite(ctx, { message: `${child}: ${words} ${parent} (bl ${verb})` }, async (w) => {
+    return await storeWrite(ctx, { message: `${child}: ${words} ${parent} (bl ${verb})` }, async (w, ctx) => {
       const current = record(ctx, child);
       if (await statusHas(ctx, current, 'started')) {
         throw new Error(

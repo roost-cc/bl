@@ -4,10 +4,11 @@ import { readdirSync, readFileSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { join, sep } from 'path';
 import { STEPS } from '../../engine/flow-set.js';
+import { runFlow } from '../../engine/runner.js';
 import { holderOf } from '../../lib/kernel-lock.js';
 import { itemLockPath, LOCK_FILE } from '../../lib/lock.js';
 import { itemDir } from '../../store/items.js';
-import { copies, engineBacklog, storyCopies } from '../../test/helpers/engine-backlog.js';
+import { copies, createItems, definedSteps, engineBacklog, storyCopies } from '../../test/helpers/engine-backlog.js';
 import { assertPushHoldsNoBacklogLock } from '../../test/helpers/fake-ssh.js';
 import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
 import { assertSubject, git, subjectAt, withOrigin } from '../../test/helpers/git.js';
@@ -21,14 +22,17 @@ import { writeOutput } from '../output.js';
 import { OPS } from './index.js';
 
 /**
- * A copy of its own of a backlog with the uTop flow set and an `outcome` line in `commands.yaml`
- * that names the op, which the file builds once.
+ * A backlog with the uTop flow set, the flow files `flows` and an `outcome` line in `commands.yaml`
+ * that names the op.
+ * @param {Record<string, string>} [flows]  more flow files, as `engineBacklog` takes them
  */
-const backlog = copies(() =>
-  engineBacklog({}, undefined, undefined, {
+const outcomeBacklog = (flows = {}) =>
+  engineBacklog(flows, undefined, undefined, {
     'config/commands.yaml': 'outcome: { op: outcome, help: record the outcome of a box by hand }\n',
-  }),
-);
+  });
+
+/** A copy of its own of `outcomeBacklog()`, which the file builds once. */
+const backlog = copies(() => outcomeBacklog());
 
 /** A copy of `backlog()` with one story of the state it is given (`storyCopies`). */
 const backlogStory = storyCopies(backlog);
@@ -138,30 +142,65 @@ test("bl-next outcome on a closed item that waits at a box refuses with closedRe
   assert.equal(head(ctx), base);
 });
 
-test('bl-next outcome reads the run state again in its store write: another process that changes the run state while the outcome waits for the backlog lock makes it refuse', async (t) => {
-  for (const [run, message] of [
-    ['idle', 'the run state is idle; an outcome is for a box that is active, interrupted or waiting'],
-    ['waiting: close', 'the run state changed to waiting: close; no outcome is recorded'],
-  ]) {
-    const { ctx, id } = await backlogStory({ status: 'in_progress', run: 'waiting: wait_implement' });
-    // The outcome reads waiting, then waits for the lock while the other process changes the run state.
-    const recorded = changeWhileWaiting(
-      t,
-      join(ctx.backlogDir, LOCK_FILE),
-      () => OPS.outcome.run({ id, outcome: 'success' }, /** @type {any} */ ({ ...ctx, ops: OPS })),
-      () => {
-        const state = join(ctx.backlogDir, itemDir(ctx, id).path, 'state.json');
-        writeFileSync(state, `${JSON.stringify({ status: 'in_progress', run })}\n`);
-        git(ctx.backlogDir, 'commit', '-qm', `${id}: force /run`, '--', state);
+test("bl-next outcome refuses, and records nothing, when another process changes the item's state.json while the outcome waits for the backlog lock", async (t) => {
+  const { ctx, id } = await backlogStory({ status: 'in_progress', run: 'waiting: wait_implement' });
+  // The outcome reads waiting, then waits for the lock while the other process changes the run state.
+  const recorded = changeWhileWaiting(
+    t,
+    join(ctx.backlogDir, LOCK_FILE),
+    () => OPS.outcome.run({ id, outcome: 'success' }, /** @type {any} */ ({ ...ctx, ops: OPS })),
+    () => {
+      const state = join(ctx.backlogDir, itemDir(ctx, id).path, 'state.json');
+      writeFileSync(state, `${JSON.stringify({ status: 'in_progress', run: 'waiting: close' })}\n`);
+      git(ctx.backlogDir, 'commit', '-qm', `${id}: force /run`, '--', state);
+    },
+  );
+  const error = await recorded.then(
+    () => assert.fail('the op recorded an outcome'),
+    (/** @type {any} */ e) => e,
+  );
+  assert.equal(error.code, 'ECHANGED');
+  assert.ok(error.message.includes(`${itemDir(ctx, id).path}/state.json`), error.message);
+  assert.deepEqual(
+    logOf(ctx, id).filter((entry) => entry.event === 'outcome'),
+    [],
+  );
+});
+
+test("an outcome that bl-next outcome commits after the step returned, before the box's commit, wins: the box decides again and follows its arrow", async () => {
+  // The defined steps with no step gates and no post-conditions, so each box of the run entry goes on.
+  const ctx = outcomeBacklog({ 'defined-steps.yaml': definedSteps() });
+  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'refined', run: 'idle' } }]);
+  const base = head(ctx);
+  /** @type {Promise<unknown>|undefined} */
+  let written;
+  /** @type {string[]} */
+  const ran = [];
+  // Each step gives success. implement's first run starts the op and does not wait for it: the op
+  // queues its store write, which commits after the runner read the log.
+  const catalogue = Object.fromEntries(
+    Object.entries(UTOP_STEPS).map(([name, step]) => [
+      name,
+      {
+        ...step,
+        run: async (/** @type {any} */ s) => {
+          ran.push(s.box);
+          if (s.box === 'implement') {
+            written ??= OPS.outcome.run({ id, outcome: 'failure' }, /** @type {any} */ ({ ...ctx, ops: OPS }));
+          }
+          return 'success';
+        },
       },
-    );
-    await assert.rejects(recorded, { message: `${id}: ${message}` }, run);
-    assert.deepEqual(
-      logOf(ctx, id).filter((entry) => entry.event === 'outcome'),
-      [],
-      run,
-    );
-  }
+    ]),
+  );
+  await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue });
+  // implement's failure arrow goes to notify_implement; the step's success would go on to in_unit.
+  assert.deepEqual(ran.slice(0, 3), ['prepare', 'implement', 'notify_implement']);
+  assert.equal(/** @type {any} */ (await written)?.outcome, 'failure');
+  const subjects = git(ctx.backlogDir, 'log', '--format=%s', `${base}..HEAD`).split('\n');
+  assert.ok(subjects.includes(`${id}: implement failure`), subjects.join('\n'));
+  const logged = logOf(ctx, id).find((entry) => entry.event === 'outcome');
+  assert.deepEqual([logged?.box, logged?.outcome, logged?.by], ['implement', 'failure', 'operator']);
 });
 
 test('bl-next outcome on an item that does not exist names it, with no commit', async () => {

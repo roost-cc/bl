@@ -162,7 +162,7 @@ test('bl-next run <id> on a story whose status the entry does not start from exi
 // the command history
 // ---------------------------------------------------------------------------
 
-test('bl-next run <id> records its git add and git update-ref in the command history, and no git read', async () => {
+test('bl-next run <id> records its git update-index and git update-ref in the command history, and no git read', async () => {
   const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
   const { status, stderr } = await blNextIn(dirname(ctx.backlogDir), {
     bin: WITH_UTOP_STEPS,
@@ -173,7 +173,7 @@ test('bl-next run <id> records its git add and git update-ref in the command his
   assert.equal(status, 0);
   const lines = commandLines(ctx.backlogDir);
   const gitForms = new Set(lines.filter((l) => l.argv[0] === 'git').map((l) => l.argv[1]));
-  assert.ok(gitForms.has('add') && gitForms.has('update-ref'), JSON.stringify([...gitForms]));
+  assert.ok(gitForms.has('update-index') && gitForms.has('update-ref'), JSON.stringify([...gitForms]));
   for (const read of ['rev-parse', 'ls-files', 'status', 'log', 'cat-file']) assert.ok(!gitForms.has(read), read);
   for (const line of lines) assert.deepEqual(line.bl, ['bl', 'run', id]);
   const commit = lines.find((l) => l.argv[0] === 'git' && l.argv[1] === 'update-ref');

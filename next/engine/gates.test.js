@@ -2,12 +2,13 @@
 // backlog with the uTop flow set, its items made through storeWrite.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { graphValues } from '../store/graphs.js';
 import { record } from '../store/record.js';
 import { storeWrite } from '../store/write.js';
-import { copies, createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog, setGraph, STORY_IN_TWO_FEATURES } from '../test/helpers/engine-backlog.js';
 import { git } from '../test/helpers/git.js';
 import { engineRecord } from './conditions.js';
-import { postConditions, stepGate, statusGate } from './gates.js';
+import { postConditions, stepGate, statusGate, unitDependencies } from './gates.js';
 
 const IDLE = { run: 'idle' };
 
@@ -121,6 +122,51 @@ test("the status gate gives the flow's failing entries, then the dependency entr
     (await statusGate(ctx, recordOf(ctx, 'S-1'), 'done')).map(({ text }) => text),
     ['children("task").all(c, c.closed) (T-1)', 'T-1: status == "done"'],
   );
+});
+
+test('unitDependencies gives the entries of a work unit and of the items below it that leave the work unit, each with its work unit and whether it is not true', async () => {
+  const ctx = bare();
+  const draft = { status: 'draft', ...IDLE };
+  await createItems(ctx, [
+    ...[1, 2].map(() => ({ type: 'feature', state: draft })),
+    ...[1, 2, 3].map(() => ({ type: 'story', state: draft })),
+    { type: 'task', state: draft },
+  ]);
+  await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-2' } });
+  await setGraph(ctx, 'dependency', {
+    'F-1': { done: [{ 'S-3': 'status == "done"' }] },
+    // A story of another feature (true), an item of the same work unit, a self-entry, and a task, which is of no work type.
+    'S-1': { done: [{ 'S-2': 'true' }, { 'F-1': 'false' }, { 'S-1': 'false' }, { 'T-1': 'false' }] },
+  });
+  const graphs = graphValues(ctx);
+  assert.deepEqual(await unitDependencies(ctx, graphs, 'F-1', (id) => recordOf(ctx, id)), [
+    { gated: 'F-1', item: 'S-3', unit: 'S-3', unmet: true },
+    { gated: 'S-1', item: 'S-2', unit: 'F-2', unmet: false },
+    { gated: 'S-1', item: 'T-1', unit: null, unmet: true },
+  ]);
+});
+
+test('unitDependencies lifts an entry to every work unit of both of its items, and gives no row when the two share one', async () => {
+  const ctx = engineBacklog({}, 'repos: {}\n', undefined, STORY_IN_TWO_FEATURES);
+  const draft = { status: 'draft', ...IDLE };
+  await createItems(ctx, [
+    ...[1, 2, 3, 4].map(() => ({ type: 'feature', state: draft })),
+    ...[1, 2, 3].map(() => ({ type: 'story', state: draft })),
+  ]);
+  await setGraph(ctx, 'containment', {
+    'S-1': { unit: ['F-1', 'F-2'] },
+    'S-2': { unit: ['F-2'] },
+    'S-3': { unit: ['F-3', 'F-4'] },
+  });
+  // S-2 shares F-2 with S-1, and S-3 is in two other features.
+  await setGraph(ctx, 'dependency', { 'S-1': { done: [{ 'S-2': 'false' }, { 'S-3': 'false' }] } });
+  const graphs = graphValues(ctx);
+  const rows = [
+    { gated: 'S-1', item: 'S-3', unit: 'F-3', unmet: true },
+    { gated: 'S-1', item: 'S-3', unit: 'F-4', unmet: true },
+  ];
+  assert.deepEqual(await unitDependencies(ctx, graphs, 'F-1', (id) => recordOf(ctx, id)), rows);
+  assert.deepEqual(await unitDependencies(ctx, graphs, 'F-2', (id) => recordOf(ctx, id)), rows);
 });
 
 /** A flow file with a defined step whose step gate, code step gate and `after` each have failing entries. */

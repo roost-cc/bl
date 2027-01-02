@@ -11,7 +11,7 @@ import { currentContext, itemDir } from '../../store/items.js';
 import { StoreCheckError } from '../../store/write.js';
 import { createItems } from '../../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
-import { git } from '../../test/helpers/git.js';
+import { commitFile, git } from '../../test/helpers/git.js';
 import { changeWhileWaiting } from '../../test/helpers/lock-announcement.js';
 import { commitStoryDefinition, startedBacklog } from '../../test/helpers/utop-backlog.js';
 import { dispatch } from '../dispatch.js';
@@ -99,6 +99,26 @@ test('a store write checks the item definitions that the files hold when it take
   assert.match(readFileSync(join(ctx.backlogDir, itemDir(ctx, made).path, 'index.md'), 'utf8'), /^## Risk$/m);
 });
 
+test("bl force of /status refuses with no commit when the type's statuses change while it waits for the backlog lock, so that the stored status becomes one of them", async (t) => {
+  const ctx = startedBacklog(UTOP_STEPS);
+  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  // By hand: a status that the type does not give, so the force of /status is an edit.
+  const state = `${itemDir(ctx, id).path}/state.json`;
+  commitFile(ctx.backlogDir, state, `${JSON.stringify({ status: 'parked', run: 'idle' })}\n`, 'chore: park');
+  const {
+    results: [result],
+    changed,
+  } = await changeDefinitionWhileWaiting(
+    t,
+    ctx,
+    [() => force.run({ id, path: '/status', value: 'draft' }, /** @type {any} */ (ctx))],
+    (definition) => definition.statuses.open.push('parked'),
+  );
+  assert.ok(result instanceof Error && result.message.includes(`${id}: its type's statuses changed`), String(result));
+  assert.equal(head(ctx), changed);
+  assert.equal(JSON.parse(readFileSync(join(ctx.backlogDir, state), 'utf8')).status, 'parked');
+});
+
 test('bl new refuses a type that another process retires while it waits for the backlog lock, with the exit of the parser that a later bl new gives, and commits nothing', async (t) => {
   const ctx = startedBacklog(UTOP_STEPS, 'new:\n  op: new\n  help: make an item\n');
   const argv = ['new', 'story', '--title', 'Late'];
@@ -112,4 +132,22 @@ test('bl new refuses a type that another process retires while it waits for the 
   assert.match(/** @type {any} */ (later).stderr, /^usage: .*\n.*error: argument action: invalid choice: 'story' /s);
   assert.deepEqual(waited, later);
   assert.equal(head(ctx), changed);
+});
+
+test("bl new starts the item at the type's initial status that the files hold when it takes the backlog lock", async (t) => {
+  const ctx = startedBacklog(UTOP_STEPS, 'new:\n  op: new\n  help: make an item\n');
+  const {
+    results: [made],
+  } = await changeDefinitionWhileWaiting(
+    t,
+    ctx,
+    [() => dispatch(['new', 'story', '--title', 'Late'], { ...ctx, ops: OPS })],
+    (definition) => {
+      definition.statuses.open.unshift('proposed');
+      definition.initial = 'proposed';
+    },
+  );
+  const id = /** @type {any} */ (made).result.item_id;
+  const state = JSON.parse(readFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'state.json'), 'utf8'));
+  assert.deepEqual(state, { status: 'proposed', run: 'idle' });
 });

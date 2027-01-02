@@ -137,6 +137,18 @@ const blNext =
   };
 
 /**
+ * The records of `bl-next <argv> --json`, one JSON object per line of stdout.
+ * @param {(...argv: string[]) => Promise<string>} bl  a function of `blNext`
+ * @param {string[]} argv
+ * @returns {Promise<Record<string, any>[]>}
+ */
+const jsonRecords = async (bl, ...argv) =>
+  (await bl(...argv, '--json'))
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+
+/**
  * Creates one task with `bl`, in the given order, for each pair of parents and an owner of
  * `tasks`. The parents are one id or a list of ids. Each task's body is a step after the merge,
  * written to `<home>/task.md`.
@@ -188,12 +200,7 @@ test("on a seed backlog, bl-next creates and shows items, and an epic page lists
 test('on a seed backlog, --under a component lists the work units that hold its stories, and --under a work unit lists only what is below it', async () => {
   const { run, home, backlogDir } = await seedBacklog('roost');
   const bl = blNext(run);
-  /** The records of `bl-next <argv> --json`. */
-  const records = async (/** @type {string[]} */ ...argv) =>
-    (await bl(...argv, '--json'))
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
+  const records = (/** @type {string[]} */ ...argv) => jsonRecords(bl, ...argv);
   /** The ids that `bl-next list --under <id>` gives, in its order. */
   const under = async (/** @type {string} */ id) => (await records('list', '--under', id)).map((r) => r.item_id);
 
@@ -229,15 +236,40 @@ test('on a seed backlog, --under a component lists the work units that hold its 
   assert.match((await bl('list', '--help')).replace(/\s+/g, ' '), / --under\b.*\bwork type\b/);
 });
 
+test('on a seed backlog, bl-next tree <id> prints what blocks a work unit through the seed view, and an epic gives the trees of its open work units', async () => {
+  const { run } = await seedCopy('roost');
+  const bl = blNext(run);
+  await bl('new', 'epic', '--title', 'e');
+  for (const title of ['f1', 'f2']) await bl('new', 'feature', '--title', title, '--parent', 'E-1');
+  await bl('new', 'story', '--title', 's1', '--points', '1', '--parent', 'F-1');
+  await bl('new', 'story', '--title', 's2', '--points', '1');
+  await bl('new', 'story', '--title', 's3', '--points', '1', '--parent', 'E-1');
+  await bl('depend', 'S-1', 'in_progress', 'S-2', 'status == "done"');
+  await bl('force', 'F-2', '/status', 'done');
+
+  // The row of the loose S-2 under a row of F-1, its reason with both stories, then F-1's second row.
+  const [, top, under, second] = (await bl('tree', 'F-1')).split('\n');
+  assert.match(top, /^F-1 /);
+  assert.match(under, /^ {2}S-2 .*\bS-1\b.*\bS-2\b/);
+  assert.match(second, /^F-1 /);
+  /** The ids of the rows of X, at depth 0, of `bl-next tree <argv> --json`. */
+  const starts = async (/** @type {string[]} */ ...argv) =>
+    (await jsonRecords(bl, 'tree', ...argv)).filter((record) => record.depth === 0).map((record) => record.item_id);
+  assert.deepEqual(await starts('E-1'), ['F-1', 'F-1', 'S-3', 'S-3']);
+  assert.deepEqual(await starts('E-1', '--all'), ['F-1', 'F-1', 'F-2', 'F-2', 'S-3', 'S-3']);
+  assert.deepEqual(await starts('E-1', '--sort', 'id_number * -1'), ['S-3', 'S-3', 'F-1', 'F-1']);
+  // `--id` keeps the story-level forest.
+  const forest = (await bl('tree', '--id', 'S-1')).split('\n');
+  assert.match(forest[1], /^S-1 /);
+  assert.match(forest[2], /^ {2}S-2 /);
+});
+
 test('on a seed backlog, each item of the hierarchy holds one parent, and its epic and theme come from the chain', async () => {
   const { run, home, backlogDir } = await seedCopy('roost');
   const bl = blNext(run);
   /** The ids that `bl-next list --under <id>` gives, in its order. */
   const under = async (/** @type {string} */ id) =>
-    (await bl('list', '--under', id, '--json'))
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line).item_id);
+    (await jsonRecords(bl, 'list', '--under', id)).map((record) => record.item_id);
   /** The slot that `bl-next <attach|detach> <child> <parent>` names. */
   const slotOf = async (/** @type {string[]} */ ...argv) => JSON.parse(await bl(...argv, '--json')).slot;
 

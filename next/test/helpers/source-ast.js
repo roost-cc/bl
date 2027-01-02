@@ -100,18 +100,28 @@ export function importTarget(specifier, from) {
 
 /**
  * The imports of the file `path` that name a file: `[{ line, specifier,
- * target }]`, `target` the real path `importTarget` gives. It reads
+ * target, names }]`, `target` the real path `importTarget` gives. It reads
  * `import … from`, `export … from` and an `import()` of a string literal or a
  * template with no `${…}`; a bare specifier (`node:fs`, `acorn`) is left out.
+ * `names` are the names it takes from the target: `default` for a default
+ * import, and `*` for a namespace, an `export *` or an `import()`, which can
+ * reach every name.
  * @param {string} path  an absolute path
- * @returns {{ line: number, specifier: string, target: string }[]}
+ * @returns {{ line: number, specifier: string, target: string, names: string[] }[]}
  */
 export function fileImports(path) {
   const found = [];
+  const nameOf = (s) => {
+    if (s.type === 'ImportNamespaceSpecifier') return '*';
+    if (s.type === 'ImportDefaultSpecifier') return 'default';
+    const named = s.type === 'ExportSpecifier' ? s.local : s.imported;
+    return named.name ?? named.value;
+  };
   const add = (node) => {
     const specifier = literalOf(node.source);
     const target = specifier === null ? null : importTarget(specifier, path);
-    if (target !== null) found.push({ line: node.loc.start.line, specifier, target });
+    const names = node.specifiers?.map(nameOf) ?? ['*'];
+    if (target !== null) found.push({ line: node.loc.start.line, specifier, target, names });
   };
   simple(parseSource(readFileSync(path, 'utf8')), {
     ImportDeclaration: add,

@@ -221,7 +221,11 @@ test("bl-next next reads each type's dir once, with and without --after", async 
     ['F-1', null],
   ]);
   assert.deepEqual(dirReads(), dirs);
-  assert.deepEqual(await picks(ctx, ['--after', 'F-1']), [['S-3', 'waits for: F-1']]);
+  // T-1 is of no work type: its entry lifts to S-2, the work unit above it.
+  assert.deepEqual(await picks(ctx, ['--after', 'F-1']), [
+    ['S-3', 'waits for: F-1'],
+    ['S-2', 'waits for: F-1'],
+  ]);
   assert.deepEqual(dirReads(), dirs, '--after');
 });
 

@@ -83,6 +83,13 @@ file keeps the change and `bl-reseed` stops with an error: run it again.
 If a file still has conflict markers and the new seed changed it, `bl-reseed` refuses to run and
 names the file. Resolve the markers, then run it again.
 
+A flow that started before step 1 runs the older `bl` until it ends. It reads the config again
+when the files change, whether `bl-reseed` wrote them in its backlog or a pull brought them there.
+If the newer seed has a key or a name that the older `bl` does not know, that flow crashes. The
+crash lists the config faults, and its last line says that the configuration changed while the
+process ran. No work is lost. Continue each crashed item with `bl resume <id>`, a child before its
+parent: the installed `bl` then runs the flow from the box where it stopped.
+
 A formatter must not change `.seed-base/` or `config/`. A formatted file no longer equals its
 seed version, so `bl-reseed` reads it as a shop edit and merges it. If the backlog has a
 formatter, exclude these two directories from it, for example in `.prettierignore`.
@@ -186,8 +193,9 @@ In these cases, fix the slot in one step:
 
 1. Edit the containment graph file that the fault names, for example `graphs/containment.json`. Its
    name comes from the containment graph in `backlog.yaml`, so a backlog can name it otherwise.
-2. Commit it with `bl sync --commit -m <message> --item <id> --path <that file>`. That commit
-   checks no graph entry.
+2. Commit it with `bl sync --commit -m <message> --item <id> --path <that file>`. That commit runs
+   the graph checks of `bl attach` on the file, but it is refused only for a fault that the edit
+   adds. So an edit that leaves the slot with no fault goes through in one step.
 
 `bl item` writes only the sections that the definition gives. So after a section is renamed, you
 rename its heading by a direct edit. `bl` ships no program that brings open items in line after a
