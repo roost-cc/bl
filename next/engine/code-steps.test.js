@@ -704,7 +704,7 @@ test("a task item's stdout and stderr reach bl's stderr, and nothing reaches bl'
 });
 
 test('a run_task_list box needs a with of one string section, and no other key', () => {
-  assert.doesNotThrow(() => taskListBacklog());
+  assert.doesNotThrow(() => runTaskList());
   for (const args of ['with: {},', 'with: { section: 1 },', 'with: { section: Task List, other: x },', '']) {
     const box = RUN_TASK_LIST.replace('with: { section: Task List },', args);
     assert.throws(() => taskListBacklog(box), /\/flows\/task\/steps\/first(\/with\/\w+)?: /, args);
