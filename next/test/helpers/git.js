@@ -79,14 +79,15 @@ export function holdsWord(text, word) {
 
 /**
  * Assert the parts of the subject of a merge commit that bl made in a code repo which a reader
- * depends on: it ends in `(<id>)`, the rule of a code commit, and it names the merged `ref`.
+ * depends on: it ends in `(<id>)`, the rule of a code commit, and it names the merged `ref` as a
+ * whole word (`holdsWord`).
  * @param {string} subject
  * @param {string} id
  * @param {string} ref
  */
 export function assertMergeSubject(subject, id, ref) {
   assert.ok(subject.endsWith(` (${id})`), `${JSON.stringify(subject)} ends in (${id})`);
-  assert.ok(subject.includes(ref), `${JSON.stringify(subject)} names ${ref}`);
+  assert.ok(holdsWord(subject, ref), `${JSON.stringify(subject)} names ${ref}`);
 }
 
 /**
