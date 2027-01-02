@@ -21,6 +21,7 @@ import {
   createItems,
   definedSteps,
   engineBacklog,
+  keyedCopies,
   setGraph,
 } from '../test/helpers/engine-backlog.js';
 import { startFlowChild } from '../test/helpers/flow-child-run.js';
@@ -71,6 +72,20 @@ const mergedClose = copies(() => buildBacklog({ 'gates.yaml': 'step_gates:\n  cl
 
 /** Make one story with `state`, and give its id. */
 const story = async (ctx, state) => (await createItems(ctx, [{ type: 'story', state }]))[0];
+
+/**
+ * For the fixture `fixture` (a `copies`), a copy of its own with one story of the state it is
+ * given, and the story's id: the file builds each state once (`keyedCopies`).
+ * @param {() => any} fixture
+ */
+const withStory = (fixture) =>
+  keyedCopies(async (/** @type {Record<string, unknown>} */ state) => {
+    const ctx = fixture();
+    return { ctx, id: await story(ctx, state) };
+  });
+
+/** A copy of `backlog()` with one story of the state it is given (`withStory`). */
+const backlogStory = withStory(backlog);
 
 /**
  * The uTop test catalogue with fake steps: each records its box in `ran`, and gives the outcome
@@ -150,8 +165,7 @@ const RUN_BOXES = [
 ];
 
 test("runFlow takes a story from the run entry's start box to stop: one commit for the start and one per box, with trailers, and one flow_start and one flow_end", async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
   const base = head(ctx);
   const { catalogue, ran } = fakeSteps();
   const start = ctx.flowSet.flows.story.entries.run.start;
@@ -188,8 +202,7 @@ test("runFlow takes a story from the run entry's start box to stop: one commit f
 });
 
 test('the stored run state names each step before it runs: active at its box, on this host', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
   /** @type {Record<string, unknown>} */
   const seen = {};
   const look = (/** @type {any} */ step) => {
@@ -210,8 +223,7 @@ test('the stored run state names each step before it runs: active at its box, on
 });
 
 test('ctx.from is the path of the previous node, and absent at the first node', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
   /** @type {Record<string, unknown>} */
   const from = {};
   const look = (/** @type {any} */ step) => {
@@ -230,8 +242,7 @@ test('ctx.from is the path of the previous node, and absent at the first node', 
 });
 
 test("ctx.flowSet is the runner's flow set, so a step reads a type's flow", async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
   /** @type {unknown[]} */
   const seen = [];
   const { catalogue } = fakeSteps({
@@ -245,8 +256,7 @@ test("ctx.flowSet is the runner's flow set, so a step reads a type's flow", asyn
 });
 
 test("a step's staged write lands in its box's commit, and its recorded commit in the flow_end's commits", async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
   const base = head(ctx);
   const usage = { step: 'implement', agent: 'headless', input: 1, output: 2, cache_creation: 3, cache_read: 4 };
   const { catalogue } = fakeSteps({
@@ -668,8 +678,7 @@ test('box_commit_does_not_retry_after_its_own_write: when the store write fails 
 });
 
 test('changes, bases and counters survive every later box commit, and a staged state replaces only the fields it gives', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
   const base = head(ctx);
   const BASES = { web: 'main' };
   const FOUND = { web: { number: 7, url: 'https://forge.example/web/7' } };
@@ -711,12 +720,7 @@ test('changes, bases and counters survive every later box commit, and a staged s
 });
 
 test('a failing status gate keeps the status and ends at gated: <to> with held; the failing entries are only in the note', async () => {
-  const ctx = backlog();
-  const [id] = await createItems(ctx, [
-    { type: 'story', state: { status: 'implemented', run: 'idle', next: 'close' } },
-    { type: 'task', state: { status: 'draft', run: 'idle' } },
-  ]);
-  await setGraph(ctx, 'containment', { 'T-1': { parent: id } });
+  const { ctx, id } = await backlogWithTask();
   const base = head(ctx);
   const { catalogue, ran } = fakeSteps();
 
@@ -770,6 +774,7 @@ test('a failing step gate ends at gated before: <box> without running the step; 
 const selfCheckGated = copies(() =>
   buildBacklog({ 'gates.yaml': 'step_gates:\n  self_check: [\'children("task").size() == 0\']\n' }),
 );
+const selfCheckGatedStory = withStory(selfCheckGated);
 
 /** A fake step that makes a task child of the story in its box's commit, and succeeds. */
 const addTask = (/** @type {any} */ step) => {
@@ -797,8 +802,7 @@ test("a subflow's gate is checked when a resume starts at the subflow's first no
 });
 
 test("a subflow's gate is checked when deliver's fix arrow enters self_check from outside", async () => {
-  const ctx = selfCheckGated();
-  const id = await story(ctx, { status: 'in_progress', run: 'idle' });
+  const { ctx, id } = await selfCheckGatedStory({ status: 'in_progress', run: 'idle' });
   const { catalogue, ran } = fakeSteps({
     in_unit: 'failure', // a loose story: deliver
     'deliver/peer_review/findings_closed': 'failure',
@@ -815,8 +819,7 @@ test("a subflow's gate is checked when deliver's fix arrow enters self_check fro
 });
 
 test("a loop inside self_check back to test_unit does not check self_check's gate", async () => {
-  const ctx = selfCheckGated();
-  const id = await story(ctx, { status: 'in_progress', run: 'idle' });
+  const { ctx, id } = await selfCheckGatedStory({ status: 'in_progress', run: 'idle' });
   const { catalogue, ran } = fakeSteps({
     in_unit: 'failure',
     'deliver/self_check/test_unit': ['failure', 'success'],
@@ -953,8 +956,7 @@ async function implementWith(fixture, implement) {
 }
 
 test("each step gets the repo contexts as ctx.repos, and each repo's HEAD and status before the step as ctx.snapshot", async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
   const { repos, repoContexts } = twoRepos();
   /** @type {unknown[]} */
   const seen = [];
@@ -1049,8 +1051,7 @@ test('with the default repoContexts, ctx.repos is empty, and worktree_clean() an
 test("runFlow_prints_and_logs_step_note: a step's note is printed with its box path, and is the flow_end note when its arrow is stop", async (t) => {
   const printed = [];
   t.mock.method(process.stderr, 'write', (/** @type {string} */ text) => printed.push(text));
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'in_progress', run: 'idle', next: 'wait_implement' });
+  const { ctx, id } = await backlogStory({ status: 'in_progress', run: 'idle', next: 'wait_implement' });
   const { catalogue } = fakeSteps({ wait_implement: () => ({ outcome: 'failure', note: 'why' }) });
   const result = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue });
   t.mock.restoreAll();
@@ -1106,8 +1107,7 @@ test('runFlow_waiting_flow_end_keeps_the_newest_note: a flow_end at a wait box h
     ],
   ];
   for (const [what, plan, note] of rows) {
-    const ctx = backlog();
-    const id = await story(ctx, { status: 'refined', run: 'idle' });
+    const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
     const { catalogue } = waitingSteps(/** @type {Record<string, any>} */ (plan));
     const result = await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue });
     assert.equal(result.ended, 'waiting: wait_implement', what);
@@ -1195,8 +1195,7 @@ test('an outcome with no arrow commits an outcome entry and throws FlowCrash; th
 });
 
 test('a step that throws is a FlowCrash with no flow_end, and the item then reads interrupted at its box', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
   const { catalogue } = fakeSteps({
     implement: () => {
       throw new Error('the agent crashed');
@@ -1251,6 +1250,7 @@ const routedAlerts = copies(() => alerting({}, ROUTES));
 
 /** A copy of `alerting({}, BELL_ROUTES)`, which the file builds once. */
 const bellAlerts = copies(() => alerting({}, BELL_ROUTES));
+const bellAlertsStory = withStory(bellAlerts);
 
 test('a failing step gate sends one gated alert to the channels of its classes and of gated, joined, and no ended alert', async () => {
   const gate = `step_gates:\n  close: [{ condition: 'false', class: needs_operator_action }, 'status == "merged"']\n`;
@@ -1319,8 +1319,7 @@ test('a flow_end at stop sends one ended.normal alert, which uTop routes to [], 
 });
 
 test("a step that throws sends one ended.crash alert with the box's path and the error, and runFlow still throws FlowCrash", async () => {
-  const ctx = bellAlerts();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { ctx, id } = await bellAlertsStory({ status: 'refined', run: 'idle' });
   const { catalogue } = fakeSteps({
     implement: () => {
       throw new Error('the agent crashed');
@@ -1446,10 +1445,10 @@ const bothSides = copies(() =>
     }),
   }),
 );
+const bothSidesStory = withStory(bothSides);
 
 test('a return node is never active, and a status on the arrow into it and one on the caller arrow are both made (case 4)', async () => {
-  const ctx = bothSides();
-  const id = await story(ctx, { status: 'in_progress', run: 'idle' });
+  const { ctx, id } = await bothSidesStory({ status: 'in_progress', run: 'idle' });
   const base = head(ctx);
   const { catalogue } = fakeSteps({ in_unit: 'failure' });
   const result = await runFlow(ctx, { id, by: 'operator', entry: 'deliver', catalogue });
@@ -1464,8 +1463,7 @@ test('a return node is never active, and a status on the arrow into it and one o
 });
 
 test("a failing gate on the caller's arrow out of a return node holds the transition at the return node (case 4)", async () => {
-  const ctx = bothSides();
-  const id = await story(ctx, { status: 'in_progress', run: 'idle' });
+  const { ctx, id } = await bothSidesStory({ status: 'in_progress', run: 'idle' });
   await setGraph(ctx, 'dependency', { [id]: { merged: [{ [id]: 'false' }] } });
   const { catalogue } = fakeSteps({ in_unit: 'failure' });
   const result = await runFlow(ctx, { id, by: 'operator', entry: 'deliver', catalogue });
@@ -1557,8 +1555,7 @@ test('an arrow whose derived from does not hold the status stops the invocation 
 });
 
 test('runFlow is refused, with no commit, while another process holds the item lock, and names its pid', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'implemented', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'implemented', run: 'idle' });
   const base = head(ctx);
   const child = await holdLockInChild(itemLockPath(ctx.backlogDir, id));
   try {
@@ -1582,8 +1579,7 @@ test('runFlow_removes_sigusr2_listener_when_lock_open_fails: a refused lock and 
       { code: 'EISDIR' },
     ],
   ])) {
-    const ctx = backlog();
-    const id = await story(ctx, { status: 'implemented', run: 'idle' });
+    const { ctx, id } = await backlogStory({ status: 'implemented', run: 'idle' });
     const before = process.listenerCount('SIGUSR2');
     const child = await hold(itemLockPath(ctx.backlogDir, id));
     try {
@@ -1601,8 +1597,7 @@ test('runFlow_removes_sigusr2_listener_when_lock_open_fails: a refused lock and 
 const SESSION = { box: 'implement', profile: 'replay', id: 's-1' };
 
 test("ctx.session commits state.json with the box's session at once, and the box's commit drops it", async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
   const base = head(ctx);
   /** @type {unknown} */
   let seen;
@@ -1654,8 +1649,7 @@ test('a resumed invocation keeps the session in its flow_start commit, and an en
 // ---- an interactive step with no terminal ----
 
 test('an interactive step with no terminal does not start: the invocation ends idle with that box next', async (t) => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
   const { catalogue, ran } = fakeSteps();
   const interactive = { ...catalogue, agent: { ...catalogue.agent, interactive: () => true } };
   const printed = [];
@@ -1718,8 +1712,7 @@ test("a step's has_terminal() opens the invocation's terminal, not the process's
   // a terminal, /dev/null where it has none.
   const seen = [];
   for (const tty of ['/nonexistent/tty', '/dev/null']) {
-    const ctx = backlog();
-    const id = await story(ctx, { status: 'refined', run: 'idle' });
+    const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
     const look = async (/** @type {any} */ step) => {
       seen.push(await step.evaluate('has_terminal()'));
       return 'success';
@@ -1777,8 +1770,7 @@ const eventsOf = (ctx, id) =>
     .map(({ event }) => event);
 
 test('resume on interrupted: <box> runs the box again', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'implemented', run: 'active: close', host: hostname() });
+  const { ctx, id } = await backlogStory({ status: 'implemented', run: 'active: close', host: hostname() });
   const base = head(ctx);
   const { catalogue, ran } = fakeSteps();
   assert.deepEqual(await resume(ctx, id, catalogue), { ended: 'stop', status: 'done', outcome: 'success' });
@@ -1791,8 +1783,7 @@ test('resume on interrupted: <box> runs the box again', async () => {
 });
 
 test('resume on interrupted: <box> with a last outcome entry for the box follows its arrow, and runs no step', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'implemented', run: 'active: close', host: hostname() });
+  const { ctx, id } = await backlogStory({ status: 'implemented', run: 'active: close', host: hostname() });
   await appendLog(ctx, id, outcomeEntry('close'));
   const base = head(ctx);
   const { catalogue, ran } = fakeSteps();
@@ -1948,8 +1939,7 @@ test('resume on active of another host is refused with no commit, and names that
 });
 
 test('a force entry after an outcome entry makes the outcome unused: resume runs the box again', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'implemented', run: 'active: close', host: hostname() });
+  const { ctx, id } = await backlogStory({ status: 'implemented', run: 'active: close', host: hostname() });
   const force = { event: 'force', path: '/status', from: 'implemented', to: 'implemented', status: 'implemented' };
   await appendLog(ctx, id, outcomeEntry('close', 'failure'), { ...force, by: 'operator', note: 'retry' });
   const { catalogue, ran } = fakeSteps();
@@ -1985,6 +1975,20 @@ async function storyWithTask(/** @type {any} */ ctx) {
 }
 
 /**
+ * For the fixture `fixture` (a `copies`), a copy of its own with the story and task of
+ * `storyWithTask`, and their ids, which the file builds once.
+ * @param {() => any} fixture
+ */
+const withTask = (fixture) =>
+  contextCopies(async () => {
+    const ctx = fixture();
+    return { ctx, ...(await storyWithTask(ctx)) };
+  });
+
+/** A copy of `backlog()` with the story and task of `storyWithTask`. */
+const backlogWithTask = withTask(backlog);
+
+/**
  * A wake that waits with waitForWake and calls `onCheck` after each of the wait's own checks of
  * the gate (open). What the test does in or after `onCheck` comes after that check, so the
  * recheck source cannot win.
@@ -2005,8 +2009,7 @@ const DONE_GATE = 'children("task").all(c, c.closed)';
 const DONE_GATE_T1 = `${DONE_GATE} (T-1)`;
 
 test('with waitForWake, a failing status gate commits gated: <to> and a flow_end and keeps the item lock; the commit that opens the gate wakes it through the reflog, and the same process resumes with the first by and goes on to stop', async (t) => {
-  const ctx = backlog();
-  const { id, task } = await storyWithTask(ctx);
+  const { ctx, id, task } = await backlogWithTask();
   const { catalogue, ran } = fakeSteps();
   // The test closes the task after the wait's own check of the gate (open), so the recheck source
   // cannot win.
@@ -2090,6 +2093,7 @@ test('a failing step gate suspends at gated before: <box>; a burst of commits gi
 const gatedBeforeBacklog = copies(() =>
   buildBacklog({ 'gates.yaml': 'step_gates:\n  close: [\'item("T-1").closed\']\n' }),
 );
+const gatedBeforeWithTask = withTask(gatedBeforeBacklog);
 
 /** A wake that closes the task `task` in a commit and reports that the reflog saw it. */
 const reflogWakeClosing = async (/** @type {any} */ ctx, /** @type {string} */ task) => {
@@ -2098,8 +2102,7 @@ const reflogWakeClosing = async (/** @type {any} */ ctx, /** @type {string} */ t
 };
 
 test('a wake that goes on prints the wake line once, before the first step of the new invocation', async (t) => {
-  const ctx = gatedBeforeBacklog();
-  const { id, task } = await storyWithTask(ctx);
+  const { ctx, id, task } = await gatedBeforeWithTask();
   /** @type {string[]} the lines printed when close starts */
   let atClose = [];
   const { catalogue, ran } = fakeSteps({
@@ -2120,8 +2123,7 @@ test('a wake that goes on prints the wake line once, before the first step of th
 });
 
 test('SIGUSR2 to a process whose step is running does not end it', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'implemented', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'implemented', run: 'idle' });
   const { catalogue } = fakeSteps({
     close: async () => {
       sendUsr2();
@@ -2169,8 +2171,7 @@ test('SIGUSR2 wakes a suspended process, and so does gate_recheck_minutes, with 
 });
 
 test('a bl force of /run while suspended makes the process print that the run state changed, release the lock and return', async (t) => {
-  const ctx = backlog();
-  const { id } = await storyWithTask(ctx);
+  const { ctx, id } = await backlogWithTask();
   const { catalogue } = fakeSteps();
   const run = suspending(t, ctx, { id, resume: true, catalogue });
   await until('the suspend', () => run.lines().some((line) => line.startsWith(`${id}: suspended`)));
@@ -2261,8 +2262,7 @@ test('an invocation on an item that has a fault, or whose open child has one, th
 });
 
 test('a suspended process whose item gets a fault wakes, and its next invocation ends it with the faults and no commit', async (t) => {
-  const ctx = backlog();
-  const { id } = await storyWithTask(ctx);
+  const { ctx, id } = await backlogWithTask();
   const { catalogue } = fakeSteps();
   const run = suspending(t, ctx, { id, resume: true, catalogue });
   await until('the suspend', () => run.lines().some((line) => line.startsWith(`${id}: suspended`)));
@@ -2475,8 +2475,7 @@ test('runFlow_observes_change_before_watcher_start', async (t) => {
 });
 
 test('a fault committed after the invocation and before the watchers start wakes the process at the recheck, and the next invocation ends it with the faults', async (t) => {
-  const ctx = backlog();
-  const { id } = await storyWithTask(ctx);
+  const { ctx, id } = await backlogWithTask();
   const { catalogue } = waitingSteps();
   let changed = false;
   /** @type {string|undefined} */
@@ -2505,8 +2504,7 @@ test('a fault committed after the invocation and before the watchers start wakes
 });
 
 test('SIGTERM to a suspended process ends it; the item keeps gated: <to>, and the log ends with that flow_end', async (t) => {
-  const ctx = backlog();
-  const { id } = await storyWithTask(ctx);
+  const { ctx, id } = await backlogWithTask();
   const { child, exited, stderr } = startFlowChild(t, ctx.backlogDir, id, 'resume', ['wake']);
   const suspended = `${id}: suspended at gated: done`;
   await until('the suspend', () => stderr().includes(suspended));
@@ -2609,6 +2607,16 @@ const WAIT_FIX = 'deliver/self_check/wait_fix';
 /** A copy of a backlog with a step gate on the wait boxes that holds the item until its task T-1 is closed. */
 const waitGated = copies(() => buildBacklog({ 'gates.yaml': 'step_gates:\n  wait: [\'item("T-1").closed\']\n' }));
 
+/** A copy of `waitGated()` with a story at wait_implement and its task T-1, built once. */
+const waitGatedStory = contextCopies(async () => {
+  const ctx = waitGated();
+  const [id] = await createItems(ctx, [
+    { type: 'story', state: { status: 'in_progress', run: 'idle', next: 'wait_implement' } },
+    { type: 'task', state: { status: 'draft', run: 'idle' } },
+  ]);
+  return { ctx, id };
+});
+
 test("a flow that reaches self_check's wait_fix commits waiting: <box> and its flow_end and suspends; a commit that is no outcome for the box wakes it with no commit; an outcome entry success follows the success arrow, and failure the failure arrow, each after a flow_start with resume", async (t) => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'in_progress', run: 'idle' });
@@ -2677,11 +2685,7 @@ test("a flow that reaches self_check's wait_fix commits waiting: <box> and its f
 });
 
 test('the step gate of a wait box is checked before the box: a failing one ends at gated before: <box>, and once it passes the box waits', async (t) => {
-  const ctx = waitGated();
-  const [id] = await createItems(ctx, [
-    { type: 'story', state: { status: 'in_progress', run: 'idle', next: 'wait_implement' } },
-    { type: 'task', state: { status: 'draft', run: 'idle' } },
-  ]);
+  const { ctx, id } = await waitGatedStory();
   const { catalogue, ran } = waitingSteps();
   const { runs, wake } = recordingWake();
   const run = suspending(t, ctx, { id, resume: true, catalogue, wake });
@@ -2711,8 +2715,7 @@ test('the step gate of a wait box is checked before the box: a failing one ends 
 });
 
 test('without wake, an invocation that reaches a wait box returns at waiting: <box>', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'in_progress', run: 'idle', next: 'wait_implement' });
+  const { ctx, id } = await backlogStory({ status: 'in_progress', run: 'idle', next: 'wait_implement' });
   const { catalogue } = waitingSteps();
   const result = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue });
   assert.deepEqual(result, { ended: 'waiting: wait_implement', status: 'in_progress' });
@@ -2722,8 +2725,7 @@ test('without wake, an invocation that reaches a wait box returns at waiting: <b
 // ---- an outcome logged while a step runs ----
 
 test("an outcome entry for the box that another writer commits while the step runs wins over the step's outcome: the runner follows its arrow, and the box's commit logs a flow_start with resume after it", async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
   const base = head(ctx);
   // implement's failure arrow goes to notify_implement; the logged success goes on to in_unit.
   const { catalogue, ran } = fakeSteps({
@@ -2752,8 +2754,7 @@ test("an outcome entry for the box that another writer commits while the step ru
 const NO_OUTCOME = { outcome: null, note: 'the claude session ended with no outcome' };
 
 test('a step that ends with no outcome ends the invocation idle at its box: it keeps the status and the box session, commits the staged writes, prints how to resume, sends no crash alert, and its box_end has the outcome none', async () => {
-  const ctx = bellAlerts();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { ctx, id } = await bellAlertsStory({ status: 'refined', run: 'idle' });
   const session = { box: 'implement', profile: 'claude', id: 's-1' };
   const usage = { at: AT, step: 'implement', agent: 'claude', input: 1, output: 2, cache_creation: 0, cache_read: 0 };
   const { catalogue, ran } = fakeSteps({
@@ -2809,8 +2810,7 @@ test('a step that ends with no outcome ends the invocation idle at its box: it k
 });
 
 test('an outcome that bl outcome logs while a step runs wins over no outcome: the runner follows its arrow, and carries no note of the no-outcome end', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
   const base = git(ctx.backlogDir, 'rev-parse', 'HEAD');
   const { catalogue, ran } = fakeSteps({
     implement: async (/** @type {any} */ step) => {
@@ -2876,8 +2876,7 @@ test('a resume of an idle end with a kept session whose step gate fails keeps th
 
 test('an outcome that bl outcome commits after the step with no outcome returned, before the idle end commits, still wins', async () => {
   for (const name of ['success', 'failure']) {
-    const ctx = backlog();
-    const id = await story(ctx, { status: 'refined', run: 'idle' });
+    const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
     /** @type {Promise<unknown>|undefined} */
     let written;
     const { catalogue } = fakeSteps({
@@ -3007,8 +3006,7 @@ test('an entry on a gated item drops the held transition, and one on an interrup
 });
 
 test('emit gets each log entry and each usage entry of the item that a commit wrote, with item_id, after the commit', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
   const usage = { at: AT, step: 'implement', agent: 'replay', input: 1, output: 2, cache_creation: 0, cache_read: 0 };
   const { catalogue } = fakeSteps({
     implement: (/** @type {any} */ step) => {
@@ -3076,8 +3074,7 @@ test('an entry pulls the backlog first, so its checks see the status that anothe
 });
 
 test('the first invocation of a resume pulls the backlog first, so its gate sees what another clone pushed', async () => {
-  const ctx = backlog();
-  const { id, task } = await storyWithTask(ctx);
+  const { ctx, id, task } = await backlogWithTask();
   const { bobPushes } = withOrigin(ctx);
   bobPushes(task, { status: 'done', run: 'idle' });
   assert.deepEqual(stateOf(ctx, task), { status: 'draft', run: 'idle' }, 'the local backlog is behind');
@@ -3089,8 +3086,7 @@ test('the first invocation of a resume pulls the backlog first, so its gate sees
 });
 
 test('the wake line names the run state read after the pull', async (t) => {
-  const ctx = gatedBeforeBacklog();
-  const { id, task } = await storyWithTask(ctx);
+  const { ctx, id, task } = await gatedBeforeWithTask();
   const { bobPushes, bobLogs } = withOrigin(ctx);
   const { catalogue, ran } = fakeSteps();
   let wakes = 0;
@@ -3126,8 +3122,7 @@ test('the wake line names the run state read after the pull', async (t) => {
 // Every source of a wake but reflog makes the new invocation pull; the test takes timer as that source.
 test('a new invocation after a reflog wake does not pull and keeps since; one after a timer wake pulls and moves since', async (t) => {
   const source = 'timer';
-  const ctx = backlog();
-  const { id, task } = await storyWithTask(ctx);
+  const { ctx, id, task } = await backlogWithTask();
   const { bobPushes } = withOrigin(ctx);
   const { catalogue, ran } = fakeSteps();
   const originMain = () => git(ctx.backlogDir, 'rev-parse', 'refs/remotes/origin/main');
@@ -3176,8 +3171,7 @@ test('a new invocation after a reflog wake does not pull and keeps since; one af
 });
 
 test('an unsafe pull (a rebase left in progress) stops the invocation with an error that names the backlog, and no commit', async (t) => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
   const { bobPushes } = withOrigin(ctx);
   bobPushes(id, { status: 'refined', run: 'idle', next: 'close' });
   mkdirSync(join(ctx.backlogDir, '.git', 'rebase-merge'));
@@ -3196,8 +3190,7 @@ test('an unsafe pull (a rebase left in progress) stops the invocation with an er
 });
 
 test('a pull whose fetch fails prints its warning, and the invocation goes on from the local backlog', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
   const { origin } = withOrigin(ctx);
   rmSync(origin, { recursive: true });
   const { catalogue, ran } = fakeSteps();
@@ -3223,8 +3216,7 @@ const framing = (records) =>
 const boxEnds = (/** @type {any[]} */ records) => records.filter(({ kind }) => kind === 'box_end');
 
 test("a run writes one run_start, then a box_start and a box_end for each box, all with one run; a box_end carries the outcome, the time and the note of the box's commit, and comes after that commit", async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
   const { catalogue } = fakeSteps({
     prepare: () => ({ outcome: 'success', note: 'prepared' }),
     implement: () => {
@@ -3302,8 +3294,7 @@ test("a box_end carries a failed post-condition's failure and note, and the note
 });
 
 test('a box whose step throws ends with the outcome crash and the message as its note; a missing arrow gives one box_end, with the outcome', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
   const { catalogue } = fakeSteps({
     implement: () => {
       throw new Error('the agent crashed');
@@ -3344,11 +3335,7 @@ test('a box whose step throws ends with the outcome crash and the message as its
 });
 
 test('a wait box and a box whose step gate fails get no box records, and a run that suspends and goes on keeps its run', async (t) => {
-  const ctx = waitGated();
-  const [id] = await createItems(ctx, [
-    { type: 'story', state: { status: 'in_progress', run: 'idle', next: 'wait_implement' } },
-    { type: 'task', state: { status: 'draft', run: 'idle' } },
-  ]);
+  const { ctx, id } = await waitGatedStory();
   const { catalogue, ran } = waitingSteps();
   const { runs, wake } = recordingWake();
   const { records } = await recording(async () => {
