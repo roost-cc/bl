@@ -86,6 +86,13 @@ const sixInUnits = copies(() => backlog(withFeatures(stories(6))));
 /** A copy of its own of the backlog of `backlog` with two stories, built once. */
 const twoStories = copies(() => backlog(stories(2)));
 
+/** A copy of its own of `twoStories()` with the rank S-1, S-2, which the file builds once. */
+const twoRanked = copies(async () => {
+  const ctx = await twoStories();
+  await setGraph(ctx, 'rank', ['S-1', 'S-2']);
+  return ctx;
+});
+
 test('bl-next next skips a ranked unit with waits for: its blockers once each in entry order, and never gives the blockers', async () => {
   const ctx = await sixInUnits();
   await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-2' } });
@@ -230,8 +237,7 @@ test('bl-next next, to find the open units, builds no record of a closed item or
 });
 
 test('bl-next next gives no unit that another session closes between the check of the open units and the build of its record', async (t) => {
-  const ctx = await twoStories();
-  await setGraph(ctx, 'rank', ['S-1', 'S-2']);
+  const ctx = await twoRanked();
   // The check reads S-1's state.json as open. Then the file is as the store write of a close leaves it.
   const state = join(ctx.backlogDir, itemDir(ctx, 'S-1').path, STATE);
   afterFirstRead(t, state, () => writeFileSync(state, `${JSON.stringify(DONE)}\n`));
@@ -259,8 +265,7 @@ test('bl-next next gives the error of an --after text that is no item id with no
 });
 
 test('bl-next next gives no error for an item that another session creates after it read the directories', async () => {
-  const ctx = await twoStories();
-  await setGraph(ctx, 'rank', ['S-1', 'S-2']);
+  const ctx = await twoRanked();
   // A listing view, as `bl next` has made it when the store write of another session lands.
   const view = await listingView(ctx);
   // That write creates S-3 and a dependency entry of the candidate S-1 that names it.

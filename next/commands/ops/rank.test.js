@@ -37,6 +37,13 @@ async function buildBacklog(withRank = true) {
 /** A copy of its own of the ranked backlog of `buildBacklog`, which the file builds once. */
 const backlog = contextCopies(() => buildBacklog());
 
+/** A copy of its own of `backlog()` where S-1 is a story of F-1, which the file builds once. */
+const storyInUnit = contextCopies(async () => {
+  const { ctx } = await backlog();
+  await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } });
+  return { ctx };
+});
+
 /** Run `bl-next rank <argv>` through `dispatch`, and give its records, one for each id. */
 const ranks = async (/** @type {any} */ ctx, /** @type {string[]} */ ...argv) =>
   /** @type {any[]} */ (
@@ -172,8 +179,7 @@ for (const [what, argv, message] of /** @type {const} */ ([
 }
 
 test('bl-next rank of an item that is no work unit is refused by the not-work-unit check, and nothing is committed', async () => {
-  const { ctx } = await backlog();
-  await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } });
+  const { ctx } = await storyInUnit();
   const base = head(ctx);
   await assert.rejects(rank(ctx, 'S-1', '--top'), /not-work-unit[\s\S]*S-1 is no work unit: it belongs to F-1/);
   assert.equal(head(ctx), base);
@@ -181,8 +187,7 @@ test('bl-next rank of an item that is no work unit is refused by the not-work-un
 });
 
 test('bl-next rank of several work units, one of which is no work unit, is refused whole, and nothing is committed', async () => {
-  const { ctx } = await backlog();
-  await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } });
+  const { ctx } = await storyInUnit();
   const base = head(ctx);
   await assert.rejects(ranks(ctx, 'F-3', 'S-1', '--top'), /not-work-unit[\s\S]*S-1 is no work unit: it belongs to F-1/);
   assert.equal(head(ctx), base);
@@ -204,8 +209,7 @@ for (const argv of [
   ['F-3', '--after', 'S-1'],
 ]) {
   test(`bl-next rank ${argv.join(' ')}, where S-1 keeps its place after F-2 and is no work unit, is refused whole`, async () => {
-    const { ctx } = await backlog();
-    await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } });
+    const { ctx } = await storyInUnit();
     // The store write refuses this chain, so the test commits the file with git, as a hand edit would.
     const path = /** @type {any} */ (graphOfEngine(ctx, 'rank')).path;
     commitFile(ctx.backlogDir, path, `${JSON.stringify(['F-1', 'F-2', 'S-1', 'F-3'])}\n`, 'chore: rank');
