@@ -18,7 +18,6 @@ import { storeWrite } from '../../store/write.js';
 import { typeDirReads, typeDirs } from '../../test/helpers/dir-reads.js';
 import {
   copies,
-  copyBacklog,
   createItems,
   engineBacklog,
   setGraph,
@@ -488,24 +487,18 @@ const UNIT_COMMANDS = {
   'config/commands.yaml': 'list: { op: list, help: list the items }\nnext: { op: next, help: the next work unit }\n',
 };
 
-/** @type {Promise<any> | undefined} */
-let unitBuilt;
-
-/** A copy of the backlog of the `--tree <id>` tests, which the file builds once. */
-async function unitBacklog() {
-  unitBuilt ??= (async () => {
-    const ctx = engineBacklog({}, 'repos: {}\n', undefined, UNIT_COMMANDS);
-    await createItems(ctx, [
-      ...[OPEN, OPEN, OPEN, DONE].map((state) => ({ type: 'feature', state })),
-      ...Array.from({ length: 10 }, () => ({ type: 'story', state: OPEN })),
-    ]);
-    const units = { 'S-1': 'F-1', 'S-2': 'F-1', 'S-3': 'F-2', 'S-4': 'F-3', 'S-10': 'F-3' };
-    await setGraph(ctx, 'containment', Object.fromEntries(Object.entries(units).map(([s, f]) => [s, { unit: f }])));
-    await setGraph(ctx, 'dependency', UNIT_DEPENDENCIES);
-    return ctx;
-  })();
-  return copyBacklog(await unitBuilt);
-}
+/** A copy of its own of the backlog of the `--tree <id>` tests, which the file builds once. */
+const unitBacklog = copies(async () => {
+  const ctx = engineBacklog({}, 'repos: {}\n', undefined, UNIT_COMMANDS);
+  await createItems(ctx, [
+    ...[OPEN, OPEN, OPEN, DONE].map((state) => ({ type: 'feature', state })),
+    ...Array.from({ length: 10 }, () => ({ type: 'story', state: OPEN })),
+  ]);
+  const units = { 'S-1': 'F-1', 'S-2': 'F-1', 'S-3': 'F-2', 'S-4': 'F-3', 'S-10': 'F-3' };
+  await setGraph(ctx, 'containment', Object.fromEntries(Object.entries(units).map(([s, f]) => [s, { unit: f }])));
+  await setGraph(ctx, 'dependency', UNIT_DEPENDENCIES);
+  return ctx;
+});
 
 /** Run `bl-next list --tree <argv>`, and give each record as `<direction> <id>@<depth>`, with its marks. */
 const rows = async (ctx, argv) =>

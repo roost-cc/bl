@@ -20,7 +20,6 @@ import {
   WITH_RANK,
   contextCopies,
   copies,
-  copyBacklog,
   createItems,
   definedSteps,
   engineBacklog,
@@ -2426,11 +2425,11 @@ test('an invocation decides by one definition, the one that the files hold after
   }
 });
 
-/** @type {ReturnType<typeof utopBacklog>|undefined} */
-let closeBase;
+/** A copy of its own of a `utopBacklog()`, which the file builds once. */
+const closeBase = copies(() => utopBacklog());
 
 /**
- * Resume a story at close on a copy of one committed backlog, which this file builds once, with a
+ * Resume a story at close on a copy of one committed backlog (`closeBase`), with a
  * `current` that reads the configuration again and a close step that runs `change` on the copy.
  * Check that the flow crashes, that the last line of the crash matches `lastLine`, and that the
  * stored run state stays at close; give the crash.
@@ -2448,8 +2447,7 @@ async function crashAtClose(what, change, lastLine) {
       return 'success';
     },
   });
-  closeBase ??= utopBacklog();
-  ctx = started(catalogue, undefined, copyBacklog(closeBase));
+  ctx = started(catalogue, undefined, closeBase());
   const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
   const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
   assert.ok(crash instanceof FlowCrash, `${what}: ${crash}`);

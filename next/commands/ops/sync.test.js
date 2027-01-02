@@ -13,7 +13,7 @@ import { attachEdge } from '../../store/graphs.js';
 import { itemDir, listItems } from '../../store/items.js';
 import { pushBacklog } from '../../store/sync.js';
 import { storeWrite } from '../../store/write.js';
-import { contextCopies, copyBacklog, createItems, withItemDefinition } from '../../test/helpers/engine-backlog.js';
+import { contextCopies, copies, createItems, withItemDefinition } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { commitFile, git, gitBefore, holdPushes, pushedToOrigin, withOrigin } from '../../test/helpers/git.js';
 import { stderrOfAsync } from '../../test/helpers/streams.js';
@@ -611,25 +611,20 @@ test('sync_commit_off_main_does_not_claim_a_push', async () => {
   );
 });
 
-/** @type {any} */
-let unitBacklog;
-
 /**
- * A copy of one committed backlog with the sync line, the feature F-1 and the story S-1 in its unit, both
- * open (`copyBacklog`).
+ * A copy of its own of a committed backlog with the sync line, the feature F-1 and the story S-1 in
+ * its unit, both open, which the file builds once.
  */
-async function withUnit() {
-  if (unitBacklog === undefined) {
-    unitBacklog = utopBacklog({ commands: 'sync: { op: sync, help: sync the backlog }\n' });
-    const open = { status: 'draft', run: 'idle' };
-    await createItems(unitBacklog, [
-      { type: 'feature', state: open },
-      { type: 'story', state: open },
-    ]);
-    await storeWrite(unitBacklog, { message: 'chore: unit' }, (w) => attachEdge(unitBacklog, w, 'S-1', 'F-1'));
-  }
-  return copyBacklog(unitBacklog);
-}
+const withUnit = copies(async () => {
+  const ctx = utopBacklog({ commands: 'sync: { op: sync, help: sync the backlog }\n' });
+  const open = { status: 'draft', run: 'idle' };
+  await createItems(ctx, [
+    { type: 'feature', state: open },
+    { type: 'story', state: open },
+  ]);
+  await storeWrite(ctx, { message: 'chore: unit' }, (w) => attachEdge(ctx, w, 'S-1', 'F-1'));
+  return ctx;
+});
 
 /** The rule and the item of each finding of a `StoreCheckError`, or of no error. */
 const rulesOf = async (/** @type {Promise<unknown>} */ commit) => {
