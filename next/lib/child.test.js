@@ -888,13 +888,6 @@ test('startDetached starts a child that outlives its parent, in a session of its
   // The child waits until its parent, whose pid is its argument, is gone (at most 1000 polls), then
   // writes its session id and its parent's pid to the marker. Node reads process.ppid once, at its
   // first use.
-  const alive = (/** @type {number} */ pid) => {
-    try {
-      return process.kill(pid, 0);
-    } catch {
-      return false;
-    }
-  };
   const child = `const alive = ${alive}; let polls = 0;
 const timer = setInterval(() => {
   if (alive(Number(process.argv[1])) && ++polls < 1000) return;
