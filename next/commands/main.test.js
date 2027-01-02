@@ -19,7 +19,7 @@ import {
   TEMPLATES_PATH,
   withRequiredKeys,
 } from '../test/helpers/config-fixture.js';
-import { copies, createItems } from '../test/helpers/engine-backlog.js';
+import { copies, createItems, storyCopies } from '../test/helpers/engine-backlog.js';
 import { fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { fakeTmux, renamedTitles } from '../test/helpers/fake-tmux.js';
 import { git } from '../test/helpers/git.js';
@@ -101,9 +101,11 @@ const UTOP_AGENTS = { PATH: fakeAgentPath('claude', 'codex') };
 /** A copy of its own of a `utopBacklog()`, which the file builds once. */
 const backlog = copies(() => utopBacklog());
 
+/** A copy of its own of `backlog()` with one story of the state it is given (`storyCopies`). */
+const backlogStory = storyCopies(backlog);
+
 test('bl-next run <id> --json on a refined uTop story with fake steps starts at prepare, streams each log and usage entry with item_id as JSON Lines, and stops', async () => {
-  const ctx = backlog();
-  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'refined', run: 'idle' } }]);
+  const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
   const { status, stdout, stderr } = await blNextIn(dirname(ctx.backlogDir), {
     bin: WITH_UTOP_STEPS,
     argv: ['run', id, '--json'],
@@ -161,8 +163,7 @@ test('bl-next run <id> on a story whose status the entry does not start from exi
 // ---------------------------------------------------------------------------
 
 test('bl-next run <id> records its git add and git update-ref in the command history, and no git read', async () => {
-  const ctx = backlog();
-  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'refined', run: 'idle' } }]);
+  const { ctx, id } = await backlogStory({ status: 'refined', run: 'idle' });
   const { status, stderr } = await blNextIn(dirname(ctx.backlogDir), {
     bin: WITH_UTOP_STEPS,
     argv: ['run', id],
