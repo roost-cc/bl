@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { relative } from 'node:path';
 import test from 'node:test';
-import { contextCopies, copies, copyBacklog, engineBacklog } from './engine-backlog.js';
+import { contextCopies, copies, copyBacklog, engineBacklog, keyedCopies } from './engine-backlog.js';
 import { copySeeded } from './seed-backlog.js';
 import { mkTempDir } from './tempdir.js';
 
@@ -40,6 +40,20 @@ test('contextCopies gives a copy of ctx in a home of its own beside the values t
   assert.equal(first.id, 'T-1');
   assert.notEqual(first.ctx.dirs.home, second.ctx.dirs.home);
   assert.notEqual(first.ctx.dirs.home, source.dirs.home);
+});
+
+test('keyedCopies builds once for each set of arguments, and gives each call a copy', async () => {
+  /** @type {string[]} */
+  const built = [];
+  const backlog = keyedCopies(async (/** @type {{ status: string }} */ state) => {
+    built.push(state.status);
+    return { ctx: engineBacklog(), status: state.status };
+  });
+  const [first, second] = await Promise.all([backlog({ status: 'draft' }), backlog({ status: 'draft' })]);
+  const other = await backlog({ status: 'done' });
+  assert.deepEqual(built, ['draft', 'done']);
+  assert.deepEqual([first.status, other.status], ['draft', 'done']);
+  assert.notEqual(first.ctx.dirs.home, second.ctx.dirs.home);
 });
 
 test('copySeeded gives each copy a list of copied files of its own', () => {

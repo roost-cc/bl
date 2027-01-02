@@ -169,6 +169,29 @@ export function contextCopies(build) {
 }
 
 /**
+ * `contextCopies` for each set of arguments of `build`: the first call with a set runs `build`,
+ * and each call gives a copy. The arguments are plain data (no function, no catalogue object), so
+ * their JSON text is an exact key.
+ * @template {unknown[]} A
+ * @template {{ ctx: { backlogDir: string, dirs: { home: string, backlogDir: string, operatorDir: string } } }} R
+ * @param {(...args: A) => Promise<R>} build
+ * @returns {(...args: A) => Promise<R>}
+ */
+export function keyedCopies(build) {
+  /** @type {Map<string, () => Promise<R>>} */
+  const builds = new Map();
+  return (...args) => {
+    const key = JSON.stringify(args);
+    let copy = builds.get(key);
+    if (copy === undefined) {
+      copy = contextCopies(() => build(...args));
+      builds.set(key, copy);
+    }
+    return copy();
+  };
+}
+
+/**
  * `ctx` with the item definition of `type` replaced by `edit(definition)`, for a test whose
  * definition only it needs, for example a property that fails to evaluate.
  * @template {{ config: any }} C

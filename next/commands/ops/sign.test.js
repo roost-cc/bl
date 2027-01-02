@@ -14,7 +14,7 @@ import { DOCUMENT } from '../../store/document.js';
 import { itemDir } from '../../store/items.js';
 import { digest, signedText } from '../../store/signatures.js';
 import { LOCK_FILE } from '../../lib/lock.js';
-import { contextCopies, createItems } from '../../test/helpers/engine-backlog.js';
+import { createItems, keyedCopies } from '../../test/helpers/engine-backlog.js';
 import { git, holdsWord, subjectAt } from '../../test/helpers/git.js';
 import { changeWhileWaiting } from '../../test/helpers/lock-announcement.js';
 import { blSign as sign, editDocument, keyPair, signingBacklog } from '../../test/helpers/signing.js';
@@ -26,27 +26,16 @@ const keys = mkTempDir('bl-sign-keys-');
 const signer = keyPair(keys, 'signer');
 const stranger = keyPair(keys, 'stranger');
 
-/** @type {Map<string, () => Promise<{ ctx: any, id: string }>>} */
-const builds = new Map();
+/** A signing backlog with one story, and the story's id, built once for each `allowed` and `signingKey`. */
+const built = keyedCopies(async (/** @type {string[]} */ allowed, /** @type {string | null} */ signingKey) => {
+  const ctx = signingBacklog({ allowed, signingKey });
+  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'in_progress', run: 'idle' } }]);
+  return { ctx, id };
+});
 
-/**
- * A copy of its own of a signing backlog with one story, and the story's id. The file builds the
- * backlog once for each `allowed` and `signingKey`: both are strings or null, so their JSON is an
- * exact key.
- */
-function backlog({ allowed = [`senior-eng ${signer.pub}`], signingKey = signer.key } = {}) {
-  const key = JSON.stringify([allowed, signingKey]);
-  let copy = builds.get(key);
-  if (copy === undefined) {
-    copy = contextCopies(async () => {
-      const ctx = signingBacklog({ allowed, signingKey });
-      const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'in_progress', run: 'idle' } }]);
-      return { ctx, id };
-    });
-    builds.set(key, copy);
-  }
-  return copy();
-}
+/** A copy of its own of a signing backlog with one story, and the story's id (`built`). */
+const backlog = ({ allowed = [`senior-eng ${signer.pub}`], signingKey = signer.key } = {}) =>
+  built(allowed, signingKey);
 
 const head = (ctx) => git(ctx.backlogDir, 'rev-parse', 'HEAD');
 const documentOf = (ctx, id) => readFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, DOCUMENT), 'utf8');
