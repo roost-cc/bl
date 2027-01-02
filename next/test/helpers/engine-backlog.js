@@ -122,8 +122,9 @@ export function copyBacklog(ctx) {
 /**
  * A function that gives a copy of its own (`copyBacklog`) of the backlog that `build` makes, and
  * runs `build` only at its first call. So a test file builds a fixture, with the items that its
- * wrapper makes, once, and each test or case gets a copy to write to. A file with several argument
- * sets makes one `copies` for each set: a key made from the arguments would not match a new
+ * wrapper makes, once, and each test or case gets a copy to write to. A file with several sets of
+ * plain-data arguments uses `keyedCopies`. A file whose arguments hold a function or a catalogue
+ * object makes one `copies` for each set: a key made from those arguments would not match a new
  * catalogue object, and would match a function that it should not.
  * @template {{ backlogDir: string, dirs: { home: string, backlogDir: string, operatorDir: string } }} C
  * @overload
