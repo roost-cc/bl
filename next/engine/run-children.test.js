@@ -12,7 +12,7 @@ import { LOG, readJsonl } from '../store/jsonl.js';
 import { existingItem } from '../store/items.js';
 import { record } from '../store/record.js';
 import { storeWrite } from '../store/write.js';
-import { copies, createItems, setGraph } from '../test/helpers/engine-backlog.js';
+import { copies, createItems, keyedCopies, setGraph } from '../test/helpers/engine-backlog.js';
 import { fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { faultLines, build, buildLoaded, TASK_SUPERSEDE } from '../test/helpers/flow-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
@@ -113,10 +113,9 @@ const withFeature = copies(async () => {
 
 /**
  * A copy of a uTop backlog with `FEATURE_FLOW` and `TASK_FLOW`, the feature F-1, and the children `specs`
- * of F-1: a story's unit, a task's parent.
- * @param {Array<{ type: string, state: Record<string, unknown> }>} specs
+ * of F-1: a story's unit, a task's parent. The file builds each set of children once (`keyedCopies`).
  */
-async function backlog(specs) {
+const backlog = keyedCopies(async (/** @type {Array<{ type: string, state: Record<string, unknown> }>} */ specs) => {
   const ctx = await withFeature();
   const ids = await createItems(ctx, specs);
   await setGraph(
@@ -125,7 +124,7 @@ async function backlog(specs) {
     Object.fromEntries(ids.map((id, i) => [id, specs[i].type === 'story' ? { unit: 'F-1' } : { parent: 'F-1' }])),
   );
   return { ctx, ids };
-}
+});
 
 /**
  * Run the entry `entry` of F-1 in this process, with the environment of a bl process in the
