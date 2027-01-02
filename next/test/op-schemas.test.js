@@ -6,7 +6,9 @@
  * `{ argv, ctx }`: the arguments as typed, which the op's parser parses as
  * `dispatch` builds it (`addOpArgs`), and the context of the run.
  * A mock may add `kinds`, the `kind` of each record that the run must give, in
- * order, so a mock that gives fewer records than it holds fails too.
+ * order, so a mock that gives fewer records than it holds fails too. A mock
+ * may add `onRecord`, which the check calls with each record as the run gives
+ * it: the event at which a mock ends what the run waits for.
  * A registered op with no mock file fails. A record is checked by
  * `checkValue`, the shape checker of the store's files, so an op whose record
  * is a log entry gives the log entry schema as it is. A pass-through op gives
@@ -44,7 +46,7 @@ async function opFaults(ops, mocksDir) {
       faults.push(`${name}: no mock file ${name}.js`);
       continue;
     }
-    const { argv, ctx, kinds } = (await import(pathToFileURL(mock).href)).default;
+    const { argv, ctx, kinds, onRecord } = (await import(pathToFileURL(mock).href)).default;
     const parser = new Parser({ prog: name });
     // An op with `configured` is the op its mock's configuration shapes, as `dispatch` reads it.
     addOpArgs(parser, opOf({ op: name }, { ops, flowSet: ctx.flowSet, config: ctx.config }));
@@ -63,6 +65,7 @@ async function opFaults(ops, mocksDir) {
     }
     const given = [];
     for await (const record of recordsOf(result)) {
+      onRecord?.(record);
       faults.push(
         ...checkValue(op.schema, record).map((fault) => `${name}: record ${given.length}${faultText(fault)}`),
       );

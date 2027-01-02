@@ -8,7 +8,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ConfigurationFaults } from '../config/check.js';
 import { STEPS } from '../steps/index.js';
-import { build, faultLines, statusItem, step, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
+import { assertFaults } from '../test/helpers/faults.js';
+import { build, buildFaults, faultLines, statusItem, step, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { taskListSections } from './flow-set.js';
 
 /** A node's arrows without their sources: outcome → `{ status?, next }` or `null`. */
@@ -278,37 +279,39 @@ test('the eight cases of a return: and its caller give the flat graph or the fau
   });
 
   // 5. return; the caller has no arrow: the arrow counts as missing, and is refused at the arrow.
-  let lines = faultLines(
-    returnCase(
-      { compile: COMPILE, test: { success: { return: 'success' }, failure: 'compile' } },
-      { success: 'open_pr' },
+  // The message names the box that has no arrow.
+  const arrowAt = 'config/flows/build.yaml: /subflows/build/steps/compile/failure: arrow';
+  assertFaults(
+    buildFaults(
+      returnCase(
+        { compile: COMPILE, test: { success: { return: 'success' }, failure: 'compile' } },
+        { success: 'open_pr' },
+      ),
+      CODE,
     ),
-    CODE,
+    [[arrowAt, "'build'"]],
   );
-  assert.deepEqual(lines, [
-    "config/flows/build.yaml: /subflows/build/steps/compile/failure: arrow: return: failure goes to the box 'build' that runs 'build', which has no failure arrow",
-  ]);
 
   // 6. as 5, with a status: refused at load, at the arrow that sets the status.
-  lines = faultLines(
-    returnCase(
-      {
-        compile: { success: 'test', failure: { status: 'blocked', return: 'failure' } },
-        test: { success: { return: 'success' }, failure: 'compile' },
-      },
-      { success: 'open_pr' },
+  assertFaults(
+    buildFaults(
+      returnCase(
+        {
+          compile: { success: 'test', failure: { status: 'blocked', return: 'failure' } },
+          test: { success: { return: 'success' }, failure: 'compile' },
+        },
+        { success: 'open_pr' },
+      ),
+      CODE,
     ),
-    CODE,
+    [[arrowAt, "'build'", 'status']],
   );
-  assert.deepEqual(lines, [
-    "config/flows/build.yaml: /subflows/build/steps/compile/failure: arrow: return: failure sets a status, but goes to the box 'build' that runs 'build', which has no failure arrow",
-  ]);
 
   // 7. no arrow inside: test has no failure arrow, a missing arrow (derive.js).
-  lines = faultLines(returnCase({ compile: COMPILE, test: { success: { return: 'success' } } }, failureToStop), CODE);
-  assert.deepEqual(lines, [
-    "config/flows/build.yaml: /subflows/build/steps/test: arrow: no failure arrow: the step 'test' can end with failure",
-  ]);
+  assertFaults(
+    buildFaults(returnCase({ compile: COMPILE, test: { success: { return: 'success' } } }, failureToStop), CODE),
+    [['config/flows/build.yaml: /subflows/build/steps/test: arrow', "'test'", 'failure']],
+  );
 
   // 8. two levels: deliver calls build, and the story calls deliver.
   const two = build(
@@ -507,6 +510,12 @@ test('each fault of names, settings, boxes, with: and subflow calls is one fault
       'config/flows/story.yaml: /flows/story/steps/work: box',
     ],
     [
+      'a box with with: and no use:',
+      withSteps((s) => ({ ...s, work: { ...s.work, with: { counter: 'x' } } })),
+      BASE_STEPS,
+      'config/flows/story.yaml: /flows/story/steps/work/with: box',
+    ],
+    [
       'an inline box whose use: names a defined step',
       withSteps((s) => ({ ...s, tally: { use: 'again', with: { counter: 'x' }, success: 'stop', failure: 'stop' } }), {
         'steps.yaml': { defined_steps: { again: { use: 'work' } } },
@@ -599,9 +608,7 @@ test('each fault of names, settings, boxes, with: and subflow calls is one fault
     ],
   ];
   for (const [what, files, catalogue, where] of cases) {
-    const lines = faultLines(files, catalogue, STOP_ITEMS);
-    assert.equal(lines.length, 1, `${what}:\n${lines.join('\n')}`);
-    assert.ok(lines[0].startsWith(`${where}: `), `${what}: ${lines[0]}`);
+    assert.deepEqual(faultLines(files, catalogue, STOP_ITEMS), [where], what);
   }
 });
 
@@ -651,9 +658,7 @@ test('buildFlowSet_rejects_cross_kind_duplicates_and_reserved_code_step', () => 
     ['a code step named stop', BASE, { ...BASE_STEPS, stop: step() }, 'config/flows: : name'],
   ];
   for (const [what, files, catalogue, where] of cases) {
-    const lines = faultLines(files, catalogue, items);
-    assert.equal(lines.length, 1, `${what}:\n${lines.join('\n')}`);
-    assert.ok(lines[0].startsWith(`${where}: `), `${what}: ${lines[0]}`);
+    assert.deepEqual(faultLines(files, catalogue, items), [where], what);
   }
 });
 
@@ -686,9 +691,7 @@ test('buildFlowSet_rejects_missing_required_with_in_every_box_form', () => {
     ],
   ];
   for (const [what, files, where] of cases) {
-    const lines = faultLines(files, BASE_STEPS);
-    assert.equal(lines.length, 1, `${what}:\n${lines.join('\n')}`);
-    assert.ok(lines[0].startsWith(`${where}: `), `${what}: ${lines[0]}`);
+    assert.deepEqual(faultLines(files, BASE_STEPS), [where], what);
   }
   // A step whose schema takes the omitted with: (null) passes in every form.
   const any = { ...BASE_STEPS, count: step({}) };
@@ -702,8 +705,9 @@ test('a flow whose type has no item definition is a fault at the flow, and its s
     steps: { work: { success: { status: 'shut', next: 'stop' }, failure: 'stop' } },
   };
   const files = { ...BASE, 'chore.yaml': { flows: { chore } } };
-  assert.deepEqual(faultLines(files, BASE_STEPS), [
-    "config/flows/chore.yaml: /flows/chore: flow: the flow 'chore' has no item definition: config/items/chore.yaml",
+  // The message names the item definition that is missing.
+  assertFaults(buildFaults(files, BASE_STEPS), [
+    ['config/flows/chore.yaml: /flows/chore: flow', 'config/items/chore.yaml'],
   ]);
   // With its item definition, the same flow loads.
   const set = build(files, BASE_STEPS, { 'chore.yaml': statusItem(['open'], ['shut']) });
@@ -748,29 +752,27 @@ test('buildFlowSet_rejects_assert_cel_at_load: an assert entry that does not com
       defined ? { 'steps.yaml': { defined_steps: { gate_check: { use: 'assert', with: entries } } } } : {},
     );
   const cases = [
-    // [what, files, the start of the fault line]
+    // [what, files, the `<file>: <path>: <rule>` of the fault]
     [
       'an inline entry that does not compile',
       files(['status ==']),
-      'config/flows/story.yaml: /flows/story/steps/check/with/0: cel: ',
+      'config/flows/story.yaml: /flows/story/steps/check/with/0: cel',
     ],
     [
       'an inline entry that is not bool',
       files(['true', 'title']),
-      'config/flows/story.yaml: /flows/story/steps/check/with/1: cel: the type is string, not bool',
+      'config/flows/story.yaml: /flows/story/steps/check/with/1: cel',
     ],
     [
       "a defined step's entry with an unknown name",
       files(['nope == 1'], true),
-      'config/flows/steps.yaml: /defined_steps/gate_check/with/0: cel: ',
+      'config/flows/steps.yaml: /defined_steps/gate_check/with/0: cel',
     ],
-    ['an empty list', files([]), 'config/flows/story.yaml: /flows/story/steps/check/with: minItems: '],
-    ['an entry that is no string', files([1]), 'config/flows/story.yaml: /flows/story/steps/check/with/0: type: '],
+    ['an empty list', files([]), 'config/flows/story.yaml: /flows/story/steps/check/with: minItems'],
+    ['an entry that is no string', files([1]), 'config/flows/story.yaml: /flows/story/steps/check/with/0: type'],
   ];
   for (const [what, set, where] of cases) {
-    const lines = faultLines(/** @type {any} */ (set), steps);
-    assert.equal(lines.length, 1, `${what}:\n${lines.join('\n')}`);
-    assert.ok(lines[0].startsWith(/** @type {string} */ (where)), `${what}: ${lines[0]}`);
+    assert.deepEqual(faultLines(/** @type {any} */ (set), steps), [where], what);
   }
   assert.doesNotThrow(() => build(files(['status == "draft"', 'has_terminal()']), steps));
 });
@@ -807,46 +809,45 @@ test('buildFlowSet takes an entry option with sets and steps, and refuses a wron
   assert.doesNotThrow(() => build(optionFlows({ sets: 'agents' }), OPTION_STEPS), 'sets with no steps');
   const at = 'config/flows/story.yaml: /flows/story/entries/fix/args/--agent';
   const cases = [
-    // [what, the story's declaration, the fault lines]
-    [
-      'steps without sets',
-      { nargs: 1, steps: ['fix'] },
-      [`${at}/steps: args: steps needs sets: the key of with that the option replaces`],
-    ],
+    // [what, the story's declaration, each fault's `<file>: <path>: <rule>` and the names its message holds]
+    ['steps without sets', { nargs: 1, steps: ['fix'] }, [[`${at}/steps: args`, 'sets']]],
     [
       'a name that is no defined step',
       { sets: 'agents', steps: ['agent', 'nope'] },
-      [`${at}/steps/0: args: 'agent' names no defined step`, `${at}/steps/1: args: 'nope' names no defined step`],
+      [
+        [`${at}/steps/0: args`, "'agent'"],
+        [`${at}/steps/1: args`, "'nope'"],
+      ],
     ],
     [
       'a sets that is no property of a named step',
       { sets: 'model', steps: ['fix', 'done'] },
       [
-        `${at}/steps/0: args: the with of 'fix' (the step 'agent') has no property 'model'`,
-        `${at}/steps/1: args: the with of 'done' (the step 'succeed') has no property 'model'`,
+        [`${at}/steps/0: args`, "'fix'", "'model'"],
+        [`${at}/steps/1: args`, "'done'", "'model'"],
       ],
     ],
   ];
-  for (const [what, option, lines] of cases) {
-    assert.deepEqual(faultLines(optionFlows(/** @type {object} */ (option)), OPTION_STEPS), lines, String(what));
+  for (const [what, option, expected] of cases) {
+    const faults = buildFaults(optionFlows(/** @type {object} */ (option)), OPTION_STEPS);
+    assertFaults(faults, /** @type {string[][]} */ (expected), String(what));
   }
   assert.doesNotThrow(
     () => build(optionFlows({ complete: 'item', choices: ['a', 'b'] }), OPTION_STEPS),
     "complete: 'item' and a list of choices",
   );
   const schemaCases = [
-    // [what, the story's declaration, the start of the one fault line]
+    // [what, the story's declaration, the `<file>: <path>: <rule>` of the one fault]
     ['a complete that is not item', { complete: 'nope' }, `${at}/complete: enum`],
     ['complete: items', { complete: 'items' }, `${at}/complete: enum`],
     ['choices that are no list', { choices: 'ab' }, `${at}/choices: type`],
   ];
-  for (const [what, option, start] of schemaCases) {
-    const lines = faultLines(optionFlows(/** @type {object} */ (option)), OPTION_STEPS);
-    assert.equal(lines.length, 1, `${what}:\n${lines.join('\n')}`);
-    assert.ok(lines[0].startsWith(String(start)), `${what}: ${lines[0]}`);
+  for (const [what, option, where] of schemaCases) {
+    assert.deepEqual(faultLines(optionFlows(/** @type {object} */ (option)), OPTION_STEPS), [where], what);
   }
-  assert.deepEqual(faultLines(optionFlows(agent, { ...agent, help: 'another help' }), OPTION_STEPS), [
-    "config/flows/task.yaml: /flows/task/entries/fix/args/--agent: args: the entry 'fix' declares --agent differently in story.yaml",
+  // The message names the option and the file that declares it first.
+  assertFaults(buildFaults(optionFlows(agent, { ...agent, help: 'another help' }), OPTION_STEPS), [
+    ['config/flows/task.yaml: /flows/task/entries/fix/args/--agent: args', '--agent', 'story.yaml'],
   ]);
 });
 
@@ -900,11 +901,12 @@ test('a section that a with.section, a sections["X"] or a signed("X", …) names
   const task = (/** @type {string[]} */ sections) =>
     `${statusItem(['draft'], ['done'])}sections:\n${sections.map((name) => `  - name: ${name}\n`).join('')}`;
   assert.doesNotThrow(() => build(files, catalogue, { 'task.yaml': task(['Steps', 'Notes', 'Plan', 'Missing']) }));
-  assert.deepEqual(faultLines(files, catalogue, { 'task.yaml': task(['Notes']) }), [
-    "config/flows/task.yaml: /flows/task/statuses/done/gate: section: the gate of the status 'done' names the section 'Missing', which the type 'task' does not define",
-    "config/flows/task.yaml: /flows/task/steps/check: section: the with names the section 'Plan', which the type 'task' does not define",
-    "config/flows/task.yaml: /flows/task/steps/check: section: the with names the section 'Steps', which the type 'task' does not define",
-    "config/flows/task.yaml: /flows/task/steps/list: section: with.section names the section 'Steps', which the type 'task' does not define",
+  // Each message names the section that the type lacks.
+  assertFaults(buildFaults(files, catalogue, { 'task.yaml': task(['Notes']) }), [
+    ['config/flows/task.yaml: /flows/task/statuses/done/gate: section', "'Missing'"],
+    ['config/flows/task.yaml: /flows/task/steps/check: section', "'Plan'"],
+    ['config/flows/task.yaml: /flows/task/steps/check: section', "'Steps'"],
+    ['config/flows/task.yaml: /flows/task/steps/list: section', "'Steps'"],
   ]);
 });
 
@@ -935,11 +937,8 @@ test('a checkboxes or dot-form section name that the type lacks is a section fau
     },
   };
   const task = `${statusItem(['draft'], ['done'])}sections:\n  - name: Notes\n`;
-  assert.deepEqual(
-    faultLines(files, { ...BASE_STEPS, ...OPTION_STEPS }, { 'task.yaml': task }),
-    Object.keys(forms).map(
-      (name) =>
-        `config/flows/task.yaml: /flows/task/statuses/done/gate: section: the gate of the status 'done' names the section '${name}', which the type 'task' does not define`,
-    ),
+  assertFaults(
+    buildFaults(files, { ...BASE_STEPS, ...OPTION_STEPS }, { 'task.yaml': task }),
+    Object.keys(forms).map((name) => ['config/flows/task.yaml: /flows/task/statuses/done/gate: section', `'${name}'`]),
   );
 });

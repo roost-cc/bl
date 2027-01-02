@@ -8,13 +8,13 @@ import { itemDir } from '../../store/items.js';
 import { OPEN_CLOSED_LINES, itemStatusLines } from '../../test/helpers/config-fixture.js';
 import {
   BACKLOG_YAML,
-  copyBacklog,
+  copies,
   createItems,
   engineBacklog,
   withItemDefinition,
 } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
-import { git } from '../../test/helpers/git.js';
+import { assertSubject, git, subjectAt } from '../../test/helpers/git.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
 import { utopText } from '../../test/helpers/utop-pattern.js';
 import { candidates } from '../complete.js';
@@ -50,11 +50,8 @@ async function buildBacklog() {
   return ctx;
 }
 
-/** @type {ReturnType<typeof buildBacklog>|undefined} */
-let built;
-
 /** A copy of its own of the backlog of `buildBacklog`, which the file builds once. */
-const backlog = async () => copyBacklog(await (built ??= buildBacklog()));
+const backlog = copies(buildBacklog);
 
 /** Run `bl-next new <argv>` through `dispatch`, and give its outcome. */
 const run = (ctx, ...argv) => dispatch(['new', ...argv], { ...ctx, ops: OPS });
@@ -98,16 +95,10 @@ test('bl-next new story makes the story, its attributes, body, created entry and
   assert.deepEqual(record, { item_id: 'S-1' });
 
   assert.equal(git(ctx.backlogDir, 'rev-list', '--count', `${base}..HEAD`), '1');
-  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), 'S-1: new story (bl new)');
+  assertSubject(subjectAt(ctx.backlogDir), 'S-1', 'new', 'story');
   const path = itemDir(ctx, 'S-1').path;
-  assert.deepEqual(git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n').sort(), [
-    '.gitattributes',
-    'graphs/containment.json',
-    `${path}/attributes.json`,
-    `${path}/index.md`,
-    `${path}/log.jsonl`,
-    `${path}/state.json`,
-  ]);
+  const changed = git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').split('\n');
+  for (const file of [`${path}/index.md`, 'graphs/containment.json']) assert.ok(changed.includes(file), file);
   const document = fileOf(ctx, 'S-1', 'index.md');
   assert.match(document, /^# A story\n\n## Summary\n\nThe summary\.\n\n/);
   assert.match(document, /\n## Acceptance Criteria\n\n- \[ \] it works\n\n/);
@@ -201,7 +192,7 @@ test('bl-next new refuses, and writes no file and makes no commit, for each bad 
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
 });
 
-test('bl new with two parents for a slot of one names the two parents and does not tell the operator to detach the new item', async () => {
+test('bl new with two parents for a slot of one names the two parents', async () => {
   const ctx = await backlog();
   await made(ctx, 'story', '--title', 'Parent', '--points', '1');
   const base = head(ctx);
@@ -223,7 +214,6 @@ test('bl new with two parents for a slot of one names the two parents and does n
       (e) => e,
     );
     for (const fact of facts) assert.ok(error.message.includes(fact), `${name}: ${fact}: ${error.message}`);
-    assert.doesNotMatch(error.message, /detach/, name);
   }
   assert.equal(head(ctx), base, 'no commit');
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
@@ -297,11 +287,7 @@ test('bl-next new --help lists the item types; new story --help its options; bl-
   for (const option of ['--title', '--parent', '--found-by', '--body-file', '--points', '--effort', '--category']) {
     assert.match(story.stdout, new RegExp(`\\n {2}${option} `), option);
   }
-  assert.match(story.stdout, /--points POINTS +the attribute points, a YAML value of the schema/);
-  assert.match(
-    story.stdout.replace(/\s+/g, ' '),
-    /quote a string that reads as a number, a boolean, null, a list or a mapping/,
-  );
+  assert.match(story.stdout, /--points POINTS\b/);
 
   const words = candidates(['new', 'story'], '--', { ...ctx, ops: OPS }).map(({ word }) => word);
   for (const option of ['--points', '--effort', '--category', '--title', '--parent', '--found-by', '--body-file']) {

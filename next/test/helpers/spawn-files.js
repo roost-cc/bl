@@ -13,8 +13,8 @@
 import { spawn } from 'child_process';
 import { closeSync, openSync, readFileSync, rmSync } from 'fs';
 import { join } from 'path';
-import { setTimeout as delay } from 'timers/promises';
 import { mkTempDir } from './tempdir.js';
+import { waitUntil } from './wait-until.js';
 
 /**
  * Start `command args` with stdin ignored, or read from the file `stdin`, and
@@ -84,7 +84,8 @@ export function spawnToFiles(command, args, { stdin, ...opts } = {}) {
 
 /**
  * Resolve once `run`'s stderr holds `text`, or once the child has closed
- * without it (the caller's assertions then show what it wrote).
+ * without it (the caller's assertions then show what it wrote). Reject, with
+ * `text` in the message, when the time limit of `waitUntil` passes first.
  *
  * @param {ReturnType<typeof spawnToFiles>} run
  * @param {string} text
@@ -92,5 +93,8 @@ export function spawnToFiles(command, args, { stdin, ...opts } = {}) {
 export async function untilStderrHas(run, text) {
   let closed = false;
   run.closed.then(() => (closed = true));
-  while (!closed && !run.read().stderr.includes(text)) await delay(20);
+  await waitUntil(
+    () => (closed || run.read().stderr.includes(text) ? true : undefined),
+    `a child's stderr to hold ${JSON.stringify(text)}`,
+  );
 }

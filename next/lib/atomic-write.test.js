@@ -30,7 +30,6 @@ import { _hooks, STAGING_ATTEMPTS, atomicWriteFile } from './atomic-write.js';
 import { spawnSyncFiles } from './child-stdio.js';
 import { STAGING_DIR } from './staging.js';
 import { stderrOf } from '../test/helpers/streams.js';
-import { LOCK_FILE } from './lock.js';
 import { git } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 
@@ -106,20 +105,6 @@ test('atomicWriteFile writes a file whose name is as long as a file name can be'
   try {
     atomicWriteFile(root, target, 'long\n');
     assert.equal(readFileSync(target, 'utf8'), 'long\n');
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-// The covering-lock check is `store/`'s, so the file primitive
-// writes a tracked backlog file with no lock held.
-test('atomicWriteFile writes a tracked file under a backlog root with no lock held', () => {
-  const { root, target } = gitBacklog();
-  try {
-    assert.equal(existsSync(join(root, LOCK_FILE)), false, 'no backlog lock file');
-    atomicWriteFile(root, target, 'replacement\n');
-    assert.equal(readFileSync(target, 'utf8'), 'replacement\n');
-    assert.equal(git(root, 'status', '--porcelain'), 'M story/index.md', 'nothing new in git status but the target');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

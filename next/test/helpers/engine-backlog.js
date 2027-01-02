@@ -128,6 +128,109 @@ export function copyBacklog(ctx) {
 }
 
 /**
+ * A function that gives a copy of its own (`copyBacklog`) of the backlog that `build` makes, and
+ * runs `build` only at its first call. So a test file builds a fixture, with the items that its
+ * wrapper makes, once, and each test or case gets a copy to write to. A file with several sets of
+ * plain-data arguments uses `keyedCopies`. A file whose arguments hold a function or a catalogue
+ * object makes one `copies` for each set: a key made from those arguments would not match a new
+ * catalogue object, and would match a function that it should not.
+ * @template {{ backlogDir: string, dirs: { home: string, backlogDir: string, operatorDir: string } }} C
+ * @overload
+ * @param {() => Promise<C>} build
+ * @returns {() => Promise<C>}
+ */
+/**
+ * @template {{ backlogDir: string, dirs: { home: string, backlogDir: string, operatorDir: string } }} C
+ * @overload
+ * @param {() => C} build
+ * @returns {() => C}
+ */
+/**
+ * @param {() => any} build
+ * @returns {() => any}
+ */
+export function copies(build) {
+  /** @type {any} */
+  let built;
+  return () => {
+    built ??= build();
+    return built instanceof Promise ? built.then(copyBacklog) : copyBacklog(built);
+  };
+}
+
+/**
+ * `copies` for a wrapper that gives its backlog as `ctx` beside other values, for example the id
+ * of the item it made: each call gives a copy of `ctx` and the same other values. So those values
+ * must not name a path inside the built backlog's home.
+ * @template {{ ctx: { backlogDir: string, dirs: { home: string, backlogDir: string, operatorDir: string } } }} R
+ * @param {() => Promise<R>} build
+ * @returns {() => Promise<R>}
+ */
+export function contextCopies(build) {
+  /** @type {Omit<R, 'ctx'>} */
+  let rest;
+  const copy = copies(async () => {
+    const { ctx, ...others } = await build();
+    rest = others;
+    return ctx;
+  });
+  return async () => /** @type {R} */ ({ ctx: await copy(), ...rest });
+}
+
+/**
+ * `contextCopies` for each set of arguments of `build`: the first call with a set runs `build`,
+ * and each call gives a copy. The arguments are plain data (no function, no catalogue object), so
+ * their JSON text is an exact key.
+ * @template {unknown[]} A
+ * @template {{ ctx: { backlogDir: string, dirs: { home: string, backlogDir: string, operatorDir: string } } }} R
+ * @param {(...args: A) => Promise<R>} build
+ * @returns {(...args: A) => Promise<R>}
+ */
+export function keyedCopies(build) {
+  /** @type {Map<string, () => Promise<R>>} */
+  const builds = new Map();
+  return (...args) => {
+    const key = JSON.stringify(args);
+    let copy = builds.get(key);
+    if (copy === undefined) {
+      copy = contextCopies(() => build(...args));
+      builds.set(key, copy);
+    }
+    return copy();
+  };
+}
+
+/**
+ * For the fixture `fixture` (a `copies`), a copy of its own with the items of the specs it is
+ * given (`createItems`), and their ids: each set of specs is built once (`keyedCopies`).
+ * @param {() => any} fixture
+ * @returns {(specs: Array<{ type: string, state: Record<string, unknown> }>) => Promise<{ ctx: any, ids: string[] }>}
+ */
+export const itemsCopies = (fixture) =>
+  keyedCopies(async (specs) => {
+    const ctx = await fixture();
+    return { ctx, ids: await createItems(ctx, specs) };
+  });
+
+/**
+ * For the fixture `fixture` (a `copies`), a copy of its own with one item of `type`, a story by
+ * default, of the state it is given, and the item's id (`itemsCopies`).
+ * @param {() => any} fixture
+ * @param {string} [type]
+ * @returns {(state: Record<string, unknown>) => Promise<{ ctx: any, id: string }>}
+ */
+export function storyCopies(fixture, type = 'story') {
+  const items = itemsCopies(fixture);
+  return async (state) => {
+    const {
+      ctx,
+      ids: [id],
+    } = await items([{ type, state }]);
+    return { ctx, id };
+  };
+}
+
+/**
  * `ctx` with the item definition of `type` replaced by `edit(definition)`, for a test whose
  * definition only it needs, for example a property that fails to evaluate.
  * @template {{ config: any }} C

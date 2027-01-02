@@ -10,6 +10,7 @@ import { writeFileSync } from 'fs';
 import { join as joinPath } from 'path';
 import { prepareWorktreeOnce } from '../lib/worktree.js';
 import { commitFile, git } from '../test/helpers/git.js';
+import { lockWaits } from '../test/helpers/lock-announcement.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { fast_forward } from './fast-forward.js';
@@ -100,7 +101,7 @@ test("a parent's branch that moved after join gives failure and stays; the next 
   assert.equal(git(wt, 'status', '--porcelain'), '');
 });
 
-test("fast_forward checks the parent's branch under its prepare lock", async () => {
+test("fast_forward checks the parent's branch under its prepare lock", async (t) => {
   const b = await childBacklog();
   commitFile(b.itemOf(b.id).worktree('web'), 'b', 'b\n', 'story work');
   await runJoin(b, b.id);
@@ -108,12 +109,9 @@ test("fast_forward checks the parent's branch under its prepare lock", async () 
   /** @type {Promise<unknown> | undefined} */
   let ran;
   await prepareWorktreeOnce(repo_path, b.parent.branch, async () => {
-    ran = runFastForward(b, b.id);
-    let ended = false;
-    const end = () => (ended = true);
-    ran.then(end, end);
-    await new Promise((done) => setTimeout(done, 300));
-    assert.equal(ended, false, 'fast_forward waits for the lock');
+    const { pending, announced } = lockWaits(t).start(() => runFastForward(b, b.id));
+    ran = pending;
+    await announced;
     // Another holder of the lock moves the parent's branch before it lets go.
     commitFile(b.parent.worktree('web'), 'other', 'other\n', 'another child landed');
   });

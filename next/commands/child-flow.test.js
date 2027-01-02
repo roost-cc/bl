@@ -11,7 +11,7 @@ import { BL_CHILD_PATH } from '../lib/child.js';
 import { itemHolder } from '../lib/lock.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
-import { createItems } from '../test/helpers/engine-backlog.js';
+import { contextCopies, createItems } from '../test/helpers/engine-backlog.js';
 import { fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { fakeTmux } from '../test/helpers/fake-tmux.js';
 import { git } from '../test/helpers/git.js';
@@ -54,7 +54,7 @@ const TASK_FLOW = [
  * of each run. With a `title`, the `run` line has it, and a `pass` line with it is added.
  * @param {string} [title]
  */
-async function backlog(title) {
+async function buildBacklog(title) {
   const titled = title === undefined ? '' : `, title: '${title}'`;
   const pass = title === undefined ? '' : `pass: { entry: pass, help: pass an item${titled} }\n`;
   const ctx = utopBacklog({
@@ -65,6 +65,15 @@ async function backlog(title) {
   const [parent] = await createItems(ctx, [{ type: 'feature', state: { status: 'in_progress', run: 'idle' } }]);
   return { ctx, parent };
 }
+
+/** The backlog of `buildBacklog` with no title, which the file builds once: a copy of its own for each call. */
+const untitled = contextCopies(() => buildBacklog());
+
+/**
+ * The backlog of `buildBacklog`: a copy of the one build with no `title`, else a build of its own.
+ * @param {string} [title]
+ */
+const backlog = (title) => (title === undefined ? untitled() : buildBacklog(title));
 
 /** The containment slot that names a type's parent (`engine-backlog.js`). */
 const SLOT = { story: 'unit', task: 'parent' };
@@ -77,6 +86,12 @@ const item = async (ctx, type, state, parent) => {
   );
   return id;
 };
+
+/** A copy of the untitled backlog with one draft task, a child of its feature, which the file builds once. */
+const draftTask = contextCopies(async () => {
+  const { ctx, parent } = await untitled();
+  return { ctx, parent, id: await item(ctx, 'task', { status: 'draft', run: 'idle' }, parent) };
+});
 
 /**
  * Start `bl-child <argv>` on the backlog of `ctx` from its fixture home; `bin` is the program, and
@@ -101,8 +116,7 @@ const stored = (ctx, id) => {
 };
 
 test('bl-child <parent> <entry> <child> runs the entry: the flow_start names the entry and by: <parent>, it exits 0 and prints nothing on stdout', async () => {
-  const { ctx, parent } = await backlog();
-  const id = await item(ctx, 'task', { status: 'draft', run: 'idle' }, parent);
+  const { ctx, parent, id } = await draftTask();
   const { status, stdout, stderr } = await blChild(ctx, [parent, 'pass', id]).closed;
   assert.equal(stderr, '');
   assert.equal(status, 0);
@@ -131,8 +145,7 @@ test('bl-child sets no tab title, also when the line of its entry has one', asyn
 });
 
 test('bl-child suspends at a wait box and holds the item lock; after bl outcome for the box it goes on and exits 0 at the end of the flow', async (t) => {
-  const { ctx, parent } = await backlog();
-  const id = await item(ctx, 'task', { status: 'draft', run: 'idle' }, parent);
+  const { ctx, parent, id } = await draftTask();
   const run = blChild(ctx, [parent, 'run', id]);
   t.after(() => run.child.kill('SIGKILL'));
   const line = `${id}: suspended at waiting: hold`;
@@ -153,8 +166,7 @@ test('bl-child suspends at a wait box and holds the item lock; after bl outcome 
 });
 
 test('in bl-child, has_terminal() is false, and an interactive step does not start: the invocation ends idle with that box next', async () => {
-  const { ctx, parent } = await backlog();
-  const task = await item(ctx, 'task', { status: 'draft', run: 'idle' }, parent);
+  const { ctx, parent, id: task } = await draftTask();
   const probe = await blChild(ctx, [parent, 'probe', task]).closed;
   assert.equal(probe.status, 0, probe.stderr);
   assert.equal(probe.stdout, '');

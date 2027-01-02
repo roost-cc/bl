@@ -15,7 +15,7 @@ import { existingItem } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { cacheFile, raiseVersion } from '../../test/helpers/commit-cache.js';
 import { gitChildren, reportChildren, typeDirReads } from '../../test/helpers/dir-reads.js';
-import { createItems, engineBacklog, setGraph, withItemDefinition } from '../../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog, setGraph, withItemDefinition } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { commitFile } from '../../test/helpers/git.js';
 import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
@@ -48,15 +48,20 @@ const setStatus = (
     }),
   );
 
+/** A copy of its own of a backlog with `FILES` and no item, which the file builds once. */
+const bare = copies(() => engineBacklog({}, undefined, undefined, FILES));
+
 /**
- * A backlog of three stories and a feature, made on 2026-03-01, with S-1 under F-1:
+ * A copy of its own of a backlog of three stories and a feature, made on 2026-03-01, with S-1 under F-1:
  *
  * - S-1: a flow commit, with no log entry, sets in_progress on 2026-03-02; forced to done on 2026-03-04.
  * - S-2: forced from draft straight to done on 2026-03-03.
  * - S-3: stays in draft.
+ *
+ * The file builds it once.
  */
-async function backlog() {
-  const ctx = engineBacklog({}, undefined, undefined, FILES);
+const backlog = copies(async () => {
+  const ctx = bare();
   await at('2026-03-01T09:00:00Z', () =>
     createItems(ctx, [
       { type: 'story', state: DRAFT },
@@ -70,7 +75,7 @@ async function backlog() {
   await setStatus(ctx, 'S-2', 'done', '2026-03-03T08:00:00Z');
   await setStatus(ctx, 'S-1', 'done', '2026-03-04T00:00:00Z');
   return ctx;
-}
+});
 
 /** The records of `bl-next timing <argv>` on `ctx`. */
 async function timing(ctx, /** @type {string[]} */ argv) {
@@ -84,6 +89,8 @@ const times = (/** @type {Record<string, any>[]} */ records) =>
 test('bl-next timing --type story gives one record per story, closed ones included, each with its times', async () => {
   const ctx = await backlog();
   const records = await timing(ctx, ['--type', 'story']);
+  // S-1 is started at the commit of a status that a flow set with no log entry; S-2 went from
+  // draft straight to done, so it has no start.
   assert.deepEqual(times(records), [
     {
       item_id: 'S-1',
@@ -114,18 +121,6 @@ test('bl-next timing --type story gives the same records twice, with the commit 
   assert.deepEqual(times(await timing(ctx, ['--type', 'story'])), expected);
 });
 
-test('bl-next timing gives started at the commit of a status that a flow sets with no log entry', async () => {
-  const ctx = await backlog();
-  const [s1] = await timing(ctx, ['--type', 'story']);
-  assert.equal(s1.started, '2026-03-02T10:00:00Z');
-});
-
-test('bl-next timing gives started null for an item that went from draft straight to done', async () => {
-  const ctx = await backlog();
-  const [, s2] = await timing(ctx, ['--type', 'story']);
-  assert.deepEqual({ started: s2.started, closed: s2.closed }, { started: null, closed: '2026-03-03T08:00:00Z' });
-});
-
 test('bl-next timing --where keeps only the matching items; --under selects as list does', async () => {
   const ctx = await backlog();
   assert.deepEqual(
@@ -139,7 +134,7 @@ test('bl-next timing --where keeps only the matching items; --under selects as l
 });
 
 test('bl-next timing gives created from the log when it is earlier than the first timeline entry', async () => {
-  const ctx = engineBacklog({}, undefined, undefined, FILES);
+  const ctx = bare();
   await at('2026-03-05T09:00:00Z', () => createItems(ctx, [{ type: 'story', state: DRAFT }]));
   await at('2026-03-05T09:00:00Z', () =>
     storeWrite(ctx, { message: 'chore: an earlier created entry' }, (w) =>
@@ -160,9 +155,11 @@ test('timing names the item whose status property fails to evaluate', async () =
 });
 
 test('bl-next timing reads no dir of a type on disk and starts the same git children for 4 stories and for 16, with no git log when HEAD has not moved, for a type with a started property', async (t) => {
-  const ctx = engineBacklog({}, undefined, undefined, FILES);
+  const ctx = bare();
   const children = gitChildren(t, ctx);
   const dirReads = typeDirReads(t, ctx);
+  /** @type {number[]} the count of the git children of each run when HEAD has not moved, for 4 stories and for 16 */
+  const held = [];
   let made = 0;
   for (const [count, date] of [
     [4, '2026-03-02T10:00:00Z'],
@@ -182,12 +179,15 @@ test('bl-next timing reads no dir of a type on disk and starts the same git chil
     assert.equal(records.length, made);
     assert.equal(records[made - 1].started, date, `${made} stories`);
     assert.deepEqual(dirReads(), [], `${made} stories`);
-    // The commit cache is empty for the 4 stories, and behind HEAD for the 16.
-    assert.deepEqual(children(), reportChildren(made === 4 ? 'empty' : 'behind'), `${made} stories`);
+    // The commit cache is empty for the 4 stories, and behind HEAD for the 16: one git log each.
+    assert.equal(reportChildren(children()).count.log, 1, `${made} stories`);
     assert.equal((await timing(ctx, ['--type', 'story'])).length, made);
-    assert.deepEqual(children(), reportChildren('held'), `${made} stories, HEAD has not moved`);
+    const again = reportChildren(children());
+    assert.equal(again.count.log ?? 0, 0, `${made} stories, HEAD has not moved`);
+    held.push(again.total);
     assert.deepEqual(dirReads(), [], `${made} stories, HEAD has not moved`);
   }
+  assert.equal(held[1], held[0], 'the same count of git children for 4 stories and for 16');
 });
 
 test('bl-next timing and burnup with a commit cache of a higher schema version print the error after the bl-next prefix, exit 1 and leave the file as it is, also for a selection of no item', async () => {

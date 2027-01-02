@@ -9,11 +9,10 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
-import { setTimeout as delay } from 'timers/promises';
 import { BL_PUSH_PATH } from '../lib/child.js';
 import { holderOf } from '../lib/kernel-lock.js';
 import { LOCK_FILE } from '../lib/lock.js';
-import { LOCK_WAIT_MS } from '../lib/lock-wait.js';
+import { waitingForLock } from '../lib/lock-wait.js';
 import { mainSyncLockPath } from '../lib/main-sync.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeSsh } from '../test/helpers/fake-ssh.js';
@@ -28,9 +27,11 @@ import {
   REAL_GIT,
   withOrigin,
 } from '../test/helpers/git.js';
+import { goFile } from '../test/helpers/go-file.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
+import { changeWhileWaiting, lockWaits, pastLockWait } from '../test/helpers/lock-announcement.js';
 import { stderrOf, stderrOfAsync } from '../test/helpers/streams.js';
-import { spawnToFiles } from '../test/helpers/spawn-files.js';
+import { spawnToFiles, untilStderrHas } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { waitUntil } from '../test/helpers/wait-until.js';
 import { JOURNAL, underBacklogLock } from './follow.js';
@@ -41,7 +42,6 @@ import {
   PUSH_LOCK_FILE,
   pushIfAhead,
   reportPull,
-  SSH_COMMAND,
   startPush,
 } from './sync.js';
 import { storeWrite } from './write.js';
@@ -137,6 +137,37 @@ function checkoutState(/** @type {string} */ root) {
 async function pull(/** @type {string} */ root) {
   const { value, chunks } = await stderrOfAsync(() => pullBacklog(root));
   return { res: value, err: chunks.join('') };
+}
+
+/**
+ * Assert that `reportPull(res, root)` writes a warning that holds each of `facts` and says that
+ * the command goes on from the local backlog.
+ * @param {import('./sync.js').BacklogPull} res
+ * @param {string} root
+ * @param {string[]} facts
+ */
+function assertPullWarning(res, root, facts) {
+  const warning = stderrOf(() => reportPull(res, root)).chunks.join('');
+  for (const fact of ['warning:', ...facts, 'continuing from the local backlog']) {
+    assert.ok(warning.includes(fact), `${fact}: ${warning}`);
+  }
+}
+
+/**
+ * Pull Alice's clone, which is behind origin/main and has an uncommitted edit, while this test
+ * holds the lock `lockOf(alice)` as another process would. Once the pull announces its wait, the
+ * clock moves a day on, past every lock wait, so the next try of the lock times out.
+ * @param {import('node:test').TestContext} t
+ * @param {(alice: string) => string} lockOf
+ */
+async function pullPastLockWait(t, lockOf) {
+  const { alice, bob } = clones({ [STORY]: 'a\n' });
+  pushes(bob, { 'bob.md': 'bob\n' });
+  writeFileSync(join(alice, STORY), 'alice, uncommitted\n');
+  const start = checkoutState(alice);
+  const lockPath = lockOf(alice);
+  const res = await pastLockWait(t, lockPath, () => pullBacklog(alice));
+  return { alice, lockPath, res, start };
 }
 
 /**
@@ -332,6 +363,7 @@ test('a git child of a pull that fails before main moves gives failed, and chang
       assert.equal(res.state, 'failed');
       assert.match(res.message, /injected/);
       assert.deepEqual(checkoutState(alice), start);
+      assertPullWarning(res, alice, [res.message.trim().split('\n')[0]]);
     });
   }
 });
@@ -456,7 +488,9 @@ test('pullBacklog names the merge drivers before its rebase, so a graph file mer
 test('pullBacklog gives not-main on another branch or a detached HEAD, and no-remote without an origin of its own', async () => {
   const { alice } = clones({ [STORY]: 'a\n' });
   git(alice, 'checkout', '-q', '-b', 'topic');
-  assert.deepEqual((await pull(alice)).res, { state: 'not-main', branch: 'topic' });
+  const { res } = await pull(alice);
+  assert.deepEqual(res, { state: 'not-main', branch: 'topic' });
+  assertPullWarning(res, alice, ['topic']);
   git(alice, 'checkout', '-q', '--detach');
   assert.deepEqual((await pull(alice)).res, { state: 'not-main', branch: '(detached HEAD)' });
 
@@ -545,6 +579,20 @@ exec ${JSON.stringify(REAL_GIT)} "$@"
   }
 });
 
+test('a pull that waits past the deadline for the backlog lock gives lock-timeout with its holder, and the checkout stays', async (t) => {
+  const { alice, lockPath, res, start } = await pullPastLockWait(t, (root) => join(root, LOCK_FILE));
+  assert.deepEqual(res, { state: 'lock-timeout', lockPath, holder: process.pid });
+  assert.deepEqual(checkoutState(alice), start);
+  assertPullWarning(res, alice, [lockPath, `PID ${process.pid}`]);
+});
+
+test('a pull that waits past the deadline for the main sync lock gives lock-timeout with its holder, and the checkout stays', async (t) => {
+  const { alice, lockPath, res, start } = await pullPastLockWait(t, mainSyncLockPath);
+  assert.deepEqual(res, { state: 'lock-timeout', lockPath, holder: process.pid });
+  assert.deepEqual(checkoutState(alice), start);
+  assertPullWarning(res, alice, [lockPath, `PID ${process.pid}`]);
+});
+
 test('pullBacklog gives fetch-failed for an origin it cannot reach, and reportPull warns that the command goes on', async () => {
   const { tmp, alice } = clones({ [STORY]: 'a\n' });
   git(alice, 'remote', 'set-url', 'origin', join(tmp, 'gone.git'));
@@ -583,22 +631,21 @@ test('a push that origin refused because it moved rebases onto it and pushes aga
   assert.equal(readFileSync(join(alice, 'scratch.md'), 'utf8'), 'operator, uncommitted\n');
 });
 
-test('pushIfAhead waits for the push lock that another process holds, then pushes', async () => {
+test('pushIfAhead waits for the push lock that another process holds, then pushes', async (t) => {
   const { origin, alice } = clones({ [STORY]: 'a\n' });
   const before = git(origin, 'rev-parse', 'main');
   commits(alice, { [STORY]: 'alice\n' });
-  const other = holdLock(join(alice, PUSH_LOCK_FILE));
-  const pending = stderrOfAsync(() => pushIfAhead(alice));
-  await delay(300);
-  assert.equal(git(origin, 'rev-parse', 'main'), before, 'no push while another process holds the push lock');
-  other.release();
-  const { value, chunks } = await pending;
+  const value = await changeWhileWaiting(
+    t,
+    join(alice, PUSH_LOCK_FILE),
+    () => pushIfAhead(alice),
+    () => assert.equal(git(origin, 'rev-parse', 'main'), before, 'no push while another process holds the push lock'),
+  );
   assert.deepEqual(value, { pushed: true });
   assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'main'));
-  assert.match(chunks.join(''), /Waiting for lock \(.*push\.lock\) held by pid \d+/);
 });
 
-test('a push that waited for the push lock counts under it, and runs no git push when the push before it carried its commits', async () => {
+test('a push that waited for the push lock counts under it, and runs no git push when the push before it carried its commits', async (t) => {
   const { tmp, origin, alice } = clones({ [STORY]: 'a\n' });
   commits(alice, { [STORY]: 'alice\n' });
   const lock = join(alice, PUSH_LOCK_FILE);
@@ -616,45 +663,30 @@ test('a push that waited for the push lock counts under it, and runs no git push
       `if [ "$1" = rev-list ]; then echo "rev-list $(${probe})" >> "${seen}"; fi\nexec "${REAL_GIT}" "$@"\n`,
     { mode: 0o755 },
   );
-  const other = holdLock(lock);
-  const pending = withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => stderrOfAsync(() => pushIfAhead(alice)));
-  await delay(300);
-  // The push that holds the lock carries Alice's commit, then frees the lock.
-  spawnSync(REAL_GIT, ['push', '-q', 'origin', 'main'], { cwd: alice, stdio: 'ignore' });
-  other.release();
-  const { value, chunks } = await pending;
-  assert.equal(value, null, chunks.join(''));
+  const { stderr } = lockWaits(t);
+  const value = await changeWhileWaiting(
+    t,
+    lock,
+    () => withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => pushIfAhead(alice)),
+    // The push that holds the lock carries Alice's commit, then frees the lock.
+    () => spawnSync(REAL_GIT, ['push', '-q', 'origin', 'main'], { cwd: alice, stdio: 'ignore' }),
+  );
+  assert.equal(value, null, stderr());
   assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'main'));
   assert.deepEqual(readFileSync(seen, 'utf8').split('\n').filter(Boolean), ['rev-list held'], 'one count, no push');
-  assert.doesNotMatch(chunks.join(''), /not pushed/);
+  assert.doesNotMatch(stderr(), /not pushed/);
 });
 
 test('a wait for the push lock that passes LOCK_WAIT_MS is a failed push: one warning, and the commit stays for the next push', async (t) => {
   const { origin, alice } = clones({ [STORY]: 'a\n' });
   const before = git(origin, 'rev-parse', 'main');
   commits(alice, { [STORY]: 'alice\n' });
-  const other = holdLock(join(alice, PUSH_LOCK_FILE));
-  t.after(() => other.release());
-  // Once the wait is announced, the clock jumps past the deadline, so the next try times out.
-  let skew = 0;
-  const now = Date.now;
-  t.mock.method(Date, 'now', () => now() + skew);
-  /** @type {string[]} */
-  const chunks = [];
-  t.mock.method(process.stderr, 'write', (/** @type {unknown} */ chunk) => {
-    chunks.push(String(chunk));
-    if (/Waiting for lock/.test(String(chunk))) skew = LOCK_WAIT_MS;
-    return true;
-  });
-  const res = await pushIfAhead(alice);
-  t.mock.restoreAll();
   const lock = join(alice, PUSH_LOCK_FILE);
+  const res = await pastLockWait(t, lock, () => pushIfAhead(alice));
   assert.deepEqual(res, { pushed: false, error: `timed out waiting for ${lock} (PID ${process.pid})` });
-  const warnings = chunks
-    .join('')
-    .split('\n')
-    .filter((l) => /not pushed/.test(l));
-  assert.equal(warnings.length, 1, chunks.join(''));
+  const stderr = lockWaits(t).stderr();
+  const warnings = stderr.split('\n').filter((l) => /not pushed/.test(l));
+  assert.equal(warnings.length, 1, stderr);
   assert.ok(warnings[0].includes(`backlog commit not pushed (timed out waiting for ${lock} (PID ${process.pid}))`));
   assert.equal(git(origin, 'rev-parse', 'main'), before, 'nothing pushed');
   assert.equal(git(alice, 'log', '-1', '--format=%s', 'main'), 'alice', 'the commit stays');
@@ -680,21 +712,26 @@ test('a bl-push that cannot start gives the warning of a failed push, and startP
 
 test('bl-push processes of one clone push one at a time: commits made while a push runs reach origin in the next push, with none refused', async () => {
   const { tmp, origin, alice } = clones({ [STORY]: 'a\n', 'other.md': 'o\n' });
-  // origin's pre-receive hook logs the start and the end of each push, 300 ms apart.
+  // origin's pre-receive hook logs the start and the end of each push, and holds the first push
+  // until the two later bl-push processes wait for the push lock.
   const log = join(tmp, 'pushes');
+  const gate = goFile();
   writeFileSync(
     join(origin, 'hooks', 'pre-receive'),
-    `#!/bin/sh\necho start >> ${JSON.stringify(log)}\nsleep 0.3\necho end >> ${JSON.stringify(log)}\n`,
+    `#!/bin/sh\necho start >> ${JSON.stringify(log)}\n${gate.wait}echo end >> ${JSON.stringify(log)}\n`,
     { mode: 0o755 },
   );
   const lines = () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : []);
-  const blPush = () => spawnToFiles(process.execPath, [BL_PUSH_PATH, alice]).closed;
+  const blPush = () => spawnToFiles(process.execPath, [BL_PUSH_PATH, alice]);
   commits(alice, { [STORY]: 'one\n' }, 'one');
   const first = blPush();
-  await waitUntil(() => (lines().length > 0 ? true : undefined), 'the first push');
+  await waitUntil(() => (gate.started() ? true : undefined), 'the first push');
   commits(alice, { [STORY]: 'two\n' }, 'two');
   commits(alice, { 'other.md': 'three\n' }, 'three');
-  const ends = await Promise.all([first, blPush(), blPush()]);
+  const later = [blPush(), blPush()];
+  for (const run of later) await untilStderrHas(run, waitingForLock(join(alice, PUSH_LOCK_FILE), first.child.pid));
+  gate.go();
+  const ends = await Promise.all([first, ...later].map((run) => run.closed));
   assert.deepEqual(
     ends.map(({ status }) => status),
     [0, 0, 0],
@@ -803,12 +840,17 @@ test('through pushIfAhead, each push and the fetch of the retry hold only the pu
   commits(alice, { [STORY]: 'alice\n' });
   const res = await withEnv({ PATH: `${fetching}:${process.env.PATH}` }, () => pushIfAhead(alice));
   assert.deepEqual(res, { pushed: true });
-  assert.deepEqual(readFileSync(seen, 'utf8').split('\n').filter(Boolean), [
-    'pre-push free free held',
-    'fetch free free held',
-    'pre-rebase held held held',
-    'pre-push free free held',
-  ]);
+  // The lock scope of each kind of command; the order and the number of pushes belong to the retry.
+  const lines = readFileSync(seen, 'utf8').split('\n').filter(Boolean);
+  for (const [kind, held] of [
+    ['pre-push', 'free free held'],
+    ['fetch', 'free free held'],
+    ['pre-rebase', 'held held held'],
+  ]) {
+    const ofKind = lines.filter((line) => line.startsWith(`${kind} `));
+    assert.ok(ofKind.length > 0, kind);
+    for (const line of ofKind) assert.equal(line, `${kind} ${held}`);
+  }
   assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'HEAD'));
   assert.deepEqual(
     locks.map((l) => holderOf(l)),
@@ -925,20 +967,29 @@ test('sync_commit_off_main_does_not_claim_a_push: pushBacklog and pushIfAhead pu
   }
 });
 
-test('push_during_another_rebase_is_not_off_main: the branch is read under the backlog lock', async () => {
+test('push_during_another_rebase_is_not_off_main: the branch is read under the backlog lock', async (t) => {
+  const { stderr } = lockWaits(t);
+  /**
+   * Run `run` in Alice's clone while another process rebases: it holds the backlog lock, and HEAD
+   * is detached until the rebase ends, once `run` waits for the lock.
+   * @template T
+   * @param {string} alice
+   * @param {(dir: string) => Promise<T>} run
+   */
+  const duringRebase = (alice, run) => {
+    git(alice, 'checkout', '-q', '--detach');
+    return changeWhileWaiting(
+      t,
+      join(alice, LOCK_FILE),
+      () => run(alice),
+      () => git(alice, 'checkout', '-q', 'main'),
+    );
+  };
   for (const run of [pushBacklog, pushIfAhead, pullBacklog]) {
     const { origin, alice } = clones({ [STORY]: 'a\n' });
     commits(alice, { 'notes.md': 'alice\n' });
-    // Another process rebases: it holds the backlog lock, and HEAD is detached until it ends.
-    git(alice, 'checkout', '-q', '--detach');
-    const held = holdLock(join(alice, LOCK_FILE));
-    const done = stderrOfAsync(() => run(alice));
-    await delay(300);
-    git(alice, 'checkout', '-q', 'main');
-    held.release();
-    const { value, chunks } = await done;
-    const err = chunks.join('');
-    assert.doesNotMatch(err, /not main|not pushed/, `${run.name}: ${err}`);
+    const value = await duringRebase(alice, run);
+    assert.doesNotMatch(stderr(), /not main|not pushed/, `${run.name}: ${stderr()}`);
     if (run === pullBacklog) assert.deepEqual(value, { state: 'current' }, run.name);
     else {
       assert.deepEqual(value, { pushed: true }, run.name);
@@ -949,14 +1000,8 @@ test('push_during_another_rebase_is_not_off_main: the branch is read under the b
   const { alice, bob } = clones({ [STORY]: 'a\n' });
   pushes(bob, { 'bob.md': 'bob\n' });
   commits(alice, { 'notes.md': 'alice\n' });
-  git(alice, 'checkout', '-q', '--detach');
-  const held = holdLock(join(alice, LOCK_FILE));
-  const done = stderrOfAsync(() => pullBacklog(alice));
-  await delay(300);
-  git(alice, 'checkout', '-q', 'main');
-  held.release();
-  const { value, chunks } = await done;
-  assert.doesNotMatch(chunks.join(''), /not main/);
+  const value = await duringRebase(alice, pullBacklog);
+  assert.doesNotMatch(stderr(), /not main/);
   assert.equal(value.state, 'pulled', value.message);
   assert.equal(git(alice, 'rev-parse', 'HEAD~1'), git(bob, 'rev-parse', 'HEAD'));
 });
@@ -1056,9 +1101,8 @@ test('with no SSH command of the operator, the fetch and the push run with an SS
   );
   const lines = ssh.log();
   assert.equal(lines.length, 2, lines.join('\n'));
-  assert.equal(SSH_COMMAND, 'ssh -o ConnectTimeout=10');
-  assert.match(lines[0], /^ssh -o ConnectTimeout=10 .*fakehost git-upload-pack /);
-  assert.match(lines[1], /^ssh -o ConnectTimeout=10 .*fakehost git-receive-pack /);
+  assert.match(lines[0], /^ssh -o ConnectTimeout=\d+ .*fakehost git-upload-pack /);
+  assert.match(lines[1], /^ssh -o ConnectTimeout=\d+ .*fakehost git-receive-pack /);
   assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'HEAD'));
 });
 

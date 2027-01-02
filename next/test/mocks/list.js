@@ -1,7 +1,8 @@
 // The mock of the `list` op: two stories, one closed, listed with --all.
-import { createItems, engineBacklog } from '../helpers/engine-backlog.js';
+import { createItems } from '../helpers/engine-backlog.js';
+import { defaultBacklog } from './default-backlog.js';
 
-const ctx = engineBacklog();
+const ctx = defaultBacklog();
 await createItems(ctx, [
   { type: 'story', state: { status: 'draft', run: 'idle' } },
   { type: 'story', state: { status: 'done', run: 'idle' } },

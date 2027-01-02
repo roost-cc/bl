@@ -12,13 +12,14 @@ import { LOG, readJsonl } from '../store/jsonl.js';
 import { existingItem } from '../store/items.js';
 import { record } from '../store/record.js';
 import { storeWrite } from '../store/write.js';
-import { createItems, setGraph } from '../test/helpers/engine-backlog.js';
+import { copies, createItems, keyedCopies, setGraph } from '../test/helpers/engine-backlog.js';
 import { fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { faultLines, build, buildLoaded, TASK_SUPERSEDE } from '../test/helpers/flow-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
 import { git } from '../test/helpers/git.js';
 import { holdLock, holdLockInChild } from '../test/helpers/hold-lock.js';
 import { recording } from '../test/helpers/recording.js';
+import { sendUsr2, stepPasses } from '../test/helpers/sigusr2.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { BL_CHILD_STEPS } from '../test/helpers/utop-process-steps.js';
 import { blNextEnv, utopBacklog } from '../test/helpers/utop-backlog.js';
@@ -97,27 +98,33 @@ const TASK_ITEM = [
 ].join('\n');
 
 /**
- * A uTop backlog with `FEATURE_FLOW` and `TASK_FLOW`, the feature F-1, and the children `specs`
- * of F-1: a story's unit, a task's parent.
- * @param {Array<{ type: string, state: Record<string, unknown> }>} specs
+ * A copy of its own of a uTop backlog with `FEATURE_FLOW` and `TASK_FLOW` and the feature F-1,
+ * which the file builds once.
  */
-async function backlog(specs) {
+const withFeature = copies(async () => {
   const ctx = utopBacklog({
     flows: { 'feature.yaml': FEATURE_FLOW, 'task.yaml': TASK_FLOW },
     catalogue: CATALOGUE,
     files: { 'config/items/task.yaml': TASK_ITEM },
   });
-  const [, ...ids] = await createItems(ctx, [
-    { type: 'feature', state: { status: 'in_progress', run: 'idle' } },
-    ...specs,
-  ]);
+  await createItems(ctx, [{ type: 'feature', state: { status: 'in_progress', run: 'idle' } }]);
+  return ctx;
+});
+
+/**
+ * A copy of a uTop backlog with `FEATURE_FLOW` and `TASK_FLOW`, the feature F-1, and the children `specs`
+ * of F-1: a story's unit, a task's parent. The file builds each set of children once (`keyedCopies`).
+ */
+const backlog = keyedCopies(async (/** @type {Array<{ type: string, state: Record<string, unknown> }>} */ specs) => {
+  const ctx = await withFeature();
+  const ids = await createItems(ctx, specs);
   await setGraph(
     ctx,
     'containment',
     Object.fromEntries(ids.map((id, i) => [id, specs[i].type === 'story' ? { unit: 'F-1' } : { parent: 'F-1' }])),
   );
   return { ctx, ids };
-}
+});
 
 /**
  * Run the entry `entry` of F-1 in this process, with the environment of a bl process in the
@@ -172,8 +179,6 @@ const waiting = (/** @type {any} */ ctx, /** @type {string} */ id, /** @type {st
     20_000,
   );
 
-const sleep = (/** @type {number} */ ms) => new Promise((done) => setTimeout(done, ms));
-
 test("run_children with entry close and until done closes three implemented children: each is done, and its flow_start's by is the parent", async () => {
   const story = { type: 'story', state: { status: 'implemented', run: 'idle' } };
   const { ctx, ids } = await backlog([story, story, story]);
@@ -209,16 +214,17 @@ test('a parent with no child of the type gives success at once and starts no pro
   assert.equal(readFileSync(starts, 'utf8'), '');
 });
 
-test('with parallel: 1 one child holds its lock at a time; a child at a wait box keeps the parent active, and after its outcome the next one starts', async () => {
+test('with parallel: 1 one child holds its lock at a time; a child at a wait box keeps the parent active, and after its outcome the next one starts', async (t) => {
   const task = { type: 'task', state: { status: 'draft', run: 'idle' } };
   const { ctx, ids } = await backlog([task, task]);
   const locks = lockCounter(ctx, ids);
   const parent = runParent(ctx, 'hold_one');
+  const step = stepPasses(t);
   // pick: id starts them in id order.
   for (const [i, id] of ids.entries()) {
     await waiting(ctx, id, 'hold');
-    // The step does not start the other child while this one waits.
-    await sleep(1000);
+    // The step does not start the other child while this one waits: not in a pass after it waits.
+    await step.another();
     assert.equal(record(ctx, 'F-1').run, 'active: hold_one');
     assert.deepEqual(
       ids.map((other) => record(ctx, other).status),
@@ -277,15 +283,16 @@ test('a child whose process ends while the child is still ready is not started a
   );
 });
 
-test('the step does not end while a process it started is alive, though its child is finished', async () => {
+test('the step does not end while a process it started is alive, though its child is finished', async (t) => {
   const { ctx, ids } = await backlog([{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
   const [id] = ids;
   /** @type {unknown} */
   let result;
   const parent = runParent(ctx, 'linger_tasks').then((value) => (result = value));
+  const step = stepPasses(t);
   await waiting(ctx, id, 'linger');
   assert.equal(record(ctx, id).status, 'marked');
-  await sleep(1500);
+  await step.another();
   assert.equal(result, undefined, 'the step still runs');
   assert.equal(record(ctx, 'F-1').run, 'active: linger_tasks');
   await outcome(ctx, id, 'linger');
@@ -339,10 +346,11 @@ test('run_children_wakes_when_external_child_lock_releases_without_backlog_commi
       const holder = held ? await holdLockInChild(itemLockPath(ctx.backlogDir, id)) : null;
       if (holder !== null) st.after(() => holder.kill());
       const parent = runParent(ctx, 'crash_tasks', program);
+      const step = stepPasses(st);
       await waitUntil(() => (record(ctx, 'F-1').run === 'active: crash_tasks' ? true : undefined), 'F-1 active');
       const head = git(ctx.backlogDir, 'rev-parse', 'HEAD');
       if (holder !== null) {
-        await sleep(1000);
+        await step.another();
         assert.equal(record(ctx, 'F-1').run, 'active: crash_tasks', `${what}: the held child keeps F-1 active`);
         assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD'), head, `${what}: nothing commits meanwhile`);
         await holder.kill();
@@ -354,7 +362,7 @@ test('run_children_wakes_when_external_child_lock_releases_without_backlog_commi
       clearTimeout(timer);
       if (first === 'late') {
         // SIGUSR2 wakes the waiting step (as bl resume does), so the parent ends and the test does not hang.
-        process.kill(process.pid, 'SIGUSR2');
+        sendUsr2();
         await parent;
         assert.fail(`${what}: the step did not wake within ${DEADLINE_MS} ms of the release`);
       }
@@ -419,7 +427,7 @@ test('run_children_fails_after_lock_release_during_classification: a child lock 
       lock.release();
       if (first === 'late') {
         // SIGUSR2 wakes the waiting step (as bl resume does), so the parent ends and the test does not hang.
-        process.kill(process.pid, 'SIGUSR2');
+        sendUsr2();
         await parent;
         assert.fail(`the step did not end within ${DEADLINE_MS} ms of the release`);
       }

@@ -11,6 +11,8 @@ import { fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { blNextEnv, utopBacklog } from '../test/helpers/utop-backlog.js';
+import { WAIT_FOR_FILE } from '../test/helpers/wait-for-file.js';
+import { waitUntil } from '../test/helpers/wait-until.js';
 import { runInTerminal } from './terminal.js';
 
 /** The `bl-next` entry with uTop's steps, which `blNextOn` runs. */
@@ -29,12 +31,18 @@ test("runInTerminal gives the program's exit status", async () => {
 
 /**
  * A program that handles SIGINT and SIGQUIT itself, as a REPL or an editor's shell-out does,
- * writes the file its second argument names, and exits with its first argument a second later.
+ * writes the file its second argument names, and exits with its first argument once the test
+ * writes the go file that its third argument names (`goOf`). With no go file after
+ * `WAIT_FOR_FILE_MS` it exits 1. Its signal listeners keep a signal from ending it while it blocks.
  */
 const HANDLER = `for (const s of ['SIGINT', 'SIGQUIT']) process.on(s, () => {});
 require('fs').writeFileSync(process.argv[3], '');
-setTimeout(() => process.exit(Number(process.argv[2])), 1000);
+require(${JSON.stringify(WAIT_FOR_FILE)}).waitForFileSync(process.argv[4], 20);
+process.exit(Number(process.argv[2]));
 `;
+
+/** The go file of the ready file `ready` of `HANDLER`. */
+const goOf = (/** @type {string} */ ready) => `${ready}.go`;
 
 // Ctrl+C and Ctrl+\ at a terminal reach the whole foreground process group; a SIGTERM reaches bl alone.
 const SIGNALS = /** @type {const} */ ([
@@ -48,7 +56,7 @@ for (const [signal, group] of SIGNALS) {
     const program = join(mkTempDir('bl-terminal-'), 'program.js');
     writeFileSync(program, HANDLER);
     const line = (/** @type {number} */ code, /** @type {string} */ ready) =>
-      `'${process.execPath}' '${program}' ${code} '${ready}'`;
+      `'${process.execPath}' '${program}' ${code} '${ready}' '${goOf(ready)}'`;
     const ctx = utopBacklog({
       commands: `top: { op: shell, args: [${JSON.stringify(line(5, join(dirname(program), 'top')))}], help: x }\nedit: { op: edit, help: x }\n`,
     });
@@ -67,13 +75,12 @@ for (const [signal, group] of SIGNALS) {
         stdio: 'ignore',
       });
       const ended = new Promise((resolve) => child.on('exit', (code, sig) => resolve({ code, sig })));
-      const deadline = Date.now() + 10_000;
-      while (!existsSync(join(dirname(program), ready))) {
-        assert.ok(Date.now() < deadline, `${argv[0]}: the program started`);
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
+      const readyFile = join(dirname(program), ready);
+      await waitUntil(() => (existsSync(readyFile) ? true : undefined), `${argv[0]}: the program started`);
       const pid = /** @type {number} */ (child.pid);
       process.kill(group ? -pid : pid, signal);
+      // A signal that ended bl ended it at once: bl cannot see the program's exit before that.
+      writeFileSync(goOf(readyFile), '');
       assert.deepEqual(await ended, { code: expected, sig: null }, `${argv[0]} under ${signal}`);
     }
   });
@@ -81,19 +88,22 @@ for (const [signal, group] of SIGNALS) {
 
 /**
  * The lines of `bl-next top` that a Ctrl+C or Ctrl+\ must end, and the signals each one ends on.
- * Each line writes `$D/ready` before the command the signal ends, and `$D/after` when the line goes on.
- * A Ctrl+\ during a builtin (`read`, a loop of builtins) ends no command, so it is not in their list.
+ * Each line writes `$D/ready` from inside the command that the signal ends (`READY_SLEEP`), or
+ * before a builtin, and `$D/after` when the line goes on. A SIGINT during a builtin ends the shell
+ * at once. A Ctrl+\ during a builtin (`read`, a loop of builtins) ends no command, so it is not in
+ * their list.
  */
+const READY_SLEEP = (/** @type {number} */ s) => `sh -c 'touch "$D/ready"; exec sleep ${s}'`;
 const ENDED_LINES = /** @type {const} */ ([
-  ['a two-command line', 'touch "$D/ready"; sleep 5; touch "$D/after"', ['SIGINT', 'SIGQUIT']],
-  ['a loop', 'while :; do touch "$D/ready"; sleep 1; done; touch "$D/after"', ['SIGINT', 'SIGQUIT']],
+  ['a two-command line', `${READY_SLEEP(5)}; touch "$D/after"`, ['SIGINT', 'SIGQUIT']],
+  ['a loop', `while :; do ${READY_SLEEP(1)}; done; touch "$D/after"`, ['SIGINT', 'SIGQUIT']],
   ['a read, then a command', 'touch "$D/ready"; read x; touch "$D/after"', ['SIGINT']],
   ['a loop of builtins', 'touch "$D/ready"; while :; do :; done; touch "$D/after"', ['SIGINT']],
 ]);
 
 /**
  * Run `bl-next <argv>` in its own process group on a uTop backlog with `commands`, send `signal`
- * to the group 200 ms after `<dir>/ready` exists, and give how `bl-next` ended and its stderr.
+ * to the group once `<dir>/ready` exists, and give how `bl-next` ended and its stderr.
  * @param {string} dir  the directory of `ready`
  * @param {string} commands  the lines of `commands.yaml`
  * @param {string[]} argv
@@ -119,12 +129,7 @@ async function interrupted(dir, commands, argv, signal, extra = {}) {
   });
   closeSync(stderrFd);
   const ended = new Promise((resolve) => child.on('exit', (code, sig) => resolve({ code, sig })));
-  const deadline = Date.now() + 10_000;
-  while (!existsSync(join(dir, 'ready'))) {
-    assert.ok(Date.now() < deadline, `${argv.join(' ')}: the line started`);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await waitUntil(() => (existsSync(join(dir, 'ready')) ? true : undefined), `${argv.join(' ')}: the line started`);
   const pid = /** @type {number} */ (child.pid);
   process.kill(-pid, signal);
   const result = await Promise.race([
@@ -152,7 +157,7 @@ for (const signal of /** @type {const} */ (['SIGINT', 'SIGQUIT'])) {
   test(`bl edit exits 1 and names the editor's status when a ${signal} ends the editor`, async () => {
     const dir = mkTempDir('bl-terminal-');
     const { result, stderr } = await interrupted(dir, 'edit: { op: edit, help: x }\n', ['edit', 'S-1'], signal, {
-      VISUAL: `touch '${join(dir, 'ready')}'; sleep 5; touch '${join(dir, 'after')}'; :`,
+      VISUAL: `sh -c 'touch "$0"; exec sleep 5' '${join(dir, 'ready')}'; touch '${join(dir, 'after')}'; :`,
     });
     assert.deepEqual(result, { code: 1, sig: null });
     assert.match(stderr, new RegExp(`the editor exited ${signal === 'SIGINT' ? 130 : 131}\\n`));

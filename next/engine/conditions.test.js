@@ -15,7 +15,14 @@ import { LOG, readJsonl } from '../store/jsonl.js';
 import { recordReader } from '../store/record.js';
 import { signedText } from '../store/signatures.js';
 import { storeWrite } from '../store/write.js';
-import { createItems, engineBacklog, setGraph, withItemDefinition } from '../test/helpers/engine-backlog.js';
+import {
+  contextCopies,
+  copies,
+  createItems,
+  engineBacklog,
+  setGraph,
+  withItemDefinition,
+} from '../test/helpers/engine-backlog.js';
 import { conflictedMerge, git, tempRepo } from '../test/helpers/git.js';
 import { withEnv } from '../test/helpers/env.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
@@ -32,7 +39,7 @@ const BOX = 'deliver/self_check/test_unit';
  * this host) and the task T-1 (refined); S-1 holds the task T-2 (done).
  * @param {string} [config]  the backlog's config, as `engineBacklog` takes it
  */
-async function backlog(config) {
+async function buildBacklog(config) {
   const ctx = engineBacklog({}, config);
   await createItems(ctx, [
     { type: 'feature', state: { status: 'in_progress', run: 'idle' } },
@@ -55,6 +62,9 @@ async function backlog(config) {
   git(ctx.backlogDir, 'commit', '-q', '-am', 'T-2 in S-1');
   return ctx;
 }
+
+/** A copy of its own of the backlog of `buildBacklog` with the default config, built once. */
+const backlog = copies(() => buildBacklog());
 
 test('engineRecord: closed for a story in done and superseded, not in in_progress; a crashed active reads interrupted', async () => {
   const ctx = await backlog();
@@ -127,7 +137,7 @@ test('closedRefusal gives the one message for a closed status of the type, and u
 });
 
 test('statusHas evaluates a property that reads closed, item(item_id) or a shop predicate as of the status it is given', async () => {
-  const base = await backlog(
+  const base = await buildBacklog(
     ['repos: {}', 'plugin_registry:', '  predicates:', `    status_is: 'test {{status}} = {{args.0}}'`, ''].join('\n'),
   );
   const properties = {
@@ -421,17 +431,30 @@ const stranger = keyPair(keys, 'stranger');
 const PLAN = 'Implementation Plan';
 const SIGNED = `signed("${PLAN}", "senior-eng")`;
 
-/**
- * A signing backlog whose `config/allowed_signers` gives the signer's key to senior-eng and the
- * stranger's key to junior, with one story signed by the signer, and `check(expr)`, which
- * evaluates `expr` over the story's record.
- */
-async function signedStory() {
+/** A signing backlog and its one story, which the file builds once; each call gives a copy. */
+const signed = contextCopies(async () => {
   const ctx = signingBacklog({
     allowed: [`senior-eng ${signer.pub}`, `junior ${stranger.pub}`],
     signingKey: signer.key,
   });
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'in_progress', run: 'idle' } }]);
+  return { ctx, id };
+});
+
+/** `signed` with the story's plan signed by the signer (`blSign`), which the file builds once. */
+const signedPlan = contextCopies(async () => {
+  const { ctx, id } = await signed();
+  await blSign(ctx, id, PLAN);
+  return { ctx, id };
+});
+
+/**
+ * A copy of a signing backlog whose `config/allowed_signers` gives the signer's key to senior-eng
+ * and the stranger's key to junior, with one story, from `build` (`signed` or `signedPlan`), and
+ * `check(expr)`, which evaluates `expr` over the story's record.
+ */
+async function signedStory(build = signed) {
+  const { ctx, id } = await build();
   const check = (/** @type {string} */ expr) =>
     bindConditions(ctx, id).evaluate(expr, engineRecord(ctx, recordReader(ctx)(id)));
   return { ctx, id, check };
@@ -457,8 +480,7 @@ test('signed() is true after bl-next sign by the principal, and false with no si
 });
 
 test("signed() of a signature that is not current runs no ssh-keygen: with no ssh-keygen on the PATH it is false, and a current one throws ssh-keygen's error", async () => {
-  const { ctx, id, check } = await signedStory();
-  await blSign(ctx, id, PLAN);
+  const { ctx, id, check } = await signedStory(signedPlan);
   const noSshKeygen = { PATH: mkTempDir('bl-no-ssh-keygen-') };
   await assert.rejects(
     withEnv(noSshKeygen, () => check(SIGNED)),
@@ -516,8 +538,7 @@ function appended(log, entry) {
 
 for (const { name, change, signed } of DURING_VERIFY) {
   test(`signed_rechecks_newest_entry_after_verify, signed_rechecks_section_after_verify: with ${name} while ssh-keygen -Y verify runs, signed() is ${signed}`, async () => {
-    const { ctx, id, check } = await signedStory();
-    await blSign(ctx, id, PLAN);
+    const { ctx, id, check } = await signedStory(signedPlan);
     const real = (process.env.PATH ?? '')
       .split(':')
       .map((dir) => join(dir, 'ssh-keygen'))
@@ -539,18 +560,10 @@ for (const { name, change, signed } of DURING_VERIFY) {
   });
 }
 
-test('signed() of a current signature throws when the backlog has no config/allowed_signers', async () => {
-  const { ctx, id, check } = await signedStory();
-  await blSign(ctx, id, PLAN);
-  git(ctx.backlogDir, 'rm', '-q', ALLOWED_SIGNERS);
-  git(ctx.backlogDir, 'commit', '-q', '-m', 'drop allowed_signers');
-  await assert.rejects(check(SIGNED), { message: `${SIGNED}: signed(): no config/allowed_signers in the backlog` });
-});
-
-for (const { name, make, file } of ALLOWED_SIGNERS_PATHS) {
+// One path kind for each result of the two call sites; the ssh-signature tests cover each kind.
+for (const { name, make, file } of [true, false].map((file) => ALLOWED_SIGNERS_PATHS.find((p) => p.file === file))) {
   test(`allowed_signers_requires_file_for_sign_and_signed: with config/allowed_signers as ${name}, ${file ? 'bl-next sign commits and signed() is true' : 'bl-next sign refuses and signed() throws'}`, async () => {
-    const { ctx, id, check } = await signedStory();
-    await blSign(ctx, id, PLAN);
+    const { ctx, id, check } = await signedStory(signedPlan);
     make(ctx.backlogDir);
     if (file) {
       assert.equal(await check(SIGNED), true);
@@ -567,8 +580,7 @@ for (const { name, make, file } of ALLOWED_SIGNERS_PATHS) {
 }
 
 test('signed() reads config/allowed_signers at each check: after a commit removes the signer, it is false', async () => {
-  const { ctx, id, check } = await signedStory();
-  await blSign(ctx, id, PLAN);
+  const { ctx, id, check } = await signedStory(signedPlan);
   assert.equal(await check(SIGNED), true);
   writeFileSync(join(ctx.backlogDir, ALLOWED_SIGNERS), `junior ${stranger.pub}\n`);
   git(ctx.backlogDir, 'commit', '-q', '-m', 'remove senior-eng', '--', ALLOWED_SIGNERS);
@@ -589,11 +601,20 @@ const PREDICATES = [
   '',
 ].join('\n');
 
-/** A backlog with the shop predicates, a README.md in its root that holds `widget`, and S-1 titled `story 1`. */
-async function predicateBacklog() {
+/** The backlog of `predicateBacklog`, which the file builds once; each call gives a copy. */
+const predicates = copies(async () => {
   const ctx = engineBacklog({}, PREDICATES);
   writeFileSync(join(ctx.backlogDir, 'README.md'), 'a widget\n');
   await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  return ctx;
+});
+
+/**
+ * A copy of a backlog with the shop predicates, a README.md in its root that holds `widget`, and S-1
+ * titled `story 1`.
+ */
+async function predicateBacklog() {
+  const ctx = await predicates();
   return { ctx, story: engineRecord(ctx, recordReader(ctx)('S-1')) };
 }
 

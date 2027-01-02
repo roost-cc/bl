@@ -11,7 +11,9 @@ import { Readable } from 'stream';
 import { parse } from 'yaml';
 import { KINDS } from '../../config/kinds.js';
 import { loadConfiguration } from '../../config/load.js';
+import { DENIALS_FILE } from '../../engine/allow.js';
 import { allowBacklog, denialLine } from '../../test/helpers/allow-backlog.js';
+import { copies } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
 import { dispatch } from '../dispatch.js';
@@ -117,6 +119,13 @@ test('bl-next allow reports only committed additions: + lines follow the write, 
     denialLine('sonnet', 'Bash', { command: 'npm test' }),
     denialLine('sonnet', 'Bash', { command: 'make' }),
   ];
+  // The backlog with the log `lines`, built once: a copy of its own for each case, whose `log` names
+  // the copy's file.
+  const template = copies(() => allowBacklog(lines));
+  const denied = () => {
+    const ctx = template();
+    return { ...ctx, log: join(ctx.backlogDir, DENIALS_FILE) };
+  };
   // [the operator file, the answers, whether the write succeeds]
   const cases = [
     ['allow:\n', 'a\nm\nmake all:*\n', false],
@@ -126,7 +135,7 @@ test('bl-next allow reports only committed additions: + lines follow the write, 
   for (const [before, answers, ok] of cases) {
     writeFileSync(file, before);
     const stderr = stderrText(t);
-    const ran = allow(allowBacklog(lines), [], answers, xdg);
+    const ran = allow(denied(), [], answers, xdg);
     if (ok) await ran;
     else await assert.rejects(ran);
     const written = stderr();

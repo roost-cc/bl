@@ -11,11 +11,11 @@ import { STEPS } from '../steps/index.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
-import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog, storyCopies } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { flowChildUnderPty } from '../test/helpers/flow-child-run.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
-import { git } from '../test/helpers/git.js';
+import { boxes } from '../test/helpers/prepare-backlog.js';
 import { replayEnv, scriptOf } from '../test/helpers/replay.js';
 import { utopText } from '../test/helpers/utop-pattern.js';
 import { runFlow } from './runner.js';
@@ -26,18 +26,21 @@ const CATALOGUE = { ...UTOP_STEPS, ...STEPS };
 const NO_TERMINAL = '/nonexistent/tty';
 
 /**
- * A uTop backlog whose features have a Deferred section, with the fixture's notification texts,
- * and feature F-1, its own work unit, with `state`.
- * @param {Record<string, unknown>} state
+ * A copy of its own of a uTop backlog whose features have a Deferred section, with the fixture's
+ * notification texts, which the file builds once.
  */
-async function feature(state) {
-  const ctx = engineBacklog({}, 'repos: {}\n', CATALOGUE, {
+const deferring = copies(() =>
+  engineBacklog({}, 'repos: {}\n', CATALOGUE, {
     'config/templates/en.yaml': utopText('config/templates/en.yaml'),
     'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}sections:\n  - { name: Deferred, initial: None. }\n`,
-  });
-  const [id] = await createItems(ctx, [{ type: 'feature', state }]);
-  return { ctx, id };
-}
+  }),
+);
+
+/**
+ * A copy of the backlog of `deferring` with feature F-1, its own work unit, of the state it is
+ * given, which the file builds once for each state (`storyCopies`).
+ */
+const feature = storyCopies(deferring, 'feature');
 
 /**
  * Run the entry `entry` of F-1 (or a resume, for `resume`) with no terminal, with replay on a
@@ -58,22 +61,9 @@ const run = (ctx, entry, entries) =>
     }).catch((e) => e),
   );
 
-/**
- * The box and outcome of each box commit of F-1, oldest first: `<box path> <outcome>`. The commits
- * of a session and of a result kind's writes are left out.
- * @param {any} ctx
- */
-const boxes = (ctx) =>
-  git(ctx.backlogDir, 'log', '--reverse', '--format=%s')
-    .split('\n')
-    .flatMap((subject) => {
-      const match = /^F-1: (\S+) (success|failure)$/.exec(subject);
-      return match === null ? [] : [`${match[1]} ${match[2]}`];
-    });
-
-/** The boxes of `boxes(ctx)` whose path starts with `prefix`, the prefix taken off. */
+/** F-1's box commits, `<box path> <outcome>`, whose path starts with `prefix`, the prefix taken off. */
 const boxesIn = (/** @type {any} */ ctx, /** @type {string} */ prefix) =>
-  boxes(ctx)
+  boxes(ctx, 'F-1')
     .filter((box) => box.startsWith(prefix))
     .map((box) => box.slice(prefix.length));
 
@@ -240,7 +230,7 @@ test('triage with open Deferred bullets goes to at_terminal; with no terminal it
     "{ bullet: 2, choice: 'create:story', target: F-1, reason: 'a story of its own' }] }";
   const result = await run(ctx, 'merge', [['^Triage the open Deferred bullets of F-1', proposals]]);
   assert.deepEqual(result, { ended: 'stop', status: 'merged', outcome: 'success' });
-  assert.deepEqual(boxes(ctx).slice(-5), [
+  assert.deepEqual(boxes(ctx, 'F-1').slice(-5), [
     'set_tasks_refined success',
     'triage success',
     'deferred_closed failure', // both bullets are still open
@@ -264,7 +254,7 @@ test('triage with open Deferred bullets goes to at_terminal; with no terminal it
   }).ended();
   assert.equal(resumed.code, 0, resumed.output);
   assert.deepEqual(resumed.result, { ended: 'stop', status: 'done', outcome: 'success' });
-  assert.deepEqual(boxes(ctx).slice(-3), [
+  assert.deepEqual(boxes(ctx, 'F-1').slice(-3), [
     'triage_resolution success',
     'set_triage_tasks_refined success',
     'close_stories success',

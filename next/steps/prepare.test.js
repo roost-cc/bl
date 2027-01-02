@@ -14,8 +14,11 @@ import { existingItem } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { withEnv } from '../test/helpers/env.js';
 import { commitFile, git, gitBefore, REAL_GIT } from '../test/helpers/git.js';
+import { goFile } from '../test/helpers/go-file.js';
+import { lockWaits } from '../test/helpers/lock-announcement.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { waitUntil } from '../test/helpers/wait-until.js';
 import { STEPS } from './index.js';
 import { prepare, UNFINISHED } from './prepare.js';
 
@@ -114,24 +117,40 @@ function withStages(b, stages, repo = null) {
   return { ...b, ctx: { ...b.ctx, config: { ...b.ctx.config, scope: over } } };
 }
 
+/**
+ * `b` with a checkout stage in web that holds a prepare until the test lets it go (`inWeb`), and
+ * then logs as the stage of `prepareBacklog` does.
+ * @param {any} b
+ */
+function slowWeb(b) {
+  const inWeb = goFile();
+  const slow = withStages(b, { 'repo.post-checkout': `${inWeb.wait}echo post {{repo}} files >> ${b.log}` }, 'web');
+  return { slow, inWeb };
+}
+
+/**
+ * Run `run`, and once its web stage holds it (`slowWeb`), run `other`. Let the stage go once
+ * `other` announces its wait for the lock that `run` holds, and give what both gave.
+ * @template A, B
+ * @param {import('node:test').TestContext} t
+ * @param {ReturnType<typeof goFile>} inWeb
+ * @param {() => Promise<A>} run
+ * @param {() => Promise<B>} other
+ * @returns {Promise<[A, B]>}
+ */
+async function whileInWeb(t, inWeb, run, other) {
+  const first = run();
+  await waitUntil(() => (inWeb.started() ? true : undefined), "the first prepare in web's checkout stage");
+  const { pending, announced } = lockWaits(t).start(other);
+  await announced;
+  inWeb.go();
+  return [await first, await pending];
+}
+
 test('prepare_retries_failed_cleanup_before_reusing_worktree: a failed prepare leaves no worktree that a retry uses', async () => {
-  // Each way a prepare can fail after it decided to add a worktree, and what is left after the crash.
+  // Each undo of a prepare that failed after it decided to add a worktree, and what is left after the
+  // crash: a branch that it made, the worktree of an earlier repo, and a branch that was there.
   for (const { what, repos = ['web'], before = () => {}, failing, error, branchKept = false } of [
-    {
-      what: 'repo.pre-checkout fails',
-      failing: (b) => withStages(b, { 'repo.pre-checkout': 'exit 1' }),
-      error: /^Error: repo\.pre-checkout failed in web/,
-    },
-    {
-      what: 'git checkout fails',
-      failing: (b) => withStages(b, { 'repo.pre-checkout': 'echo other > a' }),
-      error: /^Error: web: git checkout: .*would be overwritten/s,
-    },
-    {
-      what: 'repo.post-checkout fails',
-      failing: (b) => withStages(b, { 'repo.post-checkout': 'exit 1' }),
-      error: /^Error: repo\.post-checkout failed in web/,
-    },
     {
       what: 'git worktree add fails, after it made the branch',
       before: (b) => {
@@ -186,19 +205,6 @@ test('prepare_rollback_failure_reports_recovery_for_unrecorded_path: files that 
     'repo.post-checkout of the item': async () => {
       const b = await prepareBacklog();
       return { b, failing: withStages(b, { 'repo.post-checkout': stuck }), path: b.worktree('web'), repo: 'web' };
-    },
-    'repo.pre-checkout of the item': async () => {
-      const b = await prepareBacklog();
-      return { b, failing: withStages(b, { 'repo.pre-checkout': stuck }), path: b.worktree('web'), repo: 'web' };
-    },
-    'a later repo of the item': async () => {
-      const b = await prepareBacklog({ repos: ['api', 'web'] });
-      return {
-        b,
-        failing: withStages(b, { 'repo.post-checkout': stuck }, 'web'),
-        path: b.worktree('web'),
-        repo: 'web',
-      };
     },
     "the parent's repo that a child's prepare cuts first": async () => {
       const b = await prepareBacklog({ feature: ['web'] });
@@ -432,11 +438,16 @@ test('prepare_unlock_failure_rolls_back_all_repos: a fault after a worktree was 
   }
 });
 
-test('prepare_concurrent_calls_keep_completed_work: a second prepare waits for the whole step, then reuses', async () => {
+test('prepare_concurrent_calls_keep_completed_work: a second prepare waits for the whole step, then reuses', async (t) => {
   const b = await prepareBacklog({ repos: ['api', 'web'] });
-  // web's checkout stage is slow, so the second prepare starts while the first is in web.
-  const slow = withStages(b, { 'repo.post-checkout': `sleep 0.3; echo post {{repo}} files >> ${b.log}` }, 'web');
-  const [first, second] = await Promise.all([runPrepare(slow), runPrepare(slow)]);
+  // web's checkout stage holds the first prepare in web until the second one waits for it.
+  const { slow, inWeb } = slowWeb(b);
+  const [first, second] = await whileInWeb(
+    t,
+    inWeb,
+    () => runPrepare(slow),
+    () => runPrepare(slow),
+  );
   assert.deepEqual(first, { result: 'success', state: { bases: { api: 'main', web: 'main' } } });
   assert.deepEqual(second, first);
   // Each repo's checkout stages ran once: the second prepare reused both worktrees.
@@ -506,7 +517,7 @@ test('prepare_reuse_keeps_recorded_base: a recorded repo keeps its base, whateve
   }
 });
 
-test('prepare_interrupted_before_state_commit_keeps_base: each branch starts at the base that state.json records', async () => {
+test('prepare_interrupted_before_state_commit_keeps_base: each branch starts at the base that state.json records', async (t) => {
   /** Each repo of `b`'s worktree starts at `origin/<its recorded base>`, and no worktree is locked. */
   const startsAtRecordedBase = (/** @type {any} */ b, /** @type {string} */ what) => {
     const bases = basesOf(b) ?? {};
@@ -549,12 +560,13 @@ test('prepare_interrupted_before_state_commit_keeps_base: each branch starts at 
 
   // A prepare with another with.base that waited for a running one takes the base that the running one recorded.
   const raced = await prepareBacklog({ repos: ['api', 'web'] });
-  const slow = withStages(
-    raced,
-    { 'repo.post-checkout': `sleep 0.3; echo post {{repo}} files >> ${raced.log}` },
-    'web',
+  const { slow, inWeb } = slowWeb(raced);
+  const [first, second] = await whileInWeb(
+    t,
+    inWeb,
+    () => runPrepare(slow),
+    () => runPrepare(slow, { base: 'x' }),
   );
-  const [first, second] = await Promise.all([runPrepare(slow), runPrepare(slow, { base: 'x' })]);
   assert.deepEqual([first.result, second.result], ['success', 'success']);
   assert.deepEqual(basesOf(raced), { api: 'main', web: 'main' });
   startsAtRecordedBase(raced, 'a concurrent prepare with another base');

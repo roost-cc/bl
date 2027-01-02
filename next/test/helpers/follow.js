@@ -10,6 +10,7 @@ import { transcriptPath } from '../../adapters/claude.js';
 import { codex } from '../../adapters/codex.js';
 import { makeStagingDir } from '../../lib/staging.js';
 import { fakeAgent } from './fake-agent.js';
+import { waitUntil } from './wait-until.js';
 
 /**
  * Every event that `follow(signal)` gives in one read: the signal is already
@@ -25,9 +26,10 @@ export async function followOnce(follow) {
 
 /**
  * A follow that runs until `stop()`: `seen` holds each event as it comes,
- * `until(n)` waits (up to 5 s) for `n` of them, and `stop()` aborts the
- * signal and waits for the follow's end.
- * @param {(signal: AbortSignal) => AsyncIterable<object>} follow
+ * `until(n)` waits (up to the time limit of `waitUntil`) for `n` of them, and `stop()` aborts the
+ * signal and waits for the follow's end. An `until` that times out stops the follow before it
+ * rejects, so the follow's polling timer does not keep the test file open.
+ * @param {(signal: AbortSignal) => AsyncIterable<any>} follow
  */
 export function followLive(follow) {
   const controller = new AbortController();
@@ -36,15 +38,21 @@ export function followLive(follow) {
   const loop = (async () => {
     for await (const ev of follow(controller.signal)) seen.push(ev);
   })();
+  const stop = async () => {
+    controller.abort();
+    await loop;
+  };
   return {
     seen,
     until: async (/** @type {number} */ n) => {
-      for (let i = 0; i < 500 && seen.length < n; i++) await new Promise((r) => setTimeout(r, 10));
+      try {
+        await waitUntil(() => (seen.length >= n ? true : undefined), `${n} entries of a follow`);
+      } catch (error) {
+        await stop();
+        throw error;
+      }
     },
-    stop: async () => {
-      controller.abort();
-      await loop;
-    },
+    stop,
   };
 }
 

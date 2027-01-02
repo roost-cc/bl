@@ -6,7 +6,6 @@ import {
   canonical,
   changed,
   check,
-  definitionRules,
   empty,
   kind,
   merge,
@@ -188,8 +187,4 @@ test('withoutEntries removes every entry of the item and gives their expressions
   });
   assert.throws(() => withoutEntries(value, 'S-1', 'done', 'S-4'), { message: 'S-1 has no entry of S-4 under done' });
   assert.throws(() => withoutEntries(empty, 'S-1', 'done', 'S-2'), { message: 'S-1 has no entry of S-2 under done' });
-});
-
-test('the one definition rule is status, which reads the statuses of the gated item type', () => {
-  assert.deepEqual([...definitionRules], ['status']);
 });

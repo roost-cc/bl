@@ -36,6 +36,7 @@ import {
 import { ignoresSigterm } from '../test/helpers/ignores-sigterm.js';
 import { commandLines, historyLineFaults, recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { recordTimers } from '../test/helpers/timers.js';
 import { waitUntil } from '../test/helpers/wait-until.js';
 
 const CHILD = fileURLToPath(new URL('./child.js', import.meta.url));
@@ -45,9 +46,10 @@ const SIGNAL_EXIT = fileURLToPath(new URL('./signal-exit.js', import.meta.url));
 
 /**
  * Run `body` in a Node child that imports every name of `child.js`, then
- * calls `exitOnSignal()` unless `listen` is false.
+ * calls `exitOnSignal()` unless `listen` is false. With `timeout`, the
+ * Node child gets SIGTERM when it runs longer than that many ms.
  */
-function runScript(body, { env = process.env, listen = true } = {}) {
+function runScript(body, { env = process.env, listen = true, timeout } = {}) {
   const script = [
     `import { git, gitOut, raiseAfter, runChild, runCommandLine, runLongChild } from ${JSON.stringify(CHILD)};`,
     `import { exitOnSignal } from ${JSON.stringify(SIGNAL_EXIT)};`,
@@ -60,6 +62,7 @@ function runScript(body, { env = process.env, listen = true } = {}) {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     env,
+    timeout,
   });
 }
 
@@ -573,43 +576,51 @@ test('runLongChild returns exit 130 and 143 to its caller as exits', () => {
 
 test('runLongChild ends its child with SIGTERM when opts.signal fires', async () => {
   const controller = new AbortController();
-  setTimeout(() => controller.abort(), 100);
-  const r = await runLongChild('sleep', ['30'], { signal: controller.signal });
+  // runLongChild starts the child before it returns, so the abort comes after the start.
+  const wait = runLongChild('sleep', ['30'], { signal: controller.signal });
+  controller.abort();
+  const r = await wait;
   assert.equal(r.signal, 'SIGTERM');
   assert.equal(r.error?.name, 'AbortError');
 });
 
-// SIGKILL_AFTER_MS is the real 10 s, so this row takes about 10 s.
-test('run_long_child_sigkills_a_child_that_ignores_sigterm', async () => {
-  assert.equal(SIGKILL_AFTER_MS, 10_000);
-  const child = ignoresSigterm(mkTempDir('bl-child-long-'));
-  const controller = new AbortController();
-  const wait = runLongChild(child.command, child.args, { signal: controller.signal });
-  await child.ready();
-  const aborted = Date.now();
-  controller.abort();
-  const r = await wait;
-  const ms = Date.now() - aborted;
-  assert.equal(r.signal, 'SIGKILL');
-  assert.equal(r.error?.name, 'AbortError');
-  assert.ok(ms >= SIGKILL_AFTER_MS && ms < SIGKILL_AFTER_MS + 5000, `the wait took ${ms} ms after the abort`);
+// The one test of the default delay, and of a caller's sigkillAfter. It records each timer's delay
+// and runs a timer of SIGKILL_AFTER_MS at once, so the test does not wait the real delay.
+test('run_long_child_sigkills_a_child_that_ignores_sigterm', async (t) => {
+  const timers = recordTimers(t, (ms) => (ms === SIGKILL_AFTER_MS ? 0 : ms));
+  for (const [opts, expected] of [
+    [{}, SIGKILL_AFTER_MS],
+    [{ sigkillAfter: 50 }, 50],
+  ]) {
+    timers.length = 0;
+    const child = ignoresSigterm(mkTempDir('bl-child-long-'));
+    const controller = new AbortController();
+    const wait = runLongChild(child.command, child.args, { ...opts, signal: controller.signal });
+    await child.ready();
+    controller.abort();
+    const r = await wait;
+    assert.equal(r.signal, 'SIGKILL');
+    assert.equal(r.error?.name, 'AbortError');
+    const delays = timers.map(({ ms }) => ms);
+    assert.ok(delays.includes(expected), `${JSON.stringify(opts)}: the delays of the timers: ${delays}`);
+  }
 });
 
 test('a long child that exits on SIGTERM gets no SIGKILL, and no SIGKILL timer holds bl', () => {
-  // A SIGKILL timer left running would hold the Node child for 10 s.
-  const started = Date.now();
+  // A SIGKILL timer left running would hold the Node child for 10 s. The spawn's timeout, half of
+  // that, then ends the Node child, and it does not exit 0.
   const r = runScript(
     [
       `const controller = new AbortController();`,
-      `setTimeout(() => controller.abort(), 100);`,
-      `const r = await runLongChild('sleep', ['30'], { signal: controller.signal });`,
+      `const wait = runLongChild('sleep', ['30'], { signal: controller.signal });`,
+      `controller.abort();`,
+      `const r = await wait;`,
       `console.log(r.signal);`,
     ].join('\n'),
+    { timeout: SIGKILL_AFTER_MS / 2 },
   );
-  const ms = Date.now() - started;
-  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.status, 0, `signal ${r.signal}\n${r.stderr}`);
   assert.equal(r.stdout, 'SIGTERM\nafter\n');
-  assert.ok(ms < SIGKILL_AFTER_MS / 2, `the Node child ran ${ms} ms`);
 });
 
 test('when bl exits 143 while a long child runs, the exit listener ends the child with SIGTERM', () => {
@@ -874,13 +885,20 @@ test('a synchronous child that SIGINT ends still has its history line', () => {
 test('startDetached starts a child that outlives its parent, in a session of its own, and records nothing', async () => {
   const dir = mkTempDir('bl-detached-');
   const marker = join(dir, 'marker');
-  // The child waits 300 ms, then writes its session id and its parent's pid to the marker.
-  const child = `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, require('child_process').execSync('ps -o sid= -p ' + process.pid).toString().trim() + ' ' + process.ppid), 300)`;
+  // The child waits until its parent, whose pid is its argument, is gone (at most 1000 polls), then
+  // writes its session id and its parent's pid to the marker. Node reads process.ppid once, at its
+  // first use.
+  const child = `const alive = ${alive}; let polls = 0;
+const timer = setInterval(() => {
+  if (alive(Number(process.argv[1])) && ++polls < 1000) return;
+  clearInterval(timer);
+  require('fs').writeFileSync(${JSON.stringify(marker)}, require('child_process').execSync('ps -o sid= -p ' + process.pid).toString().trim() + ' ' + process.ppid);
+}, 10);`;
   const parent = [
     `import { startDetached } from ${JSON.stringify(new URL('./child.js', import.meta.url).href)};`,
     `import { withRecorder } from ${JSON.stringify(new URL('./command-history.js', import.meta.url).href)};`,
     `const recorder = { backlogDir: ${JSON.stringify(dir)}, keepDays: 14, bl: ['bl'], check: () => [] };`,
-    `await withRecorder(recorder, () => startDetached(process.execPath, ['-e', ${JSON.stringify(child)}], ${JSON.stringify(dir)}));`,
+    `await withRecorder(recorder, () => startDetached(process.execPath, ['-e', ${JSON.stringify(child)}, String(process.pid)], ${JSON.stringify(dir)}));`,
     'console.log(process.pid);',
   ].join('\n');
   const r = spawnSyncFiles(process.execPath, ['--input-type=module', '-e', parent], {
@@ -888,7 +906,6 @@ test('startDetached starts a child that outlives its parent, in a session of its
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   assert.equal(r.status, 0, String(r.stderr));
-  assert.equal(existsSync(marker), false, 'the parent ended before the child');
   const [sid, ppid] = (
     await waitUntil(() => (existsSync(marker) ? readFileSync(marker, 'utf8') : undefined), 'the child')
   ).split(' ');

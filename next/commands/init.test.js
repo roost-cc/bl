@@ -499,7 +499,7 @@ test('a base cycle, a missing listed file, a seed.yaml that fails SEED_SCHEMA (a
     { argv: at('self'), message: exactly(`base cycle: ${at('self')}/ -> ${at('self')}/\n`) },
     { argv: at('missing'), message: exactly(`cannot read ${at('missing')}/gone.md: ENOENT`) },
     { argv: at('missing-base'), message: exactly(`cannot read ${at('nowhere')}/seed.yaml: ENOENT`) },
-    { argv: at('no-files'), message: /seed.yaml: \/files: required: must have required property 'files'\n$/ },
+    { argv: at('no-files'), message: /seed.yaml: \/files: required: / },
     { argv: at('unknown-key'), message: /seed.yaml: \/extra: additionalProperties: / },
     { argv: at('dot-dot'), message: /seed.yaml: \/files\/1: pattern: / },
     { argv: at('absolute'), message: /seed.yaml: \/files\/0: pattern: / },
@@ -815,13 +815,12 @@ test('rejectConflictingSeedPathsBeforeWrite', async (t) => {
   }
 });
 
-test('next/bin/bl-init with no seed or an unknown name exits 2 and names roost on stderr', async () => {
-  for (const argv of [[], ['nope']]) {
-    const { status, stdout, stderr } = await spawnToFiles(process.execPath, [BL_INIT, ...argv], {
-      cwd: mkTempDir('bl-init-'),
-    }).closed;
-    assert.equal(status, 2, JSON.stringify(argv));
-    assert.equal(stdout, '');
-    assert.match(stderr, /^usage: bl-init <seed> \[<dir>\]\npatterns: .*\broost\b/);
-  }
+// The in-process usage test gives no seed and an unknown name; the program shows the real registry.
+test('next/bin/bl-init with an unknown name exits 2 and names roost on stderr', async () => {
+  const { status, stdout, stderr } = await spawnToFiles(process.execPath, [BL_INIT, 'nope'], {
+    cwd: mkTempDir('bl-init-'),
+  }).closed;
+  assert.equal(status, 2);
+  assert.equal(stdout, '');
+  assert.match(stderr, /^usage: bl-init <seed> \[<dir>\]\npatterns: .*\broost\b/);
 });

@@ -9,9 +9,10 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BL_PUSH_PATH } from '../../lib/child.js';
+import { goFile } from './go-file.js';
 import { mkTempDir } from './tempdir.js';
 import { waitUntil } from './wait-until.js';
 
@@ -39,6 +40,54 @@ export function git(cwd, ...args) {
   });
   if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.error?.message ?? ''}${r.stderr}`);
   return r.stdout.trim();
+}
+
+/**
+ * The subject of the commit `rev` in the repo `dir`.
+ * @param {string} dir
+ * @param {string} [rev]
+ * @returns {string}
+ */
+export function subjectAt(dir, rev = 'HEAD') {
+  return git(dir, 'log', '-1', '--format=%s', rev);
+}
+
+/**
+ * Assert the parts of a commit subject that bl wrote which a reader depends on: the subject starts
+ * with `<id>: `, and holds each of `words` as a whole word. A person who reads `bl history` or
+ * `git log` looks for the id and the box or the command; code reads the trailers, never the
+ * subject. So the words between them may change, and no test fails.
+ * @param {string} subject
+ * @param {string} id
+ * @param {...string} words
+ */
+export function assertSubject(subject, id, ...words) {
+  assert.ok(subject.startsWith(`${id}: `), `${JSON.stringify(subject)} starts with ${id}: `);
+  for (const word of words) assert.ok(holdsWord(subject, word), `${JSON.stringify(subject)} holds ${word}`);
+}
+
+/**
+ * Whether `text` holds `word` as a whole word: no letter, digit, `_` or `-` next to it, so that
+ * `triage` is not found in `triage_resolution`, nor `S-1` in `S-10`.
+ * @param {string} text
+ * @param {string} word
+ */
+export function holdsWord(text, word) {
+  const escaped = word.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  return new RegExp(`(?<![\\w-])${escaped}(?![\\w-])`).test(text);
+}
+
+/**
+ * Assert the parts of the subject of a merge commit that bl made in a code repo which a reader
+ * depends on: it ends in `(<id>)`, the rule of a code commit, and it names the merged `ref` as a
+ * whole word (`holdsWord`).
+ * @param {string} subject
+ * @param {string} id
+ * @param {string} ref
+ */
+export function assertMergeSubject(subject, id, ref) {
+  assert.ok(subject.endsWith(` (${id})`), `${JSON.stringify(subject)} ends in (${id})`);
+  assert.ok(holdsWord(subject, ref), `${JSON.stringify(subject)} names ${ref}`);
 }
 
 /**
@@ -145,21 +194,9 @@ export async function blPushEnded(dir) {
  * @returns {{ release: () => void, timedOut: () => boolean, started: () => boolean }}
  */
 export function holdPushes(origin) {
-  const tmp = mkTempDir('bl-hold-');
-  const go = JSON.stringify(join(tmp, 'go'));
-  const late = join(tmp, 'timed-out');
-  const start = join(tmp, 'started');
-  writeFileSync(
-    join(origin, 'hooks', 'pre-receive'),
-    `#!/bin/sh\n: > ${JSON.stringify(start)}\ni=0\nwhile [ ! -e ${go} ]; do\n  i=$((i + 1))\n` +
-      `  if [ $i -gt 200 ]; then : > ${JSON.stringify(late)}; exit 1; fi\n  sleep 0.05\ndone\n`,
-    { mode: 0o755 },
-  );
-  return {
-    release: () => writeFileSync(join(tmp, 'go'), ''),
-    timedOut: () => existsSync(late),
-    started: () => existsSync(start),
-  };
+  const { wait, go, timedOut, started } = goFile();
+  writeFileSync(join(origin, 'hooks', 'pre-receive'), `#!/bin/sh\n${wait}`, { mode: 0o755 });
+  return { release: go, timedOut, started };
 }
 
 /** The path of the real `git`, for a fake `git` first on `PATH` to run. */

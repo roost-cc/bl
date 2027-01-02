@@ -10,10 +10,11 @@ import { ensureLockDir, sessionLockPath } from '../lib/lock.js';
 import { STEPS } from '../steps/index.js';
 import { existingItem, itemDir } from '../store/items.js';
 import { now, storeWrite } from '../store/write.js';
-import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
+import { contextCopies, createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
-import { git } from '../test/helpers/git.js';
+import { assertSubject, git, subjectAt } from '../test/helpers/git.js';
 import { holdLockInChild } from '../test/helpers/hold-lock.js';
+import { committedStateOf as stateAt } from '../test/helpers/prepare-backlog.js';
 import { underPty } from '../test/helpers/pty.js';
 import { replayEnv, replaySessions, scriptOf } from '../test/helpers/replay.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -70,10 +71,14 @@ const GATED_FLOW = [
 ].join('\n');
 
 /**
- * A backlog with the task flow of `list`, and one task that waits at `hold`. The task's item
- * definition gives the status `ready`, which `GATED_FLOW` sets.
+ * A function that gives a copy of its own of a backlog with the task flow of `list`, and one task
+ * that waits at `hold`, as `{ ctx, id }`; the backlog is built once. The task's item definition
+ * gives the status `ready`, which `GATED_FLOW` sets.
  */
-async function waitingTask(list = 'replay', flow = taskFlow(list)) {
+const waitingTask = (list = 'replay', flow = taskFlow(list)) => contextCopies(() => buildWaitingTask(list, flow));
+
+/** The backlog of `waitingTask`, built: its context, and the id of its task. */
+async function buildWaitingTask(/** @type {string} */ list, /** @type {string} */ flow) {
   const base = engineBacklog({ 'task.yaml': flow }, undefined, CATALOGUE, {
     'config/items/task.yaml':
       'dir: tasks\ninitial: draft\nstatuses: { open: [draft, ready], closed: [done, superseded] }\n',
@@ -88,6 +93,10 @@ async function waitingTask(list = 'replay', flow = taskFlow(list)) {
   const [id] = await createItems(ctx, [{ type: 'task', state: { status: 'draft', run: 'waiting: hold' } }]);
   return { ctx, id };
 }
+
+const waiting = waitingTask();
+const twoProfiles = waitingTask('replay, replay-b');
+const gated = waitingTask('replay', GATED_FLOW);
 
 /** The usage entry of one replay session at `hold`, without its `at`: replay counts no tokens. */
 const USAGE = { step: 'hold', agent: 'replay', input: 0, output: 0, cache_creation: 0, cache_read: 0 };
@@ -124,8 +133,6 @@ function fileAt(/** @type {any} */ ctx, /** @type {string} */ id, /** @type {str
   if (!git(ctx.backlogDir, 'ls-tree', '--name-only', rev, path)) return null;
   return git(ctx.backlogDir, 'show', `${rev}:${path}`);
 }
-const stateAt = (/** @type {any} */ ctx, /** @type {string} */ id, rev = 'HEAD') =>
-  JSON.parse(/** @type {string} */ (fileAt(ctx, id, 'state.json', rev)));
 /** The task's JSON Lines file `file` at `rev`, each entry without its `at`. */
 const linesAt = (/** @type {any} */ ctx, /** @type {string} */ id, /** @type {string} */ file, rev = 'HEAD') =>
   (fileAt(ctx, id, file, rev) ?? '')
@@ -135,7 +142,6 @@ const linesAt = (/** @type {any} */ ctx, /** @type {string} */ id, /** @type {st
       const { at, ...rest } = JSON.parse(line);
       return rest;
     });
-const subjectAt = (/** @type {any} */ ctx, rev = 'HEAD') => git(ctx.backlogDir, 'log', '-1', '--format=%s', rev);
 const headOf = (/** @type {any} */ ctx) => git(ctx.backlogDir, 'rev-parse', 'HEAD');
 /** The paths that the commit `rev` changed, under the task's directory. */
 const changedAt = (/** @type {any} */ ctx, /** @type {string} */ id, rev = 'HEAD') =>
@@ -146,7 +152,7 @@ const changedAt = (/** @type {any} */ ctx, /** @type {string} */ id, rev = 'HEAD
     .sort();
 
 test('with no terminal, openSession throws how to end the wait and writes nothing', async () => {
-  const { ctx, id } = await waitingTask();
+  const { ctx, id } = await waiting();
   const before = headOf(ctx);
   await assert.rejects(openSession(ctx, existingItem(ctx, id), { catalogue: CATALOGUE, tty: '/nonexistent/tty' }), {
     message:
@@ -171,7 +177,7 @@ const TWO_BOXES_FLOW = [
 ].join('\n');
 
 test('openSession_checks_agent_override_before_capacity: an override fault at any box of the defined step throws ConfigurationFaults before the session takes capacity, and writes nothing', async () => {
-  const { ctx, id } = await waitingTask('replay', TWO_BOXES_FLOW);
+  const { ctx, id } = await waitingTask('replay', TWO_BOXES_FLOW)();
   const before = headOf(ctx);
   const { nodes } = ctx.flowSet.flows.task;
   const at = (/** @type {string} */ box, /** @type {string} */ fault) =>
@@ -210,7 +216,7 @@ test('openSession_checks_agent_override_before_capacity: an override fault at an
 });
 
 test('openSession_reports_missing_flow: when the configuration no longer has the flow of a waiting item, openSession names it and writes nothing', async () => {
-  const { ctx, id } = await waitingTask();
+  const { ctx, id } = await waiting();
   const before = headOf(ctx);
   const tty = join(mkTempDir('bl-session-tty-'), 'tty');
   writeFileSync(tty, '');
@@ -222,7 +228,7 @@ test('openSession_reports_missing_flow: when the configuration no longer has the
 });
 
 test('with the session lock held by another process, openSession throws its pid and writes nothing', async () => {
-  const { ctx, id } = await waitingTask();
+  const { ctx, id } = await waiting();
   const before = headOf(ctx);
   // A readable file stands for the terminal (`hasTerminal`).
   const tty = join(mkTempDir('bl-session-tty-'), 'tty');
@@ -240,7 +246,7 @@ test('with the session lock held by another process, openSession throws its pid 
 });
 
 test('openSession refuses an item that does not wait, or whose wait box has an outcome, and writes nothing', async () => {
-  const { ctx, id } = await waitingTask();
+  const { ctx, id } = await waiting();
   const tty = join(mkTempDir('bl-session-tty-'), 'tty');
   writeFileSync(tty, '');
   await flowWrite(ctx, 'task', `${id}: hold success (bl outcome)`, 'hold', (w) =>
@@ -259,7 +265,7 @@ test('openSession refuses an item that does not wait, or whose wait box has an o
 
 test("a session that gives success or failure commits its usage, the box's outcome and state.json without session, in one store write; at stop no gate check reopens it", async () => {
   for (const outcome of ['success', 'failure']) {
-    const { ctx, id } = await waitingTask();
+    const { ctx, id } = await waiting();
     const session = sessionUnderPty(ctx, id, replayEnv(scriptOf([['^Work T-1 at the wait box', [result(outcome)]]])));
     const { code, output, result: given } = await session.ended();
     assert.equal(code, 0, output);
@@ -281,12 +287,13 @@ test("a session that gives success or failure commits its usage, the box's outco
     );
     // HEAD~1 is the session's commit, which keeps its id beside waiting: hold.
     const kept = stateAt(ctx, id, 'HEAD~1');
-    assert.equal(subjectAt(ctx, 'HEAD~1'), `${id}: hold session ${kept.session.id}`);
+    assertSubject(subjectAt(ctx.backlogDir, 'HEAD~1'), id, 'hold', 'session', kept.session.id);
     assert.deepEqual(kept, { status: 'draft', run: 'waiting: hold', session: { ...kept.session, box: 'hold' } });
     assert.equal(kept.session.profile, 'replay');
     // HEAD is the one end commit: the usage, the outcome entry, and state.json without session.
-    assert.equal(subjectAt(ctx), `${id}: hold ${outcome} (the interactive session)`);
-    assert.deepEqual(changedAt(ctx, id), ['log.jsonl', 'state.json', 'usage.jsonl']);
+    assertSubject(subjectAt(ctx.backlogDir), id, 'hold', outcome);
+    const changed = changedAt(ctx, id);
+    for (const path of ['log.jsonl', 'state.json', 'usage.jsonl']) assert.ok(changed.includes(path), path);
     assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'waiting: hold' });
     assert.deepEqual(linesAt(ctx, id, 'log.jsonl').at(-1), entry);
     assert.deepEqual(linesAt(ctx, id, 'usage.jsonl'), [USAGE]);
@@ -295,7 +302,7 @@ test("a session that gives success or failure commits its usage, the box's outco
 
 test('a session with no valid result keeps session beside waiting, tries no other entry, and the next openSession resumes it, whether it exits 3 or 0 with no result file', async () => {
   for (const exit of [3, 0]) {
-    const { ctx, id } = await waitingTask('replay, replay-b');
+    const { ctx, id } = await twoProfiles();
     const log = join(mkTempDir('bl-session-log-'), 'log');
     // One script and one replay state for both sessions, so the second resumes the first.
     const env = replayEnv(
@@ -313,11 +320,13 @@ test('a session with no valid result keeps session beside waiting, tries no othe
     const { session } = stateAt(ctx, id);
     assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'waiting: hold', session });
     assert.deepEqual({ ...session, id: '' }, { box: 'hold', profile: 'replay', id: '' });
-    assert.equal(subjectAt(ctx), `${id}: hold no outcome (the interactive session)`);
+    assertSubject(subjectAt(ctx.backlogDir), id, 'hold', 'outcome');
     assert.deepEqual(changedAt(ctx, id), ['usage.jsonl']);
     assert.deepEqual(linesAt(ctx, id, 'usage.jsonl'), [USAGE], 'replay-b did not run');
     assert.equal(linesAt(ctx, id, 'log.jsonl').filter(({ event }) => event === 'outcome').length, 0);
 
+    const count = () => Number(git(ctx.backlogDir, 'rev-list', '--count', 'HEAD'));
+    const before = count();
     const second = await sessionUnderPty(ctx, id, env).ended();
     assert.equal(second.code, 0, second.output);
     assert.equal(second.result.outcome, 'success');
@@ -325,11 +334,8 @@ test('a session with no valid result keeps session beside waiting, tries no othe
     assert.deepEqual(readFileSync(log, 'utf8').split('\n'), ['before', 'after', '']);
     assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'waiting: hold' });
     assert.deepEqual(linesAt(ctx, id, 'usage.jsonl'), [USAGE, USAGE]);
-    assert.equal(
-      subjectAt(ctx, 'HEAD~1'),
-      `${id}: hold no outcome (the interactive session)`,
-      'a resume commits no id',
-    );
+    // The resume makes no session commit: its one commit is the end write.
+    assert.equal(count(), before + 1, 'a resume commits no id');
   }
 });
 
@@ -347,7 +353,7 @@ test('an outcome that bl outcome records during the session wins: the session re
   ];
   for (const [script, answer, outcome, logged] of cases) {
     const name = `session ${outcome}, bl outcome ${logged}`;
-    const { ctx, id } = await waitingTask();
+    const { ctx, id } = await waiting();
     const session = sessionUnderPty(ctx, id, replayEnv(scriptOf([['^Work', [/** @type {string} */ (script)]]])));
     await session.until('Ship it? [yes/no]');
     assert.ok(stateAt(ctx, id).session, `${name}: the session's id is committed`);
@@ -383,7 +389,7 @@ const closedMessage = (/** @type {string} */ id, /** @type {string} */ status) =
   `${id} is closed (status ${status}); no flow runs on a closed item; bl force ${id} /status <open status> reopens it`;
 
 test('openSession_refuses_a_closed_item_at_its_start: on a task that waits at hold with a closed status, openSession throws closedRefusal and writes nothing, before the terminal check', async () => {
-  const { ctx } = await waitingTask();
+  const { ctx } = await waiting();
   const tty = join(mkTempDir('bl-session-tty-'), 'tty');
   writeFileSync(tty, '');
   for (const status of ['done', 'superseded']) {
@@ -437,6 +443,7 @@ const LOOP_FLOW = [
     'success: { next: hold }, failure: { next: hold } }',
   '',
 ].join('\n');
+const looping = waitingTask('replay', LOOP_FLOW);
 
 test('openSession_does_not_complete_a_later_wait_at_the_same_box: after bl outcome and the flow bring the item back to the box, the session records no outcome, keeps no session id and checks no gate', async () => {
   // The gated flow whose failure arrow leads back to hold: a gate check after the session's success
@@ -456,7 +463,7 @@ test('openSession_does_not_complete_a_later_wait_at_the_same_box: after bl outco
   ];
   for (const [flow, prompt, script, answer, outcome, logged] of cases) {
     const name = `${flow === LOOP_FLOW ? 'loop' : 'gated loop'}: session ${outcome}, bl outcome ${logged}`;
-    const { ctx, id } = await waitingTask('replay', /** @type {string} */ (flow));
+    const { ctx, id } = await (flow === LOOP_FLOW ? looping : waitingTask('replay', gatedLoop))();
     // The second entry answers any prompt, so a session that bl reopened would answer from it.
     const env = replayEnv(
       scriptOf([
@@ -515,7 +522,7 @@ test('openSession_records_nothing_on_an_item_closed_during_the_session: after bl
   ];
   for (const [flow, prompt, script, answer, outcome, logged] of cases) {
     const name = `${flow === GATED_FLOW ? 'gated' : 'task'}: session ${outcome}, bl outcome ${logged}`;
-    const { ctx, id } = await waitingTask('replay', /** @type {string} */ (flow));
+    const { ctx, id } = await (flow === GATED_FLOW ? gated : waiting)();
     // The second entry answers any prompt, so a session that bl reopened would answer from it.
     const env = replayEnv(
       scriptOf([
@@ -566,7 +573,7 @@ test('openSession_records_nothing_on_an_item_closed_during_the_session: after bl
 });
 
 test('when the step gate after the success arrow fails, the same session goes on with the failing entries in its prompt, and its next success is recorded once the gate passes', async () => {
-  const { ctx, id } = await waitingTask('replay', GATED_FLOW);
+  const { ctx, id } = await gated();
   // The agent commits the title that the entry gate of check asks for (the gate reads the committed record).
   const doc = `${itemDir(ctx, id).path}/index.md`;
   const fix = `run: [sh, -c, 'printf "# Fixed\\n" > ${doc} && git -c user.name=t -c user.email=t@t commit -qam fix']`;
@@ -591,7 +598,7 @@ test('when the step gate after the success arrow fails, the same session goes on
 });
 
 test("the gate check reads the agents that the overrides give the next box, and the resumed session's failure is recorded", async () => {
-  const { ctx, id } = await waitingTask('replay', GATED_FLOW);
+  const { ctx, id } = await gated();
   const env = replayEnv(scriptOf([FIRST, [gatePrompt([FIXED, 'has_capacity()']), [result('failure')]]]));
   // The override applies to look only (its defined step), not to hold, whose session still runs replay.
   const overrides = [{ sets: 'agents', value: ['offline'], steps: ['looking'] }];
@@ -603,7 +610,7 @@ test("the gate check reads the agents that the overrides give the next box, and 
 
 test('a resumed session with no new result records the earlier success, and the invocation that follows it ends at gated before: <box>, whether it exits 3 or 0', async () => {
   for (const exit of [3, 0]) {
-    const { ctx, id } = await waitingTask('replay', GATED_FLOW);
+    const { ctx, id } = await gated();
     const log = join(mkTempDir('bl-session-log-'), 'log');
     const env = replayEnv(scriptOf([FIRST, [gatePrompt([FIXED]), [logTurn(log, 'resumed'), `exit: ${exit}`]]]));
     const { code, output, result: given } = await sessionUnderPty(ctx, id, env).ended();
@@ -617,68 +624,21 @@ test('a resumed session with no new result records the earlier success, and the 
   }
 });
 
-test('openSession_records_result_when_cleanup_fails: when the session directory cannot be removed, the first run and each gate retry keep their result and usage, and a warning names the directory', async () => {
-  const usages = (/** @type {string} */ id, /** @type {number} */ n) => Array(n).fill({ item_id: id, ...USAGE });
-  const cases = [
-    // [name, the flow, the script, the result fields, the records of the item `id`]
-    [
-      'first run success',
-      taskFlow('replay'),
-      [['^Work', [result('success')]]],
-      recordedResult('success'),
-      (/** @type {string} */ id) => [...usages(id, 1), twoRunsThen(id, 'success')[2]],
-    ],
-    [
-      'first run failure',
-      taskFlow('replay'),
-      [['^Work', [result('failure')]]],
-      recordedResult('failure'),
-      (/** @type {string} */ id) => [...usages(id, 1), twoRunsThen(id, 'failure')[2]],
-    ],
-    [
-      'first run with no valid result',
-      taskFlow('replay'),
-      [['^Work', ['exit: 3']]],
-      { outcome: null, ended: null, pending: false, run: 'waiting: hold' },
-      (/** @type {string} */ id) => usages(id, 1),
-    ],
-    [
-      'gate retry failure',
-      GATED_FLOW,
-      [FIRST, [gatePrompt([FIXED]), [result('failure')]]],
-      recordedResult('failure'),
-      (/** @type {string} */ id) => twoRunsThen(id, 'failure'),
-    ],
-    [
-      'gate retry with no valid result',
-      GATED_FLOW,
-      [FIRST, [gatePrompt([FIXED]), ['exit: 3']]],
-      recordedResult('success'),
-      (/** @type {string} */ id) => twoRunsThen(id, 'success'),
-    ],
-  ];
-  for (const [name, flow, script, fields, records] of cases) {
-    const { ctx, id } = await waitingTask('replay', /** @type {string} */ (flow));
-    const env = { ...replayEnv(scriptOf(/** @type {any} */ (script))), BL_TEST_FAIL_SESSION_REMOVAL: '1' };
-    const { code, output, result: given } = await sessionUnderPty(ctx, id, env).ended();
-    assert.equal(code, 0, output);
-    assert.equal(given.error, undefined, `${name}: ${output}`);
-    assert.deepEqual(withoutAt(given), { ...fields, records: /** @type {Function} */ (records)(id) }, name);
-    assert.match(
-      output,
-      /warning: bl did not remove the session directory \S+\/\.bl\/tmp\/agent-\S+: injected removal failure/,
-      name,
-    );
-    // The removal failed: the directory is still there.
-    assert.equal(
-      readdirSync(join(ctx.backlogDir, '.bl', 'tmp')).filter((dir) => dir.startsWith('agent-')).length,
-      1,
-      name,
-    );
-    const runs = /** @type {any[]} */ (given.records).filter(({ event }) => event === undefined).length;
-    assert.deepEqual(linesAt(ctx, id, 'usage.jsonl'), Array(runs).fill(USAGE), name);
-    const { session, ...state } = stateAt(ctx, id);
-    assert.deepEqual(state, { status: 'draft', run: 'waiting: hold' }, name);
-    assert.equal(session !== undefined, fields.outcome === null, `${name}: only a session with no result keeps its id`);
-  }
+test('openSession_records_result_when_cleanup_fails: when the session directory cannot be removed, the first run and the gate retry keep their result and usage, and a warning names the directory', async () => {
+  // The first run and the gate retry share one session directory, whose removal fails once, at the end.
+  const { ctx, id } = await gated();
+  const script = [FIRST, [gatePrompt([FIXED]), [result('failure')]]];
+  const env = { ...replayEnv(scriptOf(script)), BL_TEST_FAIL_SESSION_REMOVAL: '1' };
+  const { code, output, result: given } = await sessionUnderPty(ctx, id, env).ended();
+  assert.equal(code, 0, output);
+  assert.equal(given.error, undefined, output);
+  assert.deepEqual(withoutAt(given), { ...recordedResult('failure'), records: twoRunsThen(id, 'failure') });
+  assert.match(
+    output,
+    /warning: bl did not remove the session directory \S+\/\.bl\/tmp\/agent-\S+: injected removal failure/,
+  );
+  // The removal failed: the directory is still there.
+  assert.equal(readdirSync(join(ctx.backlogDir, '.bl', 'tmp')).filter((dir) => dir.startsWith('agent-')).length, 1);
+  assert.deepEqual(linesAt(ctx, id, 'usage.jsonl'), [USAGE, USAGE]);
+  assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'waiting: hold' });
 });

@@ -6,19 +6,15 @@
  * local main, a held lock, the pruning fetch `cleanupOneRepo` asks for, and
  * the reporting each state gets.
  *
- * Carried from `test/integration/main-sync.test.js`, with the
- * main-sync row of `test/unit/lock-wait.test.js` ("gives up near its
- * deadline"). `reportMainSync` writes through `stderr.js`, so `captureErr`
- * reads `process.stderr.write`.
+ * Carried from `test/integration/main-sync.test.js`. `reportMainSync` writes
+ * through `stderr.js`, so `captureErr` reads `process.stderr.write`.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { pathToFileURL } from 'url';
 import { execFileSync } from 'child_process';
-import { setTimeout as delay } from 'timers/promises';
-import { syncMain, mainSyncLockPath, reportMainSync, withMainSyncLock, MAIN_SYNC_LOCK } from './main-sync.js';
+import { syncMain, mainSyncLockPath, reportMainSync, MAIN_SYNC_LOCK } from './main-sync.js';
 import { holderOf } from './kernel-lock.js';
 import { waitingForLock } from './lock-wait.js';
 import { git } from '../test/helpers/git.js';
@@ -242,25 +238,6 @@ test('a lock held by a live process → lock-timeout, nothing synced', async () 
   }
 });
 
-// From `test/unit/lock-wait.test.js`, "every lock wait with a live holder
-// gives up near its deadline": the main-sync row.
-test('withMainSyncLock with a live holder gives up near its deadline', async () => {
-  const repo = mkTempDir('bl-lock-wait-');
-  git(repo, 'init', '-q', '-b', 'main');
-  const lockPath = mainSyncLockPath(repo);
-  const holder = holdLock(lockPath);
-  try {
-    const start = Date.now();
-    const r = await withMainSyncLock(repo, () => 'ran', { lockTimeoutMs: 100 });
-    assert.equal(r.state, 'lock-timeout');
-    const ms = Date.now() - start;
-    assert.ok(ms < 1000, `took ${ms} ms`);
-  } finally {
-    holder.release();
-    rmSync(repo, { recursive: true, force: true });
-  }
-});
-
 /**
  * `withMainSyncLock(repo, () => 'ran', opts)` in a child node process, with
  * stderr on a file, so the test sees the announcement as a person would.
@@ -277,15 +254,15 @@ process.stdout.write(JSON.stringify(await withMainSyncLock(process.env.BL_TEST_R
 /** The lock wait's announcements in `stderr`. */
 const waitLines = (stderr) => stderr.split('\n').filter((l) => l.startsWith('Waiting for lock ('));
 
-test('withMainSyncLock announces the wait once over several polls', async () => {
+// One announcement over several polls is a test of `awaitLock` (lock-wait.test.js).
+test('withMainSyncLock announces its wait once, and runs once the holder ends', async () => {
   const { root, repo } = makeClone();
   const lockPath = mainSyncLockPath(repo);
-  // A live holder that ends about 300 ms (several polls) after the announcement, which frees its lock.
+  // A live holder that ends at the announcement, which frees its lock.
   const holder = await holdLockInChild(lockPath);
   try {
     const run = lockInChild(repo, {});
     await untilStderrHas(run, waitingForLock(lockPath, holder.pid));
-    await delay(300);
     await holder.kill();
     const r = await run.closed;
     assert.equal(r.status, 0, r.stderr);
@@ -341,7 +318,6 @@ test("reportMainSync: fetch failure warns with git's message and local main, and
   assert.match(err, /^Warning: /m);
   assert.match(err, /fatal: unable to access 'x'/);
   assert.match(err, /abc1234/);
-  assert.doesNotMatch(err, /already up-to-date/i);
 });
 
 test('reportMainSync: fast-forward failure and lock timeout are errors that stop', () => {

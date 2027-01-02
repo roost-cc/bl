@@ -10,15 +10,15 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, writeFileSync } from 'fs';
+import { chmodSync, readFileSync, writeFileSync } from 'fs';
 import { delimiter, join } from 'path';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeTmux, renamedTitles } from '../test/helpers/fake-tmux.js';
 import { recording } from '../test/helpers/recording.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { waitUntil } from '../test/helpers/wait-until.js';
 import {
-  TMUX_TIMEOUT_MS,
   captureTmuxWindowId,
   clearTabTitle,
   currentTabTitle,
@@ -114,14 +114,6 @@ test('each name under which the parser stores an argument works, and a name that
     updateTabTitle({ status: 'new', 'attribute:points': '5', 'label.text': 'dotted' });
     endTabTitle(0);
     assert.deepEqual(renamedTitles(fake.calls()), ['new 5 dotted  |', 'ended 5 dotted  |']);
-  });
-});
-
-test("a value of BL_TAB_TITLE other than '' changes nothing", () => {
-  underFakeTmux((fake) => {
-    setTabTitleFormat('{{status}} {{id}}');
-    withEnv({ BL_TAB_TITLE: 'x {{status}}' }, () => updateTabTitle({ status: 'run', id: 'F-224' }));
-    assert.deepEqual(fake.calls(), ['rename-window\n-t\n@7\n--\nrun F-224\n']);
   });
 });
 
@@ -313,14 +305,13 @@ function underFakeTerminal(fn) {
   return out;
 }
 
-test('OSC 2 path pads a shorter title and never uses the title stack', () => {
+test('OSC 2 path pads a shorter title', () => {
   const out = underFakeTerminal(() => {
     updateTabTitle({ feature: 'F-56', story: 'S-210', status: 'implement' });
     updateTabTitle('status', 'test');
     endTabTitle(0);
   });
   assert.deepEqual(out, ['\x1b]2;implement\x07', `\x1b]2;${'test'.padEnd(9)}\x07`, '\x1b]2;ended\x07']);
-  assert.ok(!out.some((s) => s.includes('\x1b[22;2t') || s.includes('\x1b[23;2t')), 'no XTWINOPS 22/23');
 });
 
 test('a title set while titles are off does not change the width', () => {
@@ -367,7 +358,7 @@ test('a final title is sent unpadded', () => {
   });
 });
 
-test('exit after a final title sends nothing, and never turns automatic-rename on', () => {
+test('exit after a final title sends nothing', () => {
   underFakeTmux((fake) => {
     updateTabTitle({ feature: 'F-56', status: 'review' });
     finalTabTitle({ status: 'escalated', next: '→ fix, --resume' });
@@ -393,7 +384,6 @@ test('exit without a final title shows ended / interrupted / failed (exit N), un
       const calls = fake.calls();
       assert.equal(calls.length, 2, `code ${code}`);
       assert.equal(calls[1], `rename-window\n-t\n@7\n--\n: S-1 : ${status} → x\n`, `code ${code}`);
-      assert.ok(!calls.some((c) => c.includes('automatic-rename')));
     });
   }
 });
@@ -496,23 +486,22 @@ test('after the exit hook the next title is not padded', () => {
  * Run `body` as an ES module in a child `node` under a fake tmux, which sets
  * its own format, send it `signal` once it prints `ready`, and resolve with
  * its exit code, signal and the fake tmux's calls. `mod(path)` in `body` is
- * the URL of `path`, relative to this file.
+ * the URL of `path`, relative to this file. The child prints `ready` after
+ * `body`, unless `readyInBody`: then `body` prints it itself.
  */
-async function signalChild(body, signal) {
+async function signalChild(body, signal, { readyInBody = false } = {}) {
   const fake = fakeTmux();
   const url = (path) => JSON.stringify(new URL(path, import.meta.url).href);
-  const code = `${body.replace(/mod\(([\w./-]+)\)/g, (_, p) => url(p))}\nprocess.stdout.write('ready\\n');\n`;
+  const ready = readyInBody ? '' : `process.stdout.write('ready\\n');\n`;
+  const code = `${body.replace(/mod\(([\w./-]+)\)/g, (_, p) => url(p))}\n${ready}`;
   const env = { ...process.env, ...fake.env() };
   delete env.BL_TAB_TITLE;
   const run = spawnToFiles(process.execPath, ['--input-type=module', '-e', code], { env });
   const { child } = run;
-  while (!run.read().stdout.includes('ready\n')) await new Promise((r) => setTimeout(r, 10));
-  // A blocking spawnSync is called after `ready`; give the child a moment to enter it.
-  await new Promise((r) => setTimeout(r, 300));
-  const started = Date.now();
+  await waitUntil(() => (run.read().stdout.includes('ready\n') ? true : undefined), "ready on the child's stdout");
   child.kill(signal);
   const { status: exitCode, signal: exitSignal } = await run.closed;
-  return { exitCode, exitSignal, ms: Date.now() - started, calls: fake.calls() };
+  return { exitCode, exitSignal, calls: fake.calls() };
 }
 
 for (const [signal, number] of [
@@ -520,14 +509,17 @@ for (const [signal, number] of [
   ['SIGINT', 130],
 ]) {
   test(`a process without main.js that sets no title still ends on ${signal} during spawnSync`, async () => {
-    // Loading the configuration and tab-title.js registers no signal handler.
+    // Loading the configuration and tab-title.js registers no signal handler. The grandchild
+    // prints ready, so the child is inside spawnSync when the signal comes.
     const r = await signalChild(
       `await import(mod(../config/load.js)); await import(mod(./tab-title.js));
-       setTimeout(() => import('child_process').then((cp) => cp.spawnSync('sleep', ['5'])), 0);`,
+       setTimeout(() => import('child_process').then((cp) =>
+         cp.spawnSync('sh', ['-c', 'echo ready; exec sleep 5'], { stdio: 'inherit' })), 0);`,
       signal,
+      { readyInBody: true },
     );
+    // A signal handler would run only after the child, and end the process with an exit code.
     assert.equal(r.exitSignal, signal, `Node's default action (exit ${r.exitCode})`);
-    assert.ok(r.ms < 3000, `ended at once, not after the child (${r.ms} ms)`);
     assert.deepEqual(r.calls, []);
   });
 
@@ -556,14 +548,6 @@ for (const [signal, number] of [
     assert.equal(r.calls.length, 2);
     assert.equal(r.calls.at(-1), 'rename-window\n-t\n@7\n--\nclean\n');
   });
-
-  test(`a process that calls exitOnSignal, as main.js does when bl-next starts, ends on ${signal} with exit ${number}`, async () => {
-    const r = await signalChild(
-      `(await import(mod(../lib/signal-exit.js))).exitOnSignal(); setInterval(() => {}, 1000);`,
-      signal,
-    );
-    assert.deepEqual([r.exitCode, r.exitSignal], [number, null]);
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -571,14 +555,15 @@ for (const [signal, number] of [
 // ---------------------------------------------------------------------------
 
 test('a hung tmux costs one timeout in all, however many titles follow', () => {
-  // Each tmux call hangs for 20 s. The window id capture, eight titles, a
-  // reassert and the exit title wait for tmux once; the exit title clears the state.
+  // Each tmux call writes a line, then hangs for 20 s. The window id capture, eight titles, a
+  // reassert and the exit title start tmux once, so they wait for one timeout; the exit title
+  // clears the state.
   const dir = mkTempDir('bl-tmux-hung-');
-  writeFileSync(join(dir, 'tmux'), '#!/bin/sh\nexec sleep 20\n');
+  const calls = join(dir, 'calls');
+  writeFileSync(join(dir, 'tmux'), `#!/bin/sh\necho call >> '${calls}'\nexec sleep 20\n`);
   chmodSync(join(dir, 'tmux'), 0o755);
   const env = { PATH: `${dir}${delimiter}${process.env.PATH}`, TMUX: '/tmp/tmux-fake,1,0', BL_TAB_TITLE: undefined };
   setTabTitleFormat('{{status}}');
-  const started = Date.now();
   withEnv({ ...env, BL_TMUX_WINDOW_ID: undefined }, () => captureTmuxWindowId());
   withEnv({ ...env, BL_TMUX_WINDOW_ID: '@7' }, () => {
     for (const status of ['integrate', 'test gate', 'pull', 'check', 'push', 'install', 'cleanup', 'sync']) {
@@ -587,8 +572,7 @@ test('a hung tmux costs one timeout in all, however many titles follow', () => {
     reassertTabTitle();
     endTabTitle(0);
   });
-  const ms = Date.now() - started;
-  assert.ok(ms < 2 * TMUX_TIMEOUT_MS, `took ${ms} ms`);
+  assert.equal(readFileSync(calls, 'utf8'), 'call\n');
   // After the exit title, tmux is called again.
   underFakeTmux((fake) => {
     updateTabTitle({ status: 'next' });

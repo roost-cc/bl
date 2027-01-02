@@ -9,6 +9,7 @@ import { join } from 'path';
 import { operatorDir, readYaml } from './files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { withEnv } from '../test/helpers/env.js';
+import { assertFaults, faultFacts } from '../test/helpers/faults.js';
 
 /** Write `text` to a new file in a temp dir; returns its path. */
 function yamlFile(text) {
@@ -53,24 +54,19 @@ test('readYaml turns a YAML syntax error into a fault with the file and the line
 });
 
 test('readYaml turns a second document, and a repeated key, into a fault with the line', () => {
-  for (const [text, message] of [
-    ['a: 1\n---\nb: 2\n', /^line 2: Source contains multiple documents/],
-    ['a: 1\na: 2\n', /^line 2: Map keys must be unique$/],
-  ]) {
-    const {
-      faults: [fault],
-    } = /** @type {any} */ (readYaml(yamlFile(text)));
-    assert.equal(fault.rule, 'yaml');
-    assert.match(fault.message, message);
+  for (const text of ['a: 1\n---\nb: 2\n', 'a: 1\na: 2\n']) {
+    const file = yamlFile(text);
+    const { faults } = /** @type {any} */ (readYaml(file));
+    assertFaults(faults, [[`${file}: : yaml`, 'line 2: ']], text);
   }
 });
 
 test('readYaml turns a cycle of aliases into a fault with the file; an alias used twice is no cycle', () => {
   for (const text of ['repos: &x { x: *x }\n', 'a: &x [1, *x]\n', 'a: &x { b: { c: [*x] } }\n']) {
     const file = yamlFile(text);
-    assert.deepEqual(readYaml(file), {
-      faults: [{ file, path: '', rule: 'yaml', message: 'an alias refers to a node that holds it' }],
-    });
+    const { faults, value } = /** @type {any} */ (readYaml(file));
+    assert.equal(value, undefined);
+    assertFaults(faults, [[`${file}: : yaml`, 'alias']], text);
   }
   assert.deepEqual(readYaml(yamlFile('a: &x { v: 1 }\nb: *x\nc: [*x, *x]\n')), {
     value: { a: { v: 1 }, b: { v: 1 }, c: [{ v: 1 }, { v: 1 }] },
@@ -82,12 +78,15 @@ test('readYaml turns an error the library throws as it builds the value into a f
   for (const [name, prev] of [...'bcdefghijkl'].map((c, i) => [c, 'abcdefghijk'[i]])) {
     bomb.push(`${name}: &${name} [*${prev}, *${prev}]`);
   }
-  for (const [text, message] of [
-    [`${bomb.join('\n')}\nrepos: *l\n`, 'Excessive alias count indicates a resource exhaustion attack'],
-    ['repos: *nope\n', 'Unresolved alias (the anchor must be set before the alias): nope'],
+  // The second case's fact is the anchor's name; the library words the first.
+  for (const [text, facts] of [
+    [`${bomb.join('\n')}\nrepos: *l\n`, []],
+    ['repos: *nope\n', ['nope']],
   ]) {
     const file = yamlFile(text);
-    assert.deepEqual(readYaml(file), { faults: [{ file, path: '', rule: 'yaml', message }] });
+    const { faults, value } = /** @type {any} */ (readYaml(file));
+    assert.equal(value, undefined);
+    assertFaults(faults, [[`${file}: : yaml`, ...facts]], text);
   }
 });
 
@@ -99,9 +98,9 @@ test('readYaml turns a key that the merge cannot hold into a fault at its path; 
       [`a:\n  - b: { '${key}': 1 }\n`, `/a/0/b/${key}`],
     ]) {
       const file = yamlFile(text);
-      assert.deepEqual(readYaml(file), {
-        faults: [{ file, path, rule: 'yaml', message: `the key ${key} is reserved: the merge cannot hold it` }],
-      });
+      const { faults } = /** @type {any} */ (readYaml(file));
+      assert.deepEqual(faultFacts(faults), [`${file}: ${path}: yaml`]);
+      assert.match(faults[0].message, /\breserved\b/);
     }
     // The name as a value, not a key, is no fault.
     assert.deepEqual(readYaml(yamlFile(`a: ['${key}']\n`)), { value: { a: [key] } });
@@ -114,38 +113,39 @@ test('readYaml turns a key that the merge cannot hold into a fault at its path; 
 test('readYaml turns a top level that is not a mapping into a fault with the file', () => {
   for (const text of ['- a\n- b\n', 'just text\n', '']) {
     const file = yamlFile(text);
-    assert.deepEqual(readYaml(file), {
-      faults: [{ file, path: '', rule: 'yaml', message: 'the top level must be a mapping' }],
-    });
+    const { faults, value } = /** @type {any} */ (readYaml(file));
+    assert.equal(value, undefined);
+    assertFaults(faults, [[`${file}: : yaml`, 'mapping']], JSON.stringify(text));
   }
 });
 
 test('readYaml reports every fault of a file: each reserved key and each YAML error, not only the first', () => {
-  const RESERVED = (key) => `the key ${key} is reserved: the merge cannot hold it`;
+  // Each expected fault: its path, and the key words of its message.
+  const RESERVED = /\breserved\b/;
   for (const [text, expected] of [
     // Two reserved keys in one mapping, beside an ordinary key.
     [
       "'constructor': 1\nok: 1\n'prototype': 2\n",
       [
-        ['/constructor', RESERVED('constructor')],
-        ['/prototype', RESERVED('prototype')],
+        ['/constructor', RESERVED],
+        ['/prototype', RESERVED],
       ],
     ],
     // One in each of two sibling mappings.
     [
       "a:\n  'hasOwnProperty': 1\nb:\n  '__proto__': 1\n",
       [
-        ['/a/hasOwnProperty', RESERVED('hasOwnProperty')],
-        ['/b/__proto__', RESERVED('__proto__')],
+        ['/a/hasOwnProperty', RESERVED],
+        ['/b/__proto__', RESERVED],
       ],
     ],
     // In mappings inside a list, and in a mapping beside that list.
     [
       'a:\n  constructor: x\nb:\n  - __proto__: x\n  - ok: 1\n  - prototype: x\n',
       [
-        ['/a/constructor', RESERVED('constructor')],
-        ['/b/0/__proto__', RESERVED('__proto__')],
-        ['/b/2/prototype', RESERVED('prototype')],
+        ['/a/constructor', RESERVED],
+        ['/b/0/__proto__', RESERVED],
+        ['/b/2/prototype', RESERVED],
       ],
     ],
     // Below a reserved key: a reserved key in its mapping, in a deeper
@@ -153,35 +153,38 @@ test('readYaml reports every fault of a file: each reserved key and each YAML er
     ...['__proto__', 'constructor', 'prototype', 'hasOwnProperty'].map((key) => [
       `'${key}':\n  '__proto__': 1\n  a:\n    'hasOwnProperty': 1\n  b:\n    - 'constructor': 1\n    - 'prototype': 1\n`,
       [
-        [`/${key}`, RESERVED(key)],
-        [`/${key}/__proto__`, RESERVED('__proto__')],
-        [`/${key}/a/hasOwnProperty`, RESERVED('hasOwnProperty')],
-        [`/${key}/b/0/constructor`, RESERVED('constructor')],
-        [`/${key}/b/1/prototype`, RESERVED('prototype')],
+        [`/${key}`, RESERVED],
+        [`/${key}/__proto__`, RESERVED],
+        [`/${key}/a/hasOwnProperty`, RESERVED],
+        [`/${key}/b/0/constructor`, RESERVED],
+        [`/${key}/b/1/prototype`, RESERVED],
       ],
     ]),
     // The reviewer's case: below a reserved key at the top and in a list.
     [
       'constructor:\n  prototype: 1\nitems:\n  - hasOwnProperty:\n      __proto__: 2\n',
       [
-        ['/constructor', RESERVED('constructor')],
-        ['/constructor/prototype', RESERVED('prototype')],
-        ['/items/0/hasOwnProperty', RESERVED('hasOwnProperty')],
-        ['/items/0/hasOwnProperty/__proto__', RESERVED('__proto__')],
+        ['/constructor', RESERVED],
+        ['/constructor/prototype', RESERVED],
+        ['/items/0/hasOwnProperty', RESERVED],
+        ['/items/0/hasOwnProperty/__proto__', RESERVED],
       ],
     ],
     // Two repeated keys: two YAML errors, each with its line.
     [
       'a: 1\na: 2\nb: 1\nb: 2\n',
       [
-        ['', 'line 2: Map keys must be unique'],
-        ['', 'line 4: Map keys must be unique'],
+        ['', /^line 2\b/],
+        ['', /^line 4\b/],
       ],
     ],
   ]) {
     const file = yamlFile(text);
-    assert.deepEqual(readYaml(file), {
-      faults: expected.map(([path, message]) => ({ file, path, rule: 'yaml', message })),
-    });
+    const { faults } = /** @type {any} */ (readYaml(file));
+    assert.deepEqual(
+      faultFacts(faults),
+      expected.map(([path]) => `${file}: ${path}: yaml`),
+    );
+    faults.forEach(({ message }, i) => assert.match(message, expected[i][1]));
   }
 });

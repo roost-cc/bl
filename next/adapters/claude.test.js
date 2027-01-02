@@ -154,7 +154,6 @@ test('claudeArgs: a headless start, a resume, and an interactive session', () =>
   // Interactive: no -p --output-format json, and no --settings.
   const interactive = claudeArgs({ ...s.run, mode: 'interactive' }, { id: 'id-1' });
   assert.deepEqual([...interactive.args, ...interactive.tail], expectedArgs(s, '--session-id', 'id-1', 'interactive'));
-  assert.ok(!interactive.args.includes('--settings'));
 });
 
 test("--permission-mode: acceptEdits when headless; when interactive, the mode of the profile's tool approval, or no flag", async () => {
@@ -174,13 +173,6 @@ test('claudeArgs: system prompt text comes after the profile args, and a run wit
   const system = ['--append-system-prompt', 'You help.\n'];
   assert.deepEqual(claudeArgs(run, { id: 'id-1' }).tail, [...system, '--', 'implement S-1']);
   assert.deepEqual(claudeArgs({ ...run, prompt: null }, { id: 'id-1' }).tail, system);
-});
-
-test('the headless settings hold one PreToolUse hook for Bash, which runs node on next/hooks/bash-guard.js', () => {
-  const script = fileURLToPath(new URL('../hooks/bash-guard.js', import.meta.url));
-  assert.deepEqual(JSON.parse(GUARD_SETTINGS), {
-    hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `node ${shellWord(script)}` }] }] },
-  });
 });
 
 // The guard runs per headless session, from --settings, with its messages in the

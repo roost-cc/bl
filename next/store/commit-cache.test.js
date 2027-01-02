@@ -4,8 +4,11 @@
 // version, a file that is no database and a locked file.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { engineBacklog } from '../test/helpers/engine-backlog.js';
+import { copies, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { readCache, writeCache } from './commit-cache.js';
+
+/** A copy of its own of the default `engineBacklog`, which the file builds once. */
+const backlog = copies(() => engineBacklog());
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
@@ -20,12 +23,12 @@ const commit = (/** @type {string} */ sha, fields = {}) => ({
 });
 
 test('readCache gives an empty cache no kept commit and each directory no commits', () => {
-  const ctx = engineBacklog();
+  const ctx = backlog();
   assert.deepEqual(readCache(ctx, ['stories/S1-x']), { kept: null, commits: new Map([['stories/S1-x', []]]) });
 });
 
 test('readCache gives each directory its commits in the order of the writes, with the trailer fields and the status that the write had', () => {
-  const ctx = engineBacklog();
+  const ctx = backlog();
   const first = commit(A, { items: ['S-1', 'S-2'], flow: 'story', step: 'refine' });
   writeCache(ctx, null, null, A, [
     { commit: first, owners: [{ path: 'stories/S1-x', status: 'draft' }, { path: 'stories/S2-y' }] },
@@ -48,7 +51,7 @@ test('readCache gives each directory its commits in the order of the writes, wit
 });
 
 test('writeCache with no base empties the cache before it fills it', () => {
-  const ctx = engineBacklog();
+  const ctx = backlog();
   writeCache(ctx, null, null, A, [{ commit: commit(A), owners: [{ path: 'stories/S1-x', status: 'draft' }] }]);
   writeCache(ctx, A, null, C, [{ commit: commit(C), owners: [{ path: 'stories/S1-x', status: 'done' }] }]);
   assert.deepEqual(readCache(ctx, ['stories/S1-x']), {
@@ -58,7 +61,7 @@ test('writeCache with no base empties the cache before it fills it', () => {
 });
 
 test('writeCache does nothing when the cache holds another kept commit than the caller read: another process wrote first', () => {
-  const ctx = engineBacklog();
+  const ctx = backlog();
   writeCache(ctx, null, null, A, [{ commit: commit(A), owners: [{ path: 'stories/S1-x', status: 'draft' }] }]);
   // Two processes read the kept commit A, and both list the commit B. The first one writes it.
   const fresh = [{ commit: commit(B), owners: [{ path: 'stories/S1-x', status: 'done' }] }];

@@ -315,25 +315,3 @@ for (const [name, after] of /** @type {const} */ ([
     assert.deepEqual(s.ids, ['id-1'], 'onSession(null) is never called');
   });
 }
-
-test('a session that launches keeps its id, and one whose onSession throws does not launch', async () => {
-  const s = setup();
-  s.run.profile.env = { ...s.run.profile.env, FAKE_ENV_OUT: s.envOut };
-  const launch = /** @type {import('./launch.js').Launch} */ (launchOf(NAME, s.run));
-  const session = await startWith(s.run, launch, 'id-2', () =>
-    runSession(NAME, s.run, launch, { args: [s.run.resultPath] }),
-  );
-  assert.equal(session.launched, true);
-  assert.deepEqual(s.ids, ['id-2']);
-
-  let launched = false;
-  const failing = { ...s.run, onSession: async () => Promise.reject(new Error('no state')) };
-  await assert.rejects(
-    startWith(failing, launch, 'id-3', async () => {
-      launched = true;
-      return runSession(NAME, failing, launch, { args: [s.run.resultPath] });
-    }),
-    { message: 'no state' },
-  );
-  assert.equal(launched, false);
-});

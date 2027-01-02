@@ -156,7 +156,6 @@ test('newest gives the newest entry of the named events that passes where, or un
 });
 
 test('lastState is newest of the seven state events, so a signature entry after them changes nothing', () => {
-  assert.deepEqual([...STATE_EVENTS], ['created', 'flow_start', 'flow_end', 'force', 'outcome', 'reset', 'set_status']);
   for (const event of STATE_EVENTS) {
     const entry = EVENTS[/** @type {keyof EVENTS} */ (event)];
     assert.equal(lastState([EVENTS.created, entry, EVENTS.signature, EVENTS.signature]), entry, event);

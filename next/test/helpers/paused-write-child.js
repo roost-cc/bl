@@ -29,6 +29,7 @@ import { graphs } from '../../store/graphs.js';
 import { now, storeWrite } from '../../store/write.js';
 import { storeContext } from './config-fixture.js';
 import { lateStory } from './engine-backlog.js';
+import { waitForFileSync } from './wait-for-file.js';
 
 const [dirs, outcome, ...rest] = process.argv.slice(2);
 const ctx = storeContext(JSON.parse(dirs));
@@ -78,7 +79,7 @@ fs.renameSync = (from, to) => {
   if (stage === 'before' && graphFiles.has(String(to))) {
     stage = 'paused';
     fs.writeFileSync(pausedFile, '');
-    while (!fs.existsSync(resumeFile)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    waitForFileSync(resumeFile);
   }
 };
 syncBuiltinESMExports();

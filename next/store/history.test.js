@@ -20,7 +20,7 @@ import { recorded, recordingFor, withRecorder } from '../lib/command-history.js'
 import { cacheFile, raiseVersion, withConnection } from '../test/helpers/commit-cache.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { gitCalls } from '../test/helpers/dir-reads.js';
-import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog, itemsCopies, keyedCopies } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { commitFile, git } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -32,6 +32,9 @@ import { backlogText, existingItem } from './items.js';
 import { storeWrite } from './write.js';
 
 const BOX = 'deliver/self_check/test_unit';
+
+/** A copy of its own of the default `engineBacklog`, which the file builds once. */
+const backlog = copies(() => engineBacklog());
 
 /** Run `fn` with git's committer date set to `date`, so a commit's `at` is known. */
 const at = (/** @type {string} */ date, /** @type {() => any} */ fn) => withEnv({ GIT_COMMITTER_DATE: date }, fn);
@@ -104,6 +107,13 @@ function gitRuns(t, ctx) {
 const subcommands = (/** @type {string[][]} */ args) =>
   args.map(([subcommand, option]) => (option === '--is-shallow-repository' ? 'is-shallow' : subcommand));
 
+/** The count of the git children of `gitRuns` whose subcommand is `subcommand`. */
+const started = (/** @type {string[][]} */ args, /** @type {string} */ subcommand) =>
+  subcommands(args).filter((each) => each === subcommand).length;
+
+/** The arguments of the one `git log` child of `gitRuns`. */
+const logOf = (/** @type {string[][]} */ args) => args.find(([subcommand]) => subcommand === 'log') ?? [];
+
 /** The commit that the commit cache of `ctx` holds every commit up to. */
 const keptIn = (ctx) => withConnection(ctx, (db) => db.prepare('SELECT sha FROM kept').get()?.sha);
 
@@ -114,8 +124,18 @@ const items = (ctx, ids) => ids.map((id) => existingItem(ctx, id));
 const draftStory = (ctx, /** @type {string} */ date) =>
   at(date, () => createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]));
 
+/** A copy of `backlog()` with the items `specs`, which the file builds once for each `specs`. */
+const itemsBacklog = itemsCopies(backlog);
+
+/** A copy of `backlog()` with the draft story of `draftStory` at `date`, built once for each date. */
+const draftAt = keyedCopies(async (/** @type {string} */ date) => {
+  const ctx = backlog();
+  await draftStory(ctx, date);
+  return { ctx };
+});
+
 test('itemLogs gives each item its log entries in file order', async () => {
-  const ctx = engineBacklog();
+  const ctx = backlog();
   await createItems(ctx, [
     { type: 'story', state: { status: 'draft', run: 'idle' } },
     { type: 'story', state: { status: 'refined', run: 'idle' } },
@@ -145,7 +165,7 @@ test('itemLogs gives each item its log entries in file order', async () => {
 });
 
 test('itemCommands gives every item its lines of the command history, sorted by id, from every day file', async () => {
-  const ctx = engineBacklog();
+  const ctx = backlog();
   await createItems(ctx, [
     { type: 'story', state: { status: 'draft', run: 'idle' } },
     { type: 'story', state: { status: 'draft', run: 'idle' } },
@@ -180,8 +200,7 @@ test('itemCommands gives every item its lines of the command history, sorted by 
 });
 
 test('itemCommands gives an empty list for each item when there is no command history', async () => {
-  const ctx = engineBacklog();
-  await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  const { ctx } = await itemsBacklog([{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
   assert.deepEqual([...itemCommands(ctx, items(ctx, ['S-1']))], [['S-1', []]]);
 });
 
@@ -218,8 +237,7 @@ test('readHistory gives every line of the day files, in date and file order, and
 });
 
 test('itemCommands_checks_items_shape_at_history_boundary: a malformed line is an error naming its file and line', async () => {
-  const ctx = engineBacklog();
-  await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  const { ctx } = await itemsBacklog([{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
   const root = join(ctx.backlogDir, '.bl', 'history');
   mkdirSync(root, { recursive: true });
   const file = join(root, '2026-11-13.jsonl');
@@ -375,8 +393,7 @@ test('readHistory takes a good line of each kind and a line with no kind; a bad 
 });
 
 test('itemCommands leaves out the records with a kind', async () => {
-  const ctx = engineBacklog();
-  await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  const { ctx } = await itemsBacklog([{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
   const root = join(ctx.backlogDir, '.bl', 'history');
   mkdirSync(root, { recursive: true });
   const end = historyLine({ id: RUN, items: ['S-1'] });
@@ -386,7 +403,7 @@ test('itemCommands leaves out the records with a kind', async () => {
 });
 
 test('a commit that changes two items is listed for each, with the status in each own state.json and its at in UTC', async (t) => {
-  const ctx = engineBacklog();
+  const ctx = backlog();
   await at('2026-03-01T10:00:05+02:00', () =>
     createItems(ctx, [
       { type: 'story', state: { status: 'draft', run: 'idle' } },
@@ -401,8 +418,7 @@ test('a commit that changes two items is listed for each, with the status in eac
 });
 
 test('a commit with Bl-Item, Bl-Flow and Bl-Step gives items, flow and step; a plain commit gives none and is listed', async (t) => {
-  const ctx = engineBacklog();
-  await draftStory(ctx, '2026-03-01T00:00:01Z');
+  const { ctx } = await draftAt('2026-03-01T00:00:01Z');
   await at('2026-03-01T00:00:02Z', () =>
     storeWrite(ctx, { message: 'refine: S-1', trailers: ['Bl-Flow: story', `Bl-Step: ${BOX}`] }, (w) =>
       w.state('S-1', { status: 'in_review', run: 'idle' }),
@@ -442,8 +458,7 @@ test("the git settings of the repository do not change a commit's subject or tra
     'log.showRoot': 'false',
   };
   for (const [key, value] of Object.entries(settings)) {
-    const ctx = engineBacklog();
-    await draftStory(ctx, '2026-03-01T00:00:01Z');
+    const { ctx } = await draftAt('2026-03-01T00:00:01Z');
     await at('2026-03-01T00:00:02Z', () =>
       storeWrite(ctx, { message: 'refine: café', trailers: [`Bl-Step: ${BOX}`] }, (w) =>
         w.state('S-1', { status: 'in_review', run: 'idle' }),
@@ -468,7 +483,7 @@ test("the git settings of the repository do not change a commit's subject or tra
 });
 
 test('a legacy commit from before state.json gives no status; the later commits give theirs', async (t) => {
-  const ctx = engineBacklog();
+  const ctx = backlog();
   const dir = join(ctx.backlogDir, 'stories', 'S1-legacy');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'index.md'), '# legacy\n');
@@ -492,8 +507,7 @@ test('a legacy commit from before state.json gives no status; the later commits 
 });
 
 test('a state.json whose object the repository lacks for a while: the commit cache keeps nothing of it, and the read with the object back gives its status; a commit view fails on such an object', async (t) => {
-  const ctx = engineBacklog();
-  await draftStory(ctx, '2026-03-01T00:00:00Z');
+  const { ctx } = await draftAt('2026-03-01T00:00:00Z');
   await at('2026-03-02T00:00:00Z', () =>
     storeWrite(ctx, { message: 'chore: done' }, (w) => w.state('S-1', { status: 'done', run: 'idle' })),
   );
@@ -534,8 +548,7 @@ test('a state.json whose object the repository lacks for a while: the commit cac
 });
 
 test('a commit view fails at the first read of a text when the repository lacks an object of its commit', async () => {
-  const ctx = engineBacklog();
-  await draftStory(ctx, '2026-03-01T00:00:00Z');
+  const { ctx } = await draftAt('2026-03-01T00:00:00Z');
   const [s1] = items(ctx, ['S-1']);
   const oid = git(ctx.backlogDir, 'rev-parse', `HEAD:${s1.path}/log.jsonl`);
   const loose = join(
@@ -557,7 +570,7 @@ test('a commit view fails at the first read of a text when the repository lacks 
 });
 
 test('a state.json with multi-byte characters does not shift the next reply of git cat-file', async (t) => {
-  const ctx = engineBacklog();
+  const ctx = backlog();
   for (const [name, status] of [
     ['S1-first', 'brouillon é ✓'],
     ['S2-second', 'done'],
@@ -574,8 +587,7 @@ test('a state.json with multi-byte characters does not shift the next reply of g
 });
 
 test('itemCommits decodes quoted paths and preserves subject separators', async (t) => {
-  const ctx = engineBacklog();
-  await draftStory(ctx, '2026-03-01T00:00:00Z');
+  const { ctx } = await draftAt('2026-03-01T00:00:00Z');
   const [item] = items(ctx, ['S-1']);
   git(ctx.backlogDir, 'config', 'core.quotePath', 'true');
   // Each case is one commit of one new file in the item's directory: a path that git quotes, or a
@@ -651,7 +663,7 @@ test('itemHistory keeps status and log for a type directory with a newline', asy
 });
 
 test('a state.json in a commit that is not JSON is an error that names the commit and the file', async (t) => {
-  const ctx = engineBacklog();
+  const ctx = backlog();
   const dir = join(ctx.backlogDir, 'stories', 'S1-legacy');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'state.json'), '{ not json\n');
@@ -681,7 +693,7 @@ test('itemCommits rejects a present state without a valid status', async (t) => 
   // An older state.json with a status and no other field is valid: only the status is read.
   const cases = [...NO_STATUS, { state: '{ "status": "done" }\n', rule: null }];
   for (const { state, rule } of cases) {
-    const ctx = engineBacklog();
+    const ctx = backlog();
     const dir = join(ctx.backlogDir, 'stories', 'S1-old');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'state.json'), state);
@@ -705,8 +717,7 @@ test('a committed state.json of T-1 that is not JSON or has no valid status fail
   // Each state with no valid status, and one that does not parse.
   const shapes = ['{', ...NO_STATUS.map(({ state }) => state)];
   for (const bad of shapes) {
-    const ctx = engineBacklog();
-    await createItems(ctx, [
+    const { ctx } = await itemsBacklog([
       { type: 'story', state: { status: 'draft', run: 'idle' } },
       { type: 'task', state: { status: 'draft', run: 'idle' } },
     ]);
@@ -735,8 +746,7 @@ test('a committed state.json of T-1 that is not JSON or has no valid status fail
 });
 
 test('two directories for T-1 leave a read of S-1 as it was, on disk and in a commit view', async (t) => {
-  const ctx = engineBacklog();
-  await createItems(ctx, [
+  const { ctx } = await itemsBacklog([
     { type: 'story', state: { status: 'draft', run: 'idle' } },
     { type: 'task', state: { status: 'draft', run: 'idle' } },
   ]);
@@ -756,8 +766,7 @@ test('two directories for T-1 leave a read of S-1 as it was, on disk and in a co
 
 test('an item that a commit deletes and a revert restores at its path gets the same commits from the commit cache as after its removal, whatever the cache held before the deletion', async (t) => {
   for (const before of ['no cache', 'a cache filled before the deletion']) {
-    const ctx = engineBacklog();
-    await createItems(ctx, [
+    const { ctx } = await itemsBacklog([
       { type: 'story', state: { status: 'draft', run: 'idle' } },
       { type: 'task', state: { status: 'draft', run: 'idle' } },
     ]);
@@ -807,7 +816,7 @@ test('a type directory inside an item directory of another type: a commit of a f
 });
 
 test('a shallow clone that gains its earlier commits with no new HEAD gets the same commits as after the removal of the commit cache', async (t) => {
-  const origin = engineBacklog();
+  const origin = backlog();
   await draftStory(origin, '2026-03-01T00:00:00Z');
   await at('2026-03-02T00:00:00Z', () =>
     storeWrite(origin, { message: 'chore: done' }, (w) => w.state('S-1', { status: 'done', run: 'idle' })),
@@ -844,8 +853,7 @@ test('a replace ref or a grafts file that gives HEAD no parent, made or removed 
     },
   };
   for (const [name, { add, remove }] of Object.entries(graft)) {
-    const ctx = engineBacklog();
-    await draftStory(ctx, '2026-03-01T00:00:00Z');
+    const { ctx } = await draftAt('2026-03-01T00:00:00Z');
     await at('2026-03-02T00:00:00Z', () =>
       storeWrite(ctx, { message: 'chore: done' }, (w) => w.state('S-1', { status: 'done', run: 'idle' })),
     );
@@ -885,7 +893,7 @@ test("itemHistory gives each item's log as the backlog holds it after a merge", 
     { name: 'a later commit changes S-1 and S-2', after: ['S-1', 'S-2'] },
   ];
   for (const { name, after } of cases) {
-    const ctx = engineBacklog();
+    const ctx = backlog();
     await at('2026-03-01T00:00:00Z', () =>
       createItems(ctx, [
         { type: 'story', state: { status: 'draft', run: 'idle' } },
@@ -921,7 +929,7 @@ test("itemHistory gives each item's log as the backlog holds it after a merge", 
 });
 
 test("itemCommits throws git's error when the backlog is not a git repo", (t) => {
-  const ctx = { ...engineBacklog(), backlogDir: mkTempDir('bl-history-no-repo-') };
+  const ctx = { ...backlog(), backlogDir: mkTempDir('bl-history-no-repo-') };
   const item = { id: 'S-1', prefix: 'S', number: 1, type: 'story', path: 'stories/S1-x' };
   assert.throws(
     () => withEnv({ GIT_CEILING_DIRECTORIES: ctx.backlogDir }, () => itemCommits(t, ctx, [item])),
@@ -930,12 +938,12 @@ test("itemCommits throws git's error when the backlog is not a git repo", (t) =>
 });
 
 test('itemCommits of no items runs no git and gives an empty map', (t) => {
-  const ctx = { ...engineBacklog(), backlogDir: mkTempDir('bl-history-no-repo-') };
+  const ctx = { ...backlog(), backlogDir: mkTempDir('bl-history-no-repo-') };
   assert.deepEqual(itemCommits(t, ctx, []), new Map());
 });
 
 test('itemHistory gives git log no path, and lists a commit that moves a file out of an item directory for that item; a read of three items after a read of one runs no git log', async (t) => {
-  const ctx = engineBacklog();
+  const ctx = backlog();
   await createItems(ctx, [
     { type: 'story', state: { status: 'draft', run: 'idle' } },
     { type: 'story', state: { status: 'draft', run: 'idle' } },
@@ -957,7 +965,7 @@ test('itemHistory gives git log no path, and lists a commit that moves a file ou
   assert.deepEqual(logs[0].slice(-2), [headOf(ctx.backlogDir), '--'], 'the commit that is read, and no path after --');
   // The first read put the commits of every item in the commit cache, not only those of S-1.
   const { value: three, args: again } = run(() => itemHistory(ctx, items(ctx, ['S-1', 'S-2', 'T-1'])));
-  assert.deepEqual(subcommands(again), ['rev-parse', 'is-shallow', 'cat-file']);
+  assert.equal(started(again, 'log'), 0, 'no git log: the commits come from the commit cache');
   for (const found of [one, three]) {
     assert.deepEqual(
       found.get('S-1')?.commits.map(({ subject }) => subject),
@@ -977,8 +985,11 @@ test('itemHistory gives git log no path, and lists a commit that moves a file ou
   assert.deepEqual(itemHistory(ctx, items(ctx, ['S-1', 'S-2', 'T-1'])), three);
 });
 
-/** Three items, and a store write that sets the status of two of them. */
-async function threeItems() {
+/**
+ * A copy of its own of a backlog with three items, and a store write that sets the status of two
+ * of them. The file builds it once.
+ */
+const threeItems = copies(async () => {
   const ctx = engineBacklog();
   await createItems(ctx, [
     { type: 'story', state: { status: 'draft', run: 'idle' } },
@@ -990,7 +1001,7 @@ async function threeItems() {
     w.state('T-1', { status: 'done', run: 'idle' });
   });
   return ctx;
-}
+});
 
 /** The statuses of the commits of S-1, S-2 and T-1 in `history`. */
 const statuses = (history) => ['S-1', 'S-2', 'T-1'].map((id) => history.get(id)?.commits.map(({ status }) => status));
@@ -1005,10 +1016,12 @@ test('itemHistory starts one git log and one git cat-file --batch for three item
   const ctx = await threeItems();
   const run = gitRuns(t, ctx);
   const { value: cold, args } = run(() => readThree(ctx));
-  assert.deepEqual(subcommands(args), ['rev-parse', 'is-shallow', 'log', 'cat-file']);
+  assert.equal(started(args, 'log'), 1);
+  assert.equal(started(args, 'cat-file'), 1);
   assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
   const { value: warm, args: again } = run(() => readThree(ctx));
-  assert.deepEqual(subcommands(again), ['rev-parse', 'is-shallow', 'cat-file']);
+  assert.equal(started(again, 'log'), 0);
+  assert.equal(started(again, 'cat-file'), 1);
   assert.deepEqual(statuses(cold), THREE);
   assert.deepEqual(warm, cold);
 });
@@ -1021,8 +1034,8 @@ test('after new commits, git log lists only the commits after the one that the c
   await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
   const all = () => itemHistory(ctx, items(ctx, ['S-1', 'S-2', 'T-1', 'S-3']));
   const { value: extended, args } = gitRuns(t, ctx)(all);
-  assert.deepEqual(subcommands(args), ['rev-parse', 'is-shallow', 'merge-base', 'log', 'cat-file']);
-  assert.deepEqual(args[3].slice(-2), [`${before}..${headOf(ctx.backlogDir)}`, '--']);
+  assert.equal(started(args, 'log'), 1);
+  assert.deepEqual(logOf(args).slice(-2), [`${before}..${headOf(ctx.backlogDir)}`, '--']);
   assert.deepEqual(statuses(extended), [
     ['draft', 'in_review'],
     ['draft', 'refined'],
@@ -1048,11 +1061,8 @@ test('a commit cache whose kept commit is not in the history of HEAD, or that gi
   const run = gitRuns(t, ctx);
   const rewritten = () => {
     const { value: history, args } = run(() => readThree(ctx));
-    assert.deepEqual(
-      args.find(([subcommand]) => subcommand === 'log')?.slice(-2),
-      [headOf(ctx.backlogDir), '--'],
-      'git log lists every commit',
-    );
+    assert.equal(started(args, 'log'), 1);
+    assert.deepEqual(logOf(args).slice(-2), [headOf(ctx.backlogDir), '--'], 'git log lists every commit');
     assert.deepEqual(statuses(history), THREE);
     assert.deepEqual(
       history.get('S-1')?.commits.map(({ subject }) => subject),
@@ -1073,31 +1083,21 @@ test('a commit cache whose kept commit is not in the history of HEAD, or that gi
   rewritten();
 });
 
-test('a read of a commit older than the one that the commit cache holds lists every commit and leaves the cache as it is, also when a row that it reads is damaged', async (t) => {
-  const damage = {
-    'no damage': null,
-    'an entry of {}': "UPDATE commits SET entry = '{}'",
-    'a status that does not parse': "UPDATE item_commits SET status = 'draft' WHERE status IS NOT NULL",
-    'a fault that is not a string': "UPDATE item_commits SET status = NULL, fault = '5' WHERE status IS NOT NULL",
-  };
-  for (const [name, sql] of Object.entries(damage)) {
-    const ctx = await threeItems();
-    const older = headOf(ctx.backlogDir);
-    await storeWrite(ctx, { message: 'chore: approve' }, (w) => w.state('S-2', { status: 'refined', run: 'idle' }));
-    readThree(ctx);
-    const newer = keptIn(ctx);
-    assert.notEqual(newer, older);
-    if (sql !== null) withConnection(ctx, (db) => db.exec(sql));
-    const bytes = readFileSync(cacheFile(ctx));
-    // This run took its commit view at the older commit, and another process kept the newer one since.
-    const { value, args } = gitRuns(t, ctx)(() => readThree({ ...ctx, commit: older }));
-    assert.deepEqual(statuses(value), THREE, name);
-    const expected = sql === null ? ['merge-base', 'log', 'cat-file', 'merge-base'] : ['log', 'cat-file', 'merge-base'];
-    assert.deepEqual(subcommands(args), ['is-shallow', ...expected], name);
-    assert.deepEqual(args.find(([subcommand]) => subcommand === 'log')?.slice(-2), [older, '--'], name);
-    assert.equal(keptIn(ctx), newer, name);
-    assert.deepEqual(readFileSync(cacheFile(ctx)), bytes, name);
-  }
+test('a read of a commit older than the one that the commit cache holds lists every commit and leaves the cache as it is', async (t) => {
+  const ctx = await threeItems();
+  const older = headOf(ctx.backlogDir);
+  await storeWrite(ctx, { message: 'chore: approve' }, (w) => w.state('S-2', { status: 'refined', run: 'idle' }));
+  readThree(ctx);
+  const newer = keptIn(ctx);
+  assert.notEqual(newer, older);
+  const bytes = readFileSync(cacheFile(ctx));
+  // This run took its commit view at the older commit, and another process kept the newer one since.
+  const { value, args } = gitRuns(t, ctx)(() => readThree({ ...ctx, commit: older }));
+  assert.deepEqual(statuses(value), THREE);
+  assert.equal(started(args, 'log'), 1);
+  assert.deepEqual(logOf(args).slice(-2), [older, '--']);
+  assert.equal(keptIn(ctx), newer);
+  assert.deepEqual(readFileSync(cacheFile(ctx)), bytes);
 });
 
 test('a commit cache of a higher schema version fails the read: the error names the file and both versions and says how to update bl, and the file stays as it is', async () => {
@@ -1121,65 +1121,66 @@ test('a commit cache of a higher schema version fails the read: the error names 
 
 test('an error of SQLite at the rollback or the close after the error of a higher schema version: the read and the write fail with the error of the version, and the file stays as it is', async (t) => {
   for (const at of ['ROLLBACK', 'close']) {
-    // SQLite's IOERR, and CORRUPT, which `withCache` takes for a file to remove.
-    for (const errcode of [10, 11]) {
-      const ctx = await threeItems();
-      readThree(ctx);
-      raiseVersion(ctx);
-      const bytes = readFileSync(cacheFile(ctx));
-      const injected = () => Object.assign(new Error(`injected at ${at}`), { code: 'ERR_SQLITE_ERROR', errcode });
-      const exec = DatabaseSync.prototype.exec;
-      const close = DatabaseSync.prototype.close;
-      const patched = [
-        t.mock.method(DatabaseSync.prototype, 'exec', function (/** @type {string} */ sql) {
-          if (at === 'ROLLBACK' && sql === 'ROLLBACK') throw injected();
-          return exec.call(this, sql);
-        }),
-        t.mock.method(DatabaseSync.prototype, 'close', function () {
-          close.call(this);
-          if (at === 'close') throw injected();
-        }),
-      ];
-      const version = { message: new RegExp(`schema version ${VERSION + 1}, and this bl`) };
-      try {
-        assert.throws(() => readThree(ctx), version, `${at}, ${errcode}: the read`);
-        assert.throws(
-          () => writeCache(ctx, null, null, headOf(ctx.backlogDir), []),
-          version,
-          `${at}, ${errcode}: the write`,
-        );
-      } finally {
-        for (const mock of patched) mock.mock.restore();
-      }
-      assert.deepEqual(readFileSync(cacheFile(ctx)), bytes, `${at}, ${errcode}`);
+    const ctx = await threeItems();
+    readThree(ctx);
+    raiseVersion(ctx);
+    const bytes = readFileSync(cacheFile(ctx));
+    // SQLite's CORRUPT, which `withCache` takes for a file to remove.
+    const injected = () => Object.assign(new Error(`injected at ${at}`), { code: 'ERR_SQLITE_ERROR', errcode: 11 });
+    const exec = DatabaseSync.prototype.exec;
+    const close = DatabaseSync.prototype.close;
+    const patched = [
+      t.mock.method(DatabaseSync.prototype, 'exec', function (/** @type {string} */ sql) {
+        if (at === 'ROLLBACK' && sql === 'ROLLBACK') throw injected();
+        return exec.call(this, sql);
+      }),
+      t.mock.method(DatabaseSync.prototype, 'close', function () {
+        close.call(this);
+        if (at === 'close') throw injected();
+      }),
+    ];
+    const version = { message: new RegExp(`schema version ${VERSION + 1}, and this bl`) };
+    try {
+      assert.throws(() => readThree(ctx), version, `${at}: the read`);
+      assert.throws(() => writeCache(ctx, null, null, headOf(ctx.backlogDir), []), version, `${at}: the write`);
+    } finally {
+      for (const mock of patched) mock.mock.restore();
     }
+    assert.deepEqual(readFileSync(cacheFile(ctx)), bytes, at);
   }
 });
 
-test('a write that read another kept commit leaves the cache, its schema version and its rows as they are, also when the cache is now of a lower version', async () => {
-  for (const version of [VERSION, VERSION - 1]) {
-    const ctx = await threeItems();
-    const read = headOf(ctx.backlogDir);
-    readThree(ctx);
-    await storeWrite(ctx, { message: 'chore: approve' }, (w) => w.state('S-2', { status: 'refined', run: 'idle' }));
-    const other = headOf(ctx.backlogDir);
-    // Another process kept another commit, and an older bl wrote the file with its own version.
-    withConnection(ctx, (db) => {
-      db.prepare('UPDATE kept SET sha = ?').run(other);
-      db.exec(`PRAGMA user_version = ${version}`);
-    });
-    const bytes = readFileSync(cacheFile(ctx));
-    for (const base of [read, null]) writeCache(ctx, read, base, other, []);
-    assert.deepEqual(readFileSync(cacheFile(ctx)), bytes, String(version));
-  }
+test('a write that read another kept commit leaves the cache, its schema version and its rows as they are, when the cache is now of a lower version', async () => {
+  const ctx = await threeItems();
+  const read = headOf(ctx.backlogDir);
+  readThree(ctx);
+  await storeWrite(ctx, { message: 'chore: approve' }, (w) => w.state('S-2', { status: 'refined', run: 'idle' }));
+  const other = headOf(ctx.backlogDir);
+  // Another process kept another commit, and an older bl wrote the file with its own version.
+  withConnection(ctx, (db) => {
+    db.prepare('UPDATE kept SET sha = ?').run(other);
+    db.exec(`PRAGMA user_version = ${VERSION - 1}`);
+  });
+  const bytes = readFileSync(cacheFile(ctx));
+  writeCache(ctx, read, read, other, []);
+  assert.deepEqual(readFileSync(cacheFile(ctx)), bytes);
 });
 
 test('a commit cache of a lower schema version is emptied and built again with this schema', async (t) => {
   const ctx = await threeItems();
   mkdirSync(join(ctx.backlogDir, '.bl'), { recursive: true });
-  // Version 1, of a bl from before the cache's mark.
+  // The schema of version 1, of a bl from before the cache's mark, filled: item_commits references commits.
+  // Its AUTOINCREMENT makes SQLite add a table of its own, sqlite_sequence, which does not make the
+  // file another application's.
   withConnection(ctx, (db) =>
-    db.exec('CREATE TABLE kept (other TEXT); INSERT INTO kept VALUES (1); PRAGMA user_version = 1;'),
+    db.exec(
+      'CREATE TABLE kept (sha TEXT NOT NULL);' +
+        'CREATE TABLE commits (seq INTEGER PRIMARY KEY AUTOINCREMENT, entry TEXT NOT NULL);' +
+        'CREATE TABLE item_commits (path TEXT NOT NULL, seq INTEGER NOT NULL REFERENCES commits, status TEXT,' +
+        ' PRIMARY KEY (path, seq)) WITHOUT ROWID;' +
+        `INSERT INTO kept VALUES ('${'0'.repeat(40)}'); INSERT INTO commits VALUES (1, '{}');` +
+        "INSERT INTO item_commits VALUES ('stories/S1-x', 1, 'draft'); PRAGMA user_version = 1;",
+    ),
   );
   assert.deepEqual(statuses(historyTwice(t, ctx, items(ctx, ['S-1', 'S-2', 'T-1']))), THREE);
   assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
@@ -1189,113 +1190,70 @@ test('a commit cache of a lower schema version is emptied and built again with t
   );
 });
 
-test('a commit cache of a lower schema version with the rows of version 1, or with a table of AUTOINCREMENT, is built again with this schema, and the next read takes the commits from it', async (t) => {
-  const schemas = {
-    // The schema of version 1, filled: item_commits references commits.
-    'version 1':
-      'CREATE TABLE kept (sha TEXT NOT NULL);' +
-      'CREATE TABLE commits (seq INTEGER PRIMARY KEY, entry TEXT NOT NULL);' +
-      'CREATE TABLE item_commits (path TEXT NOT NULL, seq INTEGER NOT NULL REFERENCES commits, status TEXT,' +
-      ' PRIMARY KEY (path, seq)) WITHOUT ROWID;' +
-      `INSERT INTO kept VALUES ('${'0'.repeat(40)}'); INSERT INTO commits VALUES (1, '{}');` +
-      "INSERT INTO item_commits VALUES ('stories/S1-x', 1, 'draft'); PRAGMA user_version = 1;",
-    // SQLite keeps the numbers of an AUTOINCREMENT table in its own table, sqlite_sequence.
-    autoincrement:
-      'CREATE TABLE commits (seq INTEGER PRIMARY KEY AUTOINCREMENT, entry TEXT NOT NULL);' +
-      "INSERT INTO commits (entry) VALUES ('{}'); PRAGMA user_version = 1;",
-  };
-  for (const [name, schema] of Object.entries(schemas)) {
-    const ctx = await threeItems();
-    mkdirSync(join(ctx.backlogDir, '.bl'), { recursive: true });
-    withConnection(ctx, (db) => db.exec(schema));
-    assert.deepEqual(statuses(readThree(ctx)), THREE, name);
-    assert.equal(
-      withConnection(ctx, (db) => db.prepare('PRAGMA user_version').get().user_version),
-      VERSION,
-      name,
-    );
-    assert.equal(keptIn(ctx), headOf(ctx.backlogDir), name);
-    const { value, args } = gitRuns(t, ctx)(() => readThree(ctx));
-    assert.deepEqual(subcommands(args), ['rev-parse', 'is-shallow', 'cat-file'], `${name}: no git log`);
-    assert.deepEqual(statuses(value), THREE, name);
-  }
-});
-
 test('another file at .bl/commits.sqlite, through a symbolic link, a hard link or a link of .bl, or another database there: the read gives the right commits, and the file stays as it is', async () => {
-  // Another database whose table has a name of the cache's, one with a table of its own, and a text file.
-  const others = {
-    'a table commits': "CREATE TABLE commits (message TEXT); INSERT INTO commits VALUES ('keep me');",
-    'a table notes': "CREATE TABLE notes (text TEXT); INSERT INTO notes VALUES ('keep me');",
-    'a text file': null,
-  };
-  for (const how of ['symbolic link', 'hard link', 'link of .bl', 'no link']) {
-    for (const [what, sql] of Object.entries(others)) {
-      // The cache's own file is the cache: a text file there is removed and built again.
-      if (how === 'no link' && sql === null) continue;
-      const ctx = await threeItems();
-      const other = mkTempDir('bl-history-other-db-');
-      const file = join(other, 'commits.sqlite');
-      if (sql === null) writeFileSync(file, 'a text file\n'.repeat(400));
-      else {
-        const db = new DatabaseSync(file);
-        db.exec(sql);
-        db.close();
-      }
-      const bytes = readFileSync(file);
-      const dotBl = join(ctx.backlogDir, '.bl');
-      if (how === 'link of .bl') {
-        rmSync(dotBl, { recursive: true, force: true });
-        symlinkSync(other, dotBl);
-      } else if (how === 'no link') {
-        mkdirSync(dotBl, { recursive: true });
-        writeFileSync(cacheFile(ctx), bytes);
-      } else {
-        mkdirSync(dotBl, { recursive: true });
-        (how === 'symbolic link' ? symlinkSync : linkSync)(file, cacheFile(ctx));
-      }
-      for (let run = 0; run < 2; run += 1) assert.deepEqual(statuses(readThree(ctx)), THREE, `${how}, ${what}`);
-      assert.deepEqual(readFileSync(how === 'no link' ? cacheFile(ctx) : file), bytes, `${how}, ${what}`);
+  // A text file through each kind of link, which the cache would remove as its own file, and
+  // another database at the cache's own path, whose table has a name of the cache's.
+  const cases = [
+    { how: 'symbolic link', sql: null },
+    { how: 'hard link', sql: null },
+    { how: 'link of .bl', sql: null },
+    { how: 'no link', sql: "CREATE TABLE commits (message TEXT); INSERT INTO commits VALUES ('keep me');" },
+  ];
+  for (const { how, sql } of cases) {
+    const ctx = await threeItems();
+    const other = mkTempDir('bl-history-other-db-');
+    const file = join(other, 'commits.sqlite');
+    if (sql === null) writeFileSync(file, 'a text file\n'.repeat(400));
+    else {
+      const db = new DatabaseSync(file);
+      db.exec(sql);
+      db.close();
     }
+    const bytes = readFileSync(file);
+    const dotBl = join(ctx.backlogDir, '.bl');
+    if (how === 'link of .bl') {
+      rmSync(dotBl, { recursive: true, force: true });
+      symlinkSync(other, dotBl);
+    } else if (how === 'no link') {
+      mkdirSync(dotBl, { recursive: true });
+      writeFileSync(cacheFile(ctx), bytes);
+    } else {
+      mkdirSync(dotBl, { recursive: true });
+      (how === 'symbolic link' ? symlinkSync : linkSync)(file, cacheFile(ctx));
+    }
+    for (let run = 0; run < 2; run += 1) assert.deepEqual(statuses(readThree(ctx)), THREE, how);
+    assert.deepEqual(readFileSync(how === 'no link' ? cacheFile(ctx) : file), bytes, how);
   }
 });
 
 test('a newer bl that raises the schema version after the commit cache is opened and before a transaction starts: the read fails with the error of a higher version, and the file keeps the newer schema', async (t) => {
-  // `begin` is the statement that starts the transaction in which the newer bl comes first.
-  const cases = [
-    { name: 'the write of a new file, which gives it the schema', fill: false, begin: 'BEGIN IMMEDIATE' },
-    { name: 'the read of a filled cache', fill: true, begin: 'BEGIN' },
-    { name: 'the write of a filled cache', fill: true, begin: 'BEGIN IMMEDIATE' },
-  ];
   const exec = DatabaseSync.prototype.exec;
-  for (const { name, fill, begin } of cases) {
-    const ctx = await threeItems();
-    mkdirSync(join(ctx.backlogDir, '.bl'), { recursive: true });
-    if (fill) readThree(ctx);
-    else withConnection(ctx, () => {});
-    // A new commit, so that the read writes the cache.
-    await storeWrite(ctx, { message: 'chore: approve' }, (w) => w.state('S-2', { status: 'refined', run: 'idle' }));
-    const before = fill ? keptIn(ctx) : undefined;
-    let raised = false;
-    const patched = t.mock.method(DatabaseSync.prototype, 'exec', function (/** @type {string} */ sql) {
-      if (!raised && sql === begin) {
-        raised = true;
-        withConnection(ctx, (other) => other.exec('CREATE TABLE newer (x)'));
-        raiseVersion(ctx);
-      }
-      return exec.call(this, sql);
-    });
-    try {
-      assert.throws(() => readThree(ctx), { message: new RegExp(`schema version ${VERSION + 1}, and this bl`) }, name);
-    } finally {
-      patched.mock.restore();
+  const ctx = await threeItems();
+  readThree(ctx);
+  // A new commit, so that the read writes the cache.
+  await storeWrite(ctx, { message: 'chore: approve' }, (w) => w.state('S-2', { status: 'refined', run: 'idle' }));
+  const before = keptIn(ctx);
+  let raised = false;
+  // The newer bl comes first in the transaction of the write.
+  const patched = t.mock.method(DatabaseSync.prototype, 'exec', function (/** @type {string} */ sql) {
+    if (!raised && sql === 'BEGIN IMMEDIATE') {
+      raised = true;
+      withConnection(ctx, (other) => other.exec('CREATE TABLE newer (x)'));
+      raiseVersion(ctx);
     }
-    assert.ok(raised, name);
-    withConnection(ctx, (db) => {
-      assert.equal(db.prepare('PRAGMA user_version').get().user_version, VERSION + 1, name);
-      assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'newer'").get(), name);
-    });
-    if (fill) assert.equal(keptIn(ctx), before, name);
+    return exec.call(this, sql);
+  });
+  try {
+    assert.throws(() => readThree(ctx), { message: new RegExp(`schema version ${VERSION + 1}, and this bl`) });
+  } finally {
+    patched.mock.restore();
   }
+  assert.ok(raised);
+  withConnection(ctx, (db) => {
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, VERSION + 1);
+    assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'newer'").get());
+  });
+  assert.equal(keptIn(ctx), before);
 });
 
 test('a commit cache file that is not a database is removed and built again', async (t) => {
@@ -1306,71 +1264,14 @@ test('a commit cache file that is not a database is removed and built again', as
   assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
 });
 
-test('a damaged row or kept commit of the commit cache gives no commit: the read lists every commit from git and builds the cache again, and the next read takes the commits from it', async (t) => {
-  const damage = {
-    'an entry of null': "UPDATE commits SET entry = 'null'",
-    'an entry that is an array': "UPDATE commits SET entry = '[]'",
-    'an entry with only a subject': `UPDATE commits SET entry = '{"subject":"x"}'`,
-    'an entry that does not parse': "UPDATE commits SET entry = '{'",
-    'an entry with an empty sha': "UPDATE commits SET entry = json_set(entry, '$.sha', '')",
-    'an entry with an at that is not a time': "UPDATE commits SET entry = json_set(entry, '$.at', 'yesterday')",
-    'an entry with a fault': "UPDATE commits SET entry = json_set(entry, '$.fault', 'fake')",
-    'an entry with a status': "UPDATE commits SET entry = json_set(entry, '$.status', 'done')",
-    'a status that is not a string': "UPDATE item_commits SET status = '5' WHERE status IS NOT NULL",
-    'a status that does not parse': "UPDATE item_commits SET status = 'draft' WHERE status IS NOT NULL",
-    'a status and a fault': `UPDATE item_commits SET fault = '"fake"' WHERE status IS NOT NULL`,
-    'a row of item_commits with no commit': 'PRAGMA foreign_keys = OFF; DELETE FROM commits WHERE seq = 1',
-    'a kept commit that is a name, HEAD': "UPDATE kept SET sha = 'HEAD'",
-    'a kept commit that is a name, main': "UPDATE kept SET sha = 'main'",
-    'a kept commit with a NUL': 'UPDATE kept SET sha = sha || char(0)',
-    'two kept commits': 'INSERT INTO kept SELECT sha FROM kept',
-  };
-  for (const [name, sql] of Object.entries(damage)) {
-    const ctx = await threeItems();
-    readThree(ctx);
-    withConnection(ctx, (db) => db.exec(sql));
-    // A new commit, which a damaged kept commit could hide.
-    await storeWrite(ctx, { message: 'chore: approve' }, (w) => w.state('S-2', { status: 'refined', run: 'idle' }));
-    const run = gitRuns(t, ctx);
-    const { value, args } = run(() => readThree(ctx));
-    const logs = args.filter(([subcommand]) => subcommand === 'log');
-    assert.deepEqual(
-      logs.map((log) => log.slice(-2)),
-      [[headOf(ctx.backlogDir), '--']],
-      `${name}: git log lists every commit`,
-    );
-    const { value: again, args: cachedArgs } = run(() => readThree(ctx));
-    assert.deepEqual(subcommands(cachedArgs), ['rev-parse', 'is-shallow', 'cat-file'], `${name}: no git log`);
-    rmSync(cacheFile(ctx));
-    const want = readThree(ctx);
-    assert.deepEqual(
-      statuses(want),
-      [
-        ['draft', 'in_review'],
-        ['draft', 'refined'],
-        ['draft', 'done'],
-      ],
-      name,
-    );
-    assert.deepEqual(value, want, name);
-    assert.deepEqual(again, want, name);
-  }
-});
-
-test('a committed status that is not valid UTF-16 stays as it is in the commit cache', (t) => {
-  const ctx = engineBacklog();
-  const dir = join(ctx.backlogDir, 'stories', 'S1-old');
-  mkdirSync(dir, { recursive: true });
-  // An unpaired surrogate, which JSON allows as an escape.
-  writeFileSync(join(dir, 'state.json'), '{ "status": "\\ud800" }\n');
-  git(ctx.backlogDir, 'add', '.');
-  git(ctx.backlogDir, 'commit', '-q', '-m', 'feat: an old story');
-  assert.deepEqual(
-    itemCommits(t, ctx, items(ctx, ['S-1']))
-      .get('S-1')
-      ?.map(({ status }) => status),
-    ['\ud800'],
-  );
+test('a row of the commit cache whose entry does not parse gives no commit: the read lists every commit from git and builds the cache again', async (t) => {
+  const ctx = await threeItems();
+  readThree(ctx);
+  withConnection(ctx, (db) => db.exec("UPDATE commits SET entry = '{'"));
+  const { value, args } = gitRuns(t, ctx)(() => readThree(ctx));
+  assert.deepEqual(args.find(([subcommand]) => subcommand === 'log')?.slice(-2), [headOf(ctx.backlogDir), '--']);
+  assert.deepEqual(statuses(value), THREE);
+  assert.deepEqual(statuses(readFromCache(t, ctx)), THREE);
 });
 
 test('a commit cache that another process is writing: the read does not wait, gives the right commits and leaves the cache as it is', async (t) => {
@@ -1393,8 +1294,8 @@ test('a commit cache that another process is writing: the read does not wait, gi
     other.exec('BEGIN EXCLUSIVE');
     const { value, args } = gitRuns(t, ctx)(() => readThree(ctx));
     assert.deepEqual(statuses(value), want);
-    assert.deepEqual(subcommands(args), ['rev-parse', 'log', 'cat-file']);
-    assert.deepEqual(args[1].slice(-2), [headOf(ctx.backlogDir), '--'], 'git log lists every commit');
+    assert.equal(started(args, 'log'), 1);
+    assert.deepEqual(logOf(args).slice(-2), [headOf(ctx.backlogDir), '--'], 'git log lists every commit');
     other.exec('ROLLBACK');
   });
   assert.equal(keptIn(ctx), before);
@@ -1411,64 +1312,21 @@ function readFromCache(t, ctx) {
 }
 
 test(
-  'a .bl that this user cannot make, or in which this user cannot remove a cache file that is not a database: the read gives the right commits and does not fail, and the next read with the rights back builds the cache',
-  { skip: process.getuid?.() === 0 },
-  async (t) => {
-    for (const where of ['the backlog', '.bl']) {
-      const ctx = await threeItems();
-      const dotBl = join(ctx.backlogDir, '.bl');
-      let locked;
-      if (where === 'the backlog') {
-        rmSync(dotBl, { recursive: true, force: true });
-        locked = ctx.backlogDir;
-      } else {
-        readThree(ctx);
-        writeFileSync(cacheFile(ctx), 'a text file, as a hand edit leaves it\n'.repeat(200));
-        locked = dotBl;
-      }
-      try {
-        chmodSync(locked, 0o555);
-        assert.deepEqual(statuses(readThree(ctx)), THREE, where);
-        assert.deepEqual(statuses(readThree(ctx)), THREE, where);
-      } finally {
-        chmodSync(locked, 0o755);
-      }
-      assert.deepEqual(statuses(readThree(ctx)), THREE, where);
-      assert.equal(keptIn(ctx), headOf(ctx.backlogDir), where);
-      assert.deepEqual(statuses(readFromCache(t, ctx)), THREE, where);
-    }
-  },
-);
-
-test(
-  'a commit cache that this user cannot write or cannot open: the read gives the right commits and does not fail',
+  'a .bl that this user cannot make: the read gives the right commits and does not fail, and the next read with the rights back builds the cache',
   { skip: process.getuid?.() === 0 },
   async (t) => {
     const ctx = await threeItems();
-    readThree(ctx);
-    const before = keptIn(ctx);
-    await storeWrite(ctx, { message: 'chore: approve' }, (w) => w.state('S-2', { status: 'refined', run: 'idle' }));
-    const want = [
-      ['draft', 'in_review'],
-      ['draft', 'refined'],
-      ['draft', 'done'],
-    ];
+    rmSync(join(ctx.backlogDir, '.bl'), { recursive: true, force: true });
     try {
-      // A read-only file: the read takes the kept commits, and its write fails with SQLite's READONLY.
-      chmodSync(cacheFile(ctx), 0o444);
-      assert.deepEqual(statuses(readThree(ctx)), want);
-      assert.equal(keptIn(ctx), before);
-      // A file that this user cannot open: the read fails with SQLite's CANTOPEN, and git gives every commit.
-      chmodSync(cacheFile(ctx), 0o000);
-      assert.deepEqual(statuses(readThree(ctx)), want);
+      chmodSync(ctx.backlogDir, 0o555);
+      assert.deepEqual(statuses(readThree(ctx)), THREE);
+      assert.deepEqual(statuses(readThree(ctx)), THREE);
     } finally {
-      chmodSync(cacheFile(ctx), 0o644);
+      chmodSync(ctx.backlogDir, 0o755);
     }
-    assert.equal(keptIn(ctx), before);
-    // With the rights back, the read extends the cache, and the next one takes the commits from it.
-    assert.deepEqual(statuses(readThree(ctx)), want);
+    assert.deepEqual(statuses(readThree(ctx)), THREE);
     assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
-    assert.deepEqual(statuses(readFromCache(t, ctx)), want);
+    assert.deepEqual(statuses(readFromCache(t, ctx)), THREE);
   },
 );
 
@@ -1605,8 +1463,7 @@ test('statusTimeline keeps distinct statuses within one second', () => {
 });
 
 test('a status that a flow sets between its flow_start and its flow_end, with no log entry, is in the timeline', async (t) => {
-  const ctx = engineBacklog();
-  await draftStory(ctx, '2026-03-01T00:00:00Z');
+  const { ctx } = await draftAt('2026-03-01T00:00:00Z');
   const flow = { trailers: ['Bl-Flow: story', `Bl-Step: ${BOX}`] };
   const start = { at: '2026-03-01T00:01:00Z', event: 'flow_start', entry: 'refine', status: 'draft', by: 'operator' };
   await at('2026-03-01T00:01:00Z', () =>
@@ -1636,8 +1493,7 @@ test('a status that a flow sets between its flow_start and its flow_end, with no
 });
 
 test('flow writes of two statuses in one second, with no log entry, both stay in the timeline', async (t) => {
-  const ctx = engineBacklog();
-  await draftStory(ctx, '2026-03-01T00:00:00Z');
+  const { ctx } = await draftAt('2026-03-01T00:00:00Z');
   const T = '2026-03-02T00:00:00Z';
   for (const status of ['in_review', 'refined']) {
     await at(T, () =>

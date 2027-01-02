@@ -1,13 +1,17 @@
 // The mock of the `watch` op: a story held at a step gate after a box with a command and a
-// message in the command history, watched from the run's start. The lock is released after a
-// second, so the watch gives every record of the run, `held` and the end record.
+// message in the command history, watched from the run's start. The lock is released at the
+// first record: the watch gives every record of its first read, `held`, and at its next poll the
+// end record. A watch that gives no first record would wait for the lock for ever, so the lock
+// also goes `LIMIT_MS` after the import, which the op's own test makes just before its run: the
+// watch then ends, and the check fails on its kinds.
 import { appendFileSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import { itemLockPath } from '../../lib/lock.js';
-import { createItems, engineBacklog } from '../helpers/engine-backlog.js';
+import { createItems } from '../helpers/engine-backlog.js';
+import { defaultBacklog } from './default-backlog.js';
 import { holdLock } from '../helpers/hold-lock.js';
 
-const ctx = engineBacklog();
+const ctx = defaultBacklog();
 const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'gated before: merge' } }]);
 const at = '2026-12-16T10:00:00.000Z';
 // The run of the lock holder: the newest record of the item names it.
@@ -26,7 +30,12 @@ const dir = join(ctx.backlogDir, '.bl', 'history');
 mkdirSync(dir, { recursive: true });
 appendFileSync(join(dir, '2026-12-16.jsonl'), records.map((r) => `${JSON.stringify(r)}\n`).join(''));
 const lock = holdLock(itemLockPath(ctx.backlogDir, id));
-setTimeout(() => lock.release(), 1000);
+const LIMIT_MS = 10_000;
+const limit = setTimeout(lock.release, LIMIT_MS);
+const release = () => {
+  clearTimeout(limit);
+  lock.release();
+};
 
 const kinds = ['box_start', 'command_start', 'message', 'command_end', 'box_end', 'held', 'end'];
-export default { argv: [id, '--from-start'], ctx, kinds };
+export default { argv: [id, '--from-start'], ctx, kinds, onRecord: release };

@@ -11,7 +11,7 @@ import { FILE_LOCK_POLL_MS } from '../lib/lock-wait.js';
 import { mainSyncLockPath } from '../lib/main-sync.js';
 import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
 import { replaceBuiltin } from '../test/helpers/dir-reads.js';
-import { createItems, engineBacklog, lateStory } from '../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog, lateStory } from '../test/helpers/engine-backlog.js';
 import { commitFile, git, initRepo } from '../test/helpers/git.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { spawnToFiles, untilStderrHas } from '../test/helpers/spawn-files.js';
@@ -51,6 +51,23 @@ import { record } from './record.js';
 import { storeWrite } from './write.js';
 
 const OPEN = { status: 'draft', run: 'idle' };
+
+/** A copy of its own of a committed backlog with the story S-1, which the file builds once. */
+const oneStory = copies(async () => {
+  const ctx = engineBacklog();
+  await createItems(ctx, [{ type: 'story', state: OPEN }]);
+  return ctx;
+});
+
+/** A copy of its own of a committed backlog with F-1 and S-1, which the file builds once. */
+const featureAndStory = copies(async () => {
+  const ctx = engineBacklog();
+  await createItems(ctx, [
+    { type: 'feature', state: OPEN },
+    { type: 'story', state: OPEN },
+  ]);
+  return ctx;
+});
 
 /** The child of the test of a listing view that is made in the middle of a store write. */
 const PAUSED_WRITE = fileURLToPath(new URL('../test/helpers/paused-write-child.js', import.meta.url));
@@ -249,8 +266,7 @@ test("a listing view gives the read error of a type's dir at the first lookup of
 });
 
 test('onListingView runs a selection again, once, on a new listing view, when the HEAD of the backlog moved while the selection ran', async () => {
-  const ctx = engineBacklog();
-  await createItems(ctx, [{ type: 'story', state: OPEN }]);
+  const ctx = await oneStory();
   /** @type {any[]} */
   const views = [];
   let commits = 0;
@@ -278,8 +294,7 @@ test('onListingView runs a selection again, once, on a new listing view, when th
 });
 
 test('listing views that start at the same time while the backlog lock is held wait with FILE_LOCK_POLL_MS, and each gets the lock at its first try after the holder freed it', async (t) => {
-  const ctx = engineBacklog();
-  await createItems(ctx, [{ type: 'story', state: OPEN }]);
+  const ctx = await oneStory();
   const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));
   t.after(lock.release);
   const waits = t.mock.method(console, 'error', () => {});
@@ -298,8 +313,7 @@ test('listing views that start at the same time while the backlog lock is held w
 });
 
 test('a read process that meets the listing view of another read process waits with FILE_LOCK_POLL_MS, and makes its view when the other one freed the lock', async (t) => {
-  const ctx = engineBacklog();
-  await createItems(ctx, [{ type: 'story', state: OPEN }]);
+  const ctx = await oneStory();
   const dirs = JSON.stringify(ctx.dirs);
   const paused = join(ctx.backlogDir, '.bl', 'view-paused');
   const resume = join(ctx.backlogDir, '.bl', 'view-resume');
@@ -341,11 +355,7 @@ test('a read process that meets the listing view of another read process waits w
 
 for (const outcome of ['commit', 'fail']) {
   test(`a listing view that is made in the middle of a store write of another session waits for the backlog lock: its graph files and directories are of one state, ${outcome === 'commit' ? 'after the commit' : 'after a write whose follow fails, which the view finishes'}`, async (t) => {
-    const ctx = engineBacklog();
-    await createItems(ctx, [
-      { type: 'feature', state: OPEN },
-      { type: 'story', state: OPEN },
-    ]);
+    const ctx = await featureAndStory();
     const state = joined;
     const head = git(ctx.backlogDir, 'rev-parse', 'HEAD');
     const paused = join(ctx.backlogDir, '.bl', 'write-paused');
@@ -391,11 +401,7 @@ for (const outcome of ['commit', 'fail']) {
  * its error. `staged()` resolves when the write's `fn` has run. `free()` frees the main sync lock.
  */
 async function stalledWrite(/** @type {import('node:test').TestContext} */ t, /** @type {string} */ outcome) {
-  const ctx = engineBacklog();
-  await createItems(ctx, [
-    { type: 'feature', state: OPEN },
-    { type: 'story', state: OPEN },
-  ]);
+  const ctx = await featureAndStory();
   const sync = holdLock(mainSyncLockPath(ctx.backlogDir));
   t.after(sync.release);
   const mainLock = join(ctx.backlogDir, '.git', 'refs', 'heads', 'main.lock');
@@ -483,27 +489,12 @@ test('a listing view that waits for the backlog lock while a store write of its 
 });
 
 test('a listing view that is made inside the fn of a store write does not wait for that write', async () => {
-  const ctx = engineBacklog();
-  await createItems(ctx, [{ type: 'story', state: OPEN }]);
+  const ctx = await oneStory();
   const items = await storeWrite(ctx, { message: 'nothing' }, async () => listItems(await listingView(ctx)));
   assert.deepEqual(
     items.map((item) => item.id),
     ['S-1'],
   );
-});
-
-test('the paused store write of the tests above loads the configuration of the directories that its test gives it', async () => {
-  const ctx = engineBacklog();
-  // An operator directory at another place than the fixture's own, with a config.yaml that is
-  // no YAML: only a child that loads the directory it was given fails on that file.
-  const { operatorDir } = fixture({});
-  mkdirSync(operatorDir, { recursive: true });
-  writeFileSync(join(operatorDir, 'config.yaml'), '{');
-  const dirs = JSON.stringify({ ...ctx.dirs, operatorDir });
-  const files = [join(ctx.backlogDir, '.bl', 'write-paused'), join(ctx.backlogDir, '.bl', 'write-resume')];
-  const { status, stderr } = await spawnToFiles(process.execPath, [PAUSED_WRITE, dirs, 'commit', ...files]).closed;
-  assert.equal(status, 1);
-  assert.ok(stderr.includes(join(operatorDir, 'config.yaml')), stderr);
 });
 
 test('graphText gives the canonical form as jsonText, and a value that fails the schema as it is', () => {

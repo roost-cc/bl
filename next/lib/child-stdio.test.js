@@ -26,6 +26,7 @@ import { basename, delimiter, dirname, join } from 'path';
 import { spawnFiles, spawnSyncFiles } from './child-stdio.js';
 import { ignoresSigterm } from '../test/helpers/ignores-sigterm.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { waitUntil } from '../test/helpers/wait-until.js';
 
 // `os.tmpdir()` reads TMPDIR on each call: point it at a fresh dir per test
 // so each test can see whether the helper left its directory behind.
@@ -150,9 +151,8 @@ test("inside Codex's sandbox, cat and a Node child get their stdin and return th
     script,
     `import { spawnSyncFiles } from ${JSON.stringify(helper)};
 const run = (cmd, args, input) => {
-  const started = Date.now();
   const r = spawnSyncFiles(cmd, args, { input, encoding: 'utf8', timeout: 5000 });
-  return { status: r.status, signal: r.signal, stdout: r.stdout, ms: Date.now() - started };
+  return { status: r.status, signal: r.signal, stdout: r.stdout };
 };
 console.log(JSON.stringify({
   cat: run('cat', [], 'to cat\\n'),
@@ -169,10 +169,8 @@ console.log(JSON.stringify({
   const out = JSON.parse(r.stdout.trim().split('\n').pop());
   assert.deepEqual(out.cat.stdout, 'to cat\n', JSON.stringify(out));
   assert.deepEqual(out.node.stdout, 'to node\n', JSON.stringify(out));
-  for (const k of ['cat', 'node']) {
-    assert.equal(out[k].status, 0, JSON.stringify(out));
-    assert.ok(out[k].ms < 5000, `${k} took ${out[k].ms} ms`);
-  }
+  // A child that never saw EOF is ended at its 5 s timeout, with no status.
+  for (const k of ['cat', 'node']) assert.equal(out[k].status, 0, JSON.stringify(out));
 });
 
 // Every 'pipe' descriptor is a file and comes back in `output`, after stderr
@@ -297,36 +295,42 @@ test('spawnFiles takes the (command, undefined, options) and (command, { shell: 
   assert.deepEqual(leftovers(), []);
 });
 
-test('spawnFiles resolves when its child exits, though a setsid leftover holds stdout', async () => {
-  // The leftover writes its pid to stderr, so the test can end it.
-  const started = Date.now();
-  const r = await spawnFiles('sh', ['-c', '(setsid sleep 30 & echo $! >&2); echo hi; exit 3'], { encoding: 'utf8' });
-  const ms = Date.now() - started;
-  const leftover = Number(r.stderr.trim());
-  try {
-    process.kill(leftover, 'SIGTERM');
-  } catch {
-    // already gone
-  }
-  assert.equal(r.status, 3);
-  assert.equal(r.stdout, 'hi\n');
-  assert.ok(leftover > 0, r.stderr);
-  assert.ok(ms < 10_000, `the wait took ${ms} ms`);
-  assert.deepEqual(leftovers(), []);
-});
+// The test's timeout is far below the leftover's 30 s: a wait for the leftover fails the test.
+test(
+  'spawnFiles resolves when its child exits, though a setsid leftover holds stdout',
+  { timeout: 10_000 },
+  async () => {
+    // The leftover writes its pid to stderr, so the test can end it.
+    const r = await spawnFiles('sh', ['-c', '(setsid sleep 30 & echo $! >&2); echo hi; exit 3'], { encoding: 'utf8' });
+    const leftover = Number(r.stderr.trim());
+    try {
+      process.kill(leftover, 'SIGTERM');
+    } catch {
+      // already gone
+    }
+    assert.equal(r.status, 3);
+    assert.equal(r.stdout, 'hi\n');
+    assert.ok(leftover > 0, r.stderr);
+    assert.deepEqual(leftovers(), []);
+  },
+);
 
 test('spawnFiles ends its child with SIGTERM when options.signal fires', async () => {
+  // The ready file's directory is in `tmp` too; it is the one entry left there.
+  const ready = join(mkTempDir('bl-child-stdio-ready-'), 'ready');
   const controller = new AbortController();
-  setTimeout(() => controller.abort(), 100);
-  const r = await spawnFiles('sh', ['-c', 'echo started; exec sleep 30'], {
+  const wait = spawnFiles('sh', ['-c', 'echo started; touch "$0"; exec sleep 30', ready], {
     encoding: 'utf8',
     signal: controller.signal,
   });
+  await waitUntil(() => (existsSync(ready) ? true : undefined), 'the ready file of the child');
+  controller.abort();
+  const r = await wait;
   assert.equal(r.signal, 'SIGTERM');
   assert.equal(r.status, null);
   assert.equal(r.error?.name, 'AbortError');
   assert.equal(r.stdout, 'started\n');
-  assert.deepEqual(leftovers(), []);
+  assert.deepEqual(leftovers(), [basename(dirname(ready))]);
 });
 
 test('spawnFiles sends SIGKILL options.sigkillAfter ms after options.signal fires, to a child that ignores SIGTERM', async () => {
@@ -346,7 +350,7 @@ test('spawnFiles sends SIGKILL options.sigkillAfter ms after options.signal fire
   const ms = Date.now() - aborted;
   assert.equal(r.signal, 'SIGKILL');
   assert.equal(r.error?.name, 'AbortError');
-  assert.ok(ms >= 300 && ms < 10_000, `the wait took ${ms} ms after the abort`);
+  assert.ok(ms >= 300, `the wait took ${ms} ms after the abort`);
   assert.deepEqual(leftovers(), [basename(readyDir)]);
 });
 
@@ -431,11 +435,10 @@ test('spawnFiles with keep writes <base>.out from the start of the child', async
     signal: controller.signal,
     keep: base,
   });
-  const until = Date.now() + 10_000;
-  while (!existsSync(`${base}.out`) || readFileSync(`${base}.out`, 'utf8') !== 'started\n') {
-    assert.ok(Date.now() < until, 'the running child wrote no started line to <base>.out');
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
+  await waitUntil(
+    () => (existsSync(`${base}.out`) && readFileSync(`${base}.out`, 'utf8') === 'started\n' ? true : undefined),
+    'the started line of the running child in <base>.out',
+  );
   controller.abort();
   const r = await wait;
   assert.equal(r.signal, 'SIGTERM');

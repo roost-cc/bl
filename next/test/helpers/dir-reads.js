@@ -13,6 +13,7 @@ import { holds } from '../../lib/kernel-lock.js';
 import { LOCK_FILE } from '../../lib/lock.js';
 import { graphs } from '../../store/graphs.js';
 import { itemTypes, typeDir } from '../../store/items.js';
+import { waitUntil } from './wait-until.js';
 
 /**
  * Each test that replaced a built-in's method → the steps that put the methods back, in the order
@@ -118,6 +119,28 @@ export const graphPaths = (ctx) =>
 export const graphFileReads = (t, ctx) => pathReads(t, ctx, 'readFileSync', graphPaths(ctx));
 
 /**
+ * Count each `readFileSync` call on `file` until the test `t` ends: for example the polls of a
+ * loop that reads the file once in each poll.
+ * @param {import('node:test').TestContext} t
+ * @param {string} file  an absolute path
+ * @returns {{ after: (n: number) => Promise<true> }}  `after(n)` waits (`waitUntil`) until `file`
+ *   was read `n` more times than at the call
+ */
+export function fileReads(t, file) {
+  let count = 0;
+  replaceBuiltin(t, fs, 'readFileSync', (original, path, ...rest) => {
+    if (String(path) === file) count += 1;
+    return original(path, ...rest);
+  });
+  return {
+    after: (n) => {
+      const target = count + n;
+      return waitUntil(() => (count >= target ? true : undefined), `${n} more reads of ${file}`);
+    },
+  };
+}
+
+/**
  * Run `action` once, after the first `readFileSync` call on `file` returned its value and before
  * the caller gets it, until the test `t` ends. The read over many items is synchronous, so a test
  * has no other place between two of its reads.
@@ -170,30 +193,18 @@ export function gitChildren(t, ctx) {
 }
 
 /**
- * The git children of one run of a report that reads the git history from a commit view
- * (`bl timing`, `bl burnup`), as `gitChildren` gives them: the commit view's (`git rev-parse` of
- * `HEAD` under the backlog lock, `git ls-tree`, and `git cat-file` at the first read of a text),
- * the `git rev-parse` of `historyMayChange`, the history reader's `git log`, which depends on the
- * commit cache (`empty`: every commit; `behind`: the commits after the kept one, which
- * `git merge-base` finds in the history of `HEAD`; `held`: none), and its `git cat-file`.
- * @param {'empty' | 'behind' | 'held'} cache
- * @returns {Array<[string, boolean]>}
+ * What the callers of a report that reads the git history from a commit view (`bl timing`,
+ * `bl burnup`) depend on in its git children, as `gitChildren` gives them: the children started
+ * with the backlog lock held (the commit view's `git rev-parse` of `HEAD` only), the count of each
+ * subcommand (the history reader's `git log` runs once, or not at all when the commit cache holds
+ * `HEAD`), and the count of all children, which does not grow with the number of items. The order
+ * of the children has no caller.
+ * @param {Array<[string, boolean]>} children
+ * @returns {{ locked: Array<[string, boolean]>, count: Record<string, number>, total: number }}
  */
-export function reportChildren(cache) {
-  const log = {
-    empty: [['log', false]],
-    behind: [
-      ['merge-base', false],
-      ['log', false],
-    ],
-    held: [],
-  }[cache];
-  return [
-    ['rev-parse', true],
-    ['ls-tree', false],
-    ['cat-file', false],
-    ['rev-parse', false],
-    .../** @type {Array<[string, boolean]>} */ (log),
-    ['cat-file', false],
-  ];
+export function reportChildren(children) {
+  /** @type {Record<string, number>} */
+  const count = {};
+  for (const [subcommand] of children) count[subcommand] = (count[subcommand] ?? 0) + 1;
+  return { locked: children.filter(([, locked]) => locked), count, total: children.length };
 }

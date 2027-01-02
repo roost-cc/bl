@@ -7,7 +7,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { createItems, engineBacklog, setGraph, WITH_RANK, withItemDefinition } from '../test/helpers/engine-backlog.js';
+import {
+  copies,
+  createItems,
+  engineBacklog,
+  setGraph,
+  WITH_RANK,
+  withItemDefinition,
+} from '../test/helpers/engine-backlog.js';
 import { listingView } from './graphs.js';
 import { itemDir } from './items.js';
 import { appendLine, LOG } from './jsonl.js';
@@ -16,9 +23,10 @@ import { StoreCheckError, storeWrite } from './write.js';
 
 /**
  * A backlog that passes every check: the features F-1 (open) and F-2 (closed), the stories S-1
- * and S-2, S-1 in F-1, and S-3, whose `created` entry names S-2. It has a rank graph `rank`.
+ * and S-2, S-1 in F-1, and S-3, whose `created` entry names S-2. It has a rank graph `rank`. Each
+ * call gives a copy of its own of the backlog, which the file builds once.
  */
-async function backlog() {
+const backlog = copies(async () => {
   const ctx = engineBacklog({}, WITH_RANK);
   await createItems(ctx, [
     { type: 'feature', state: { status: 'in_progress', run: 'idle' } },
@@ -31,7 +39,7 @@ async function backlog() {
   );
   await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } });
   return ctx;
-}
+});
 
 /** Write `text` to the backlog file `path` by hand, as a direct edit does. */
 const edit = (ctx, path, text) => writeFileSync(join(ctx.backlogDir, path), text);

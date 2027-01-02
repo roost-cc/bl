@@ -126,6 +126,29 @@ test('task_list_rejects_an_item_with_no_code: an empty or blank code block or in
   assert.deepEqual(faults(['```sh', '```', '', '- [ ] `a`']), []);
 });
 
+test('task_list_rejects_shapes_outside_the_task_list_syntax: a list marker other than "-" and a code block without a fence', () => {
+  const CASES = [
+    // [what, the section's lines, the fault messages]
+    ['an ordered list', ['1. [ ] `echo yes`'], ['item 1: starts with a number, not "-"']],
+    ['an ordered list with ")"', ['1) [ ] `echo yes`'], ['item 1: starts with a number, not "-"']],
+    ['a "*" list', ['* [ ] `echo yes`'], ['item 1: starts with "*", not "-"']],
+    ['a "+" list', ['+ [ ] `echo yes`'], ['item 1: starts with "+", not "-"']],
+    [
+      'an indented item code block',
+      ['- [ ] Run it', '', '      echo yes'],
+      ['item 1: has a code block that is not fenced'],
+    ],
+    ['an indented setup block', ['    X=1', '', '- [ ] `true`'], ['a code block before the list is not fenced']],
+  ];
+  for (const [what, lines, messages] of CASES)
+    assert.deepEqual(faults(/** @type {string[]} */ (lines)), messages, /** @type {string} */ (what));
+  // A tilde fence is a fence too.
+  assert.deepEqual(
+    faults(['~~~sh', 'export A=1', '~~~', '', '- [ ] Migrate', '', '  ~~~sh', '  migrate', '  ~~~']),
+    [],
+  );
+});
+
 test('taskList reports a code block before the list that is not sh, and a second setup block', () => {
   assert.deepEqual(faults(['```bash', 'X=1', '```', '', '- [ ] `a`']), [
     'a code block before the list is "bash", not "sh"',

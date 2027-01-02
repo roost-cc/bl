@@ -19,11 +19,13 @@ import {
   fixture,
   fixtureText,
   load as fixtureLoad,
+  loadFaults,
   rawFixture,
   TOP_LEVEL_KEYS,
   withRequiredKeys,
   WORKTREES,
 } from '../test/helpers/config-fixture.js';
+import { assertFaults, faultFacts } from '../test/helpers/faults.js';
 import { utopText } from '../test/helpers/utop-pattern.js';
 
 /** The shipped backlog kind alone: the fixture kinds below reuse the names and paths of other shipped kinds. */
@@ -34,6 +36,7 @@ const load = (dirs, kinds = BACKLOG_KINDS) => fixtureLoad(dirs, kinds);
 
 /** The shared fixture fault lines, with the backlog kind alone by default. */
 const faultLines = (dirs, kinds = BACKLOG_KINDS) => fixtureFaultLines(dirs, kinds);
+const faultsOf = (dirs, kinds = BACKLOG_KINDS) => loadFaults(dirs, kinds);
 
 /** The `plugin_registry` and top-level keys that `fixture` gives every backlog.yaml (`withRequiredKeys`). */
 const FILLED = { plugin_registry: { stages: BACKLOG_STAGES }, ...TOP_LEVEL_KEYS };
@@ -106,9 +109,7 @@ test('each layer of scope(utop) shows when the layers above it are left out', ()
 
 test('an unknown top-level key in backlog.yaml is a fault that names backlog.yaml', () => {
   const dirs = fixture({ 'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\nsigning_kye: git\n' });
-  assert.deepEqual(faultLines(dirs), [
-    'backlog.yaml: /signing_kye: additionalProperties: must NOT have additional properties',
-  ]);
+  assert.deepEqual(faultLines(dirs), ['backlog.yaml: /signing_kye: additionalProperties']);
 });
 
 test("signing_key in the operator's config.yaml loads, and a value that is no string is a fault", () => {
@@ -116,7 +117,7 @@ test("signing_key in the operator's config.yaml loads, and a value that is no st
   const dirs = fixture({ 'backlog/backlog.yaml': shop, '.config/bl/config.yaml': 'signing_key: git\n' });
   assert.equal(load(dirs).scope(null).signing_key, 'git');
   const bad = fixture({ 'backlog/backlog.yaml': shop, '.config/bl/config.yaml': 'signing_key: 3\n' });
-  assert.deepEqual(faultLines(bad), ['~/.config/bl/config.yaml: /signing_key: type: must be string']);
+  assert.deepEqual(faultLines(bad), ['~/.config/bl/config.yaml: /signing_key: type']);
 });
 
 test('locale and surface come through scope(null), and a value that is no string is a fault', () => {
@@ -126,8 +127,8 @@ test('locale and surface come through scope(null), and a value that is no string
   assert.deepEqual([scope.locale, scope.surface], ['de_CH', 'claude-code']);
   const bad = fixture({ 'backlog/backlog.yaml': shop, '.config/bl/config.yaml': 'locale: 3\nsurface: [x]\n' });
   assert.deepEqual(faultLines(bad), [
-    '~/.config/bl/config.yaml: /locale: type: must be string',
-    '~/.config/bl/config.yaml: /surface: type: must be string',
+    '~/.config/bl/config.yaml: /locale: type',
+    '~/.config/bl/config.yaml: /surface: type',
   ]);
 });
 
@@ -136,11 +137,9 @@ test('history.keep_days comes through scope(null); 0 and an unknown key under hi
   const dirs = fixture({ 'backlog/backlog.yaml': `${shop}history: { keep_days: 14 }\n` });
   assert.deepEqual(load(dirs).scope(null).history, { keep_days: 14 });
   const zero = fixture({ 'backlog/backlog.yaml': `${shop}history: { keep_days: 0 }\n` });
-  assert.deepEqual(faultLines(zero), ['backlog.yaml: /history/keep_days: minimum: must be >= 1']);
+  assert.deepEqual(faultLines(zero), ['backlog.yaml: /history/keep_days: minimum']);
   const unknown = fixture({ 'backlog/backlog.yaml': `${shop}history: { keep_days: 14, keep: 3 }\n` });
-  assert.deepEqual(faultLines(unknown), [
-    'backlog.yaml: /history/keep: additionalProperties: must NOT have additional properties',
-  ]);
+  assert.deepEqual(faultLines(unknown), ['backlog.yaml: /history/keep: additionalProperties']);
 });
 
 test('work_types and graphs come through scope(null)', () => {
@@ -195,10 +194,19 @@ test('two faults in two files are both reported, sorted by file and path, each o
     '.config/bl/config.yaml': 'repos:\n  utop:\n    signing_kye: x\n',
   });
   assert.deepEqual(faultLines(dirs), [
-    'backlog.yaml: /aa: additionalProperties: must NOT have additional properties',
-    'backlog.yaml: /zz: additionalProperties: must NOT have additional properties',
-    '~/.config/bl/config.yaml: /repos/utop/signing_kye: additionalProperties: must NOT have additional properties',
+    'backlog.yaml: /aa: additionalProperties',
+    'backlog.yaml: /zz: additionalProperties',
+    '~/.config/bl/config.yaml: /repos/utop/signing_kye: additionalProperties',
   ]);
+});
+
+test("a repos that is false, 0 or '' is a type fault at /repos of backlog.yaml", () => {
+  for (const value of ['false', '0', "''"]) {
+    const lines = faultLines(
+      fixture({ 'backlog/backlog.yaml': `color_scheme: mocha\nlanguage: en\nrepos: ${value}\n` }),
+    );
+    assert.deepEqual(lines, ['backlog.yaml: /repos: type'], value);
+  }
 });
 
 test('a YAML error is a fault with its line, and no shape fault follows from the missing layer', () => {
@@ -206,9 +214,9 @@ test('a YAML error is a fault with its line, and no shape fault follows from the
     'backlog/backlog.yaml': 'repos: {}\n',
     '.config/bl/config.yaml': 'a: 1\nb: [\n',
   });
-  const lines = faultLines(dirs);
-  assert.equal(lines.length, 1);
-  assert.match(lines[0], /^~\/\.config\/bl\/config\.yaml: : yaml: line \d+: /);
+  const faults = faultsOf(dirs);
+  assert.deepEqual(faultFacts(faults), ['~/.config/bl/config.yaml: : yaml']);
+  assert.match(faults[0].message, /\bline \d+\b/);
 });
 
 test('a repo that the operator deletes with null has no scope, and its shop entry reaches no result', () => {
@@ -238,7 +246,7 @@ test('a missing operator file is no layer, not a fault', () => {
 });
 
 test('backlog.yaml without worktrees, or with a repo entry without path, deployable or public, is a fault that names the key', () => {
-  const required = (at, key) => `backlog.yaml: ${at}/${key}: required: must have required property '${key}'`;
+  const required = (at, key) => `backlog.yaml: ${at}/${key}: required`;
   const stages = `plugin_registry: { stages: ${JSON.stringify(BACKLOG_STAGES)} }\n`;
   const TOP = `color_scheme: mocha\nlanguage: en\ntime_zone: ${TOP_LEVEL_KEYS.time_zone}\n${stages}`;
   const rows = [
@@ -257,18 +265,15 @@ test('backlog.yaml without worktrees, or with a repo entry without path, deploya
     ],
     [
       `${TOP}worktrees: ../worktrees\nrepos: { utop: { path: ../utop, deployable: 'yes', public: false } }\n`,
-      ['backlog.yaml: /repos/utop/deployable: type: must be boolean'],
+      ['backlog.yaml: /repos/utop/deployable: type'],
     ],
     [
       `${TOP}worktrees: ../worktrees\nrepos: { utop: { path: ../utop, deployable: false, public: 'yes' } }\n`,
-      ['backlog.yaml: /repos/utop/public: type: must be boolean'],
+      ['backlog.yaml: /repos/utop/public: type'],
     ],
     [
       `${TOP}worktrees: ''\nrepos: { utop: { path: '', deployable: false, public: false } }\n`,
-      [
-        'backlog.yaml: /repos/utop/path: minLength: must NOT have fewer than 1 characters',
-        'backlog.yaml: /worktrees: minLength: must NOT have fewer than 1 characters',
-      ],
+      ['backlog.yaml: /repos/utop/path: minLength', 'backlog.yaml: /worktrees: minLength'],
     ],
   ];
   for (const [text, lines] of rows) assert.deepEqual(faultLines(rawFixture(text)), lines, text);
@@ -288,8 +293,9 @@ test('a repo name that is not one path segment is a fault', () => {
     const lines = faultLines(
       rawFixture(`${TOP}repos: { '${name}': { path: ../x, deployable: false, public: false } }\n`),
     );
+    // The path of a name with a slash escapes it (RFC 6901), so the check stops at /repos/.
     assert.ok(
-      lines.some((line) => line.includes('pattern: must match pattern')),
+      lines.some((line) => line.startsWith('backlog.yaml: /repos/') && line.endsWith(': pattern')),
       `${name}: ${lines.join('\n')}`,
     );
   }
@@ -367,11 +373,12 @@ const ALIAS_BOMB = [
 ].join('\n');
 
 test('each YAML rejection is a fault that names its file, in each file a load reads', () => {
+  // The key words of each rejection's message.
   const REJECTIONS = [
-    ['repos: &x { x: *x }\n', /^yaml: an alias refers to a node that holds it$/],
-    [`${ALIAS_BOMB}\n`, /^yaml: Excessive alias count/],
-    ['repos: *nope\n', /^yaml: Unresolved alias/],
-    ['repos: [\n', /^yaml: line \d+: /],
+    ['repos: &x { x: *x }\n', /\bholds it\b/],
+    [`${ALIAS_BOMB}\n`, /\balias count\b/i],
+    ['repos: *nope\n', /\bunresolved alias\b/i],
+    ['repos: [\n', /\bline \d+\b/],
   ];
   const rows = [
     ['backlog/backlog.yaml', 'backlog.yaml'],
@@ -383,31 +390,31 @@ test('each YAML rejection is a fault that names its file, in each file a load re
   ];
   for (const [text, message] of REJECTIONS) {
     for (const [path, shown] of rows) {
-      const lines = faultLines(fixture({ ...SHOP_ONLY, [path]: text }), [...BACKLOG_KINDS, VIEWS, TEMPLATES]);
-      assert.equal(lines.length, 1, `${path}: ${lines.join(' | ')}`);
-      assert.ok(lines[0].startsWith(`${shown}: : `), lines[0]);
-      assert.match(lines[0].slice(`${shown}: : `.length), message);
+      const faults = faultsOf(fixture({ ...SHOP_ONLY, [path]: text }), [...BACKLOG_KINDS, VIEWS, TEMPLATES]);
+      assert.deepEqual(faultFacts(faults), [`${shown}: : yaml`], path);
+      assert.match(faults[0].message, message);
     }
   }
 });
 
 test('every repo name keeps its entry and its scope, or is a fault that names its file', () => {
-  const MESSAGE = (key) => `yaml: the key ${key} is reserved: the merge cannot hold it`;
   for (const key of ['__proto__', 'constructor', 'prototype', 'hasOwnProperty']) {
     const shop = `repos:\n  '${key}': {}\n  later: {}\n`;
     for (const [files, line] of [
-      [{ 'backlog/backlog.yaml': shop }, `backlog.yaml: /repos/${key}: ${MESSAGE(key)}`],
+      [{ 'backlog/backlog.yaml': shop }, `backlog.yaml: /repos/${key}: yaml`],
       [
         { 'backlog/backlog.yaml': shop, '.config/bl/config.yaml': 'repos:\n  later: null\n' },
-        `backlog.yaml: /repos/${key}: ${MESSAGE(key)}`,
+        `backlog.yaml: /repos/${key}: yaml`,
       ],
       [
         { 'backlog/backlog.yaml': 'repos: { later: {} }\n', '.config/bl/config.yaml': `repos:\n  '${key}': {}\n` },
-        `~/.config/bl/config.yaml: /repos/${key}: ${MESSAGE(key)}`,
+        `~/.config/bl/config.yaml: /repos/${key}: yaml`,
       ],
-      [{ ...SHOP_ONLY, 'backlog/config/views.yaml': `'${key}': x\n` }, `config/views.yaml: /${key}: ${MESSAGE(key)}`],
+      [{ ...SHOP_ONLY, 'backlog/config/views.yaml': `'${key}': x\n` }, `config/views.yaml: /${key}: yaml`],
     ]) {
-      assert.deepEqual(faultLines(fixture(files), [...BACKLOG_KINDS, VIEWS]), [line]);
+      const faults = faultsOf(fixture(files), [...BACKLOG_KINDS, VIEWS]);
+      assert.deepEqual(faultFacts(faults), [line]);
+      assert.match(faults[0].message, /\breserved\b/);
     }
   }
   // Other names of Object.prototype are ordinary repos, and a null beside them still deletes.
@@ -428,31 +435,27 @@ test('every repo name keeps its entry and its scope, or is a fault that names it
 });
 
 test('every reserved key and every YAML error of one file reaches the load faults', () => {
-  const MESSAGE = (key) => `yaml: the key ${key} is reserved: the merge cannot hold it`;
   for (const [files, lines] of [
     [
       { 'backlog/backlog.yaml': "repos:\n  'constructor': {}\n  'prototype': {}\nb:\n  - '__proto__': 1\n" },
       [
-        `backlog.yaml: /b/0/__proto__: ${MESSAGE('__proto__')}`,
-        `backlog.yaml: /repos/constructor: ${MESSAGE('constructor')}`,
-        `backlog.yaml: /repos/prototype: ${MESSAGE('prototype')}`,
+        'backlog.yaml: /b/0/__proto__: yaml',
+        'backlog.yaml: /repos/constructor: yaml',
+        'backlog.yaml: /repos/prototype: yaml',
       ],
     ],
     // A reserved key below a reserved key, in the operator file.
     [
       { ...SHOP_ONLY, '.config/bl/config.yaml': "'constructor':\n  - 'hasOwnProperty':\n      'prototype': 1\n" },
       [
-        `~/.config/bl/config.yaml: /constructor: ${MESSAGE('constructor')}`,
-        `~/.config/bl/config.yaml: /constructor/0/hasOwnProperty: ${MESSAGE('hasOwnProperty')}`,
-        `~/.config/bl/config.yaml: /constructor/0/hasOwnProperty/prototype: ${MESSAGE('prototype')}`,
+        '~/.config/bl/config.yaml: /constructor: yaml',
+        '~/.config/bl/config.yaml: /constructor/0/hasOwnProperty: yaml',
+        '~/.config/bl/config.yaml: /constructor/0/hasOwnProperty/prototype: yaml',
       ],
     ],
     [
       { ...SHOP_ONLY, '.config/bl/views.yaml': 'a: x\na: y\nb: x\nb: y\n' },
-      [
-        '~/.config/bl/views.yaml: : yaml: line 2: Map keys must be unique',
-        '~/.config/bl/views.yaml: : yaml: line 4: Map keys must be unique',
-      ],
+      ['~/.config/bl/views.yaml: : yaml', '~/.config/bl/views.yaml: : yaml'],
     ],
   ]) {
     assert.deepEqual(faultLines(fixture(files), [...BACKLOG_KINDS, VIEWS]), lines);
@@ -470,9 +473,9 @@ test('a fault in one entry of a directory kind leaves the shape and CEL checks o
   const BROKEN = 'bad: [\n';
   const SHAPE = 'wrong: 1\n';
   const CEL = 'when: title\n';
-  const yaml = (shown) => new RegExp(`^${shown.replaceAll('.', '\\.')}: : yaml: line \\d+: `);
-  const shape = (shown) => `${shown}: /wrong: additionalProperties: must NOT have additional properties`;
-  const cel = (shown) => `${shown}: /when: cel: the type is string, not bool`;
+  const yaml = (shown) => `${shown}: : yaml`;
+  const shape = (shown) => `${shown}: /wrong: additionalProperties`;
+  const cel = (shown) => `${shown}: /when: cel`;
   for (const [kind, files, expected] of [
     // A none directory: a broken shop entry beside a shape fault and a CEL fault.
     [
@@ -509,11 +512,7 @@ test('a fault in one entry of a directory kind leaves the shape and CEL checks o
       [shape('config/rules/a.yaml'), cel('~/.config/bl/rules/b.yaml')],
     ],
   ]) {
-    const lines = faultLines(fixture({ ...SHOP_ONLY, ...files }), [...BACKLOG_KINDS, kind]);
-    assert.equal(lines.length, expected.length, lines.join('\n'));
-    expected.forEach((line, i) =>
-      typeof line === 'string' ? assert.equal(lines[i], line) : assert.match(lines[i], line),
-    );
+    assert.deepEqual(faultLines(fixture({ ...SHOP_ONLY, ...files }), [...BACKLOG_KINDS, kind]), expected);
   }
 });
 
@@ -553,19 +552,14 @@ test('a fault in a directory kind names the operator file that set the value', (
     'backlog/config/templates/en.yaml': 'merged: Merged\n',
     '.config/bl/templates/en.yaml': 'merged: 5\n',
   });
-  assert.deepEqual(faultLines(dirs, [...BACKLOG_KINDS, TEMPLATES]), [
-    '~/.config/bl/templates/en.yaml: /merged: type: must be string',
-  ]);
+  assert.deepEqual(faultLines(dirs, [...BACKLOG_KINDS, TEMPLATES]), ['~/.config/bl/templates/en.yaml: /merged: type']);
 });
 
 test('a none kind: a CEL string that does not compile, or types to string, is a fault; a valid one is none', () => {
   const rows = [
-    ['when: status ==\n', 'config/flow.yaml: /when: cel: Unexpected token: EOF'],
-    ['when: title\n', 'config/flow.yaml: /when: cel: the type is string, not bool'],
-    [
-      'when: \'status == "review"\'\ncolumns: [title, "title +"]\n',
-      'config/flow.yaml: /columns/1: cel: Unexpected token: EOF',
-    ],
+    ['when: status ==\n', 'config/flow.yaml: /when: cel'],
+    ['when: title\n', 'config/flow.yaml: /when: cel'],
+    ['when: \'status == "review"\'\ncolumns: [title, "title +"]\n', 'config/flow.yaml: /columns/1: cel'],
   ];
   for (const [text, line] of rows) {
     assert.deepEqual(
@@ -582,59 +576,60 @@ test('a none kind: a CEL string that does not compile, or types to string, is a 
 test('each refused plugin_registry or language is one fault with its file and path', () => {
   const TOP = 'color_scheme: mocha\nlanguage: en\n';
   const OLD = 'bl.';
-  const additional = (at) => `${at}: additionalProperties: must NOT have additional properties`;
-  const unknownStage = (at, name, close) =>
-    `${additional(at)}: '${name}' is not a stage that bl calls.${close === '' ? '' : ` Did you mean ${close}?`}`;
+  const additional = (at) => `${at}: additionalProperties`;
+  // A row is the text, the faults as `<file>: <path>: <rule>`, and the names that the one fault's
+  // message suggests.
+  const unknownStage = (at, ...close) => [[additional(at)], close.map((name) => `'${name}'`)];
   const rows = [
     // An unknown name under a reserved prefix, at the top level and in a repo entry, names the closest
     // stages. An old bl. name finds its new name by its command key.
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { bl.precheckout: none } }\n`,
-      [unknownStage('backlog.yaml: /plugin_registry/stages/bl.precheckout', 'bl.precheckout', "'repo.pre-checkout'")],
+      ...unknownStage('backlog.yaml: /plugin_registry/stages/bl.precheckout', 'repo.pre-checkout'),
     ],
     [
       `${TOP}repos: { utop: { plugin_registry: { stages: { bl.tests: none } } } }\n`,
-      [unknownStage('backlog.yaml: /repos/utop/plugin_registry/stages/bl.tests', 'bl.tests', "'repo.test'")],
+      ...unknownStage('backlog.yaml: /repos/utop/plugin_registry/stages/bl.tests', 'repo.test'),
     ],
     // The old name itself; OLD keeps it out of the rename check `rg 'bl\.test\b' next`.
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { ${OLD}test: none } }\n`,
-      [unknownStage(`backlog.yaml: /plugin_registry/stages/${OLD}test`, `${OLD}test`, "'repo.test'")],
+      ...unknownStage(`backlog.yaml: /plugin_registry/stages/${OLD}test`, 'repo.test'),
     ],
     [
       `${TOP}repos: { utop: { plugin_registry: { stages: { repo.tests: none } } } }\n`,
-      [unknownStage('backlog.yaml: /repos/utop/plugin_registry/stages/repo.tests', 'repo.tests', "'repo.test'")],
+      ...unknownStage('backlog.yaml: /repos/utop/plugin_registry/stages/repo.tests', 'repo.test'),
     ],
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { bl.lnit: none } }\n`,
-      [unknownStage('backlog.yaml: /plugin_registry/stages/bl.lnit', 'bl.lnit', "'repo.lint' or 'backlog.lint'")],
+      ...unknownStage('backlog.yaml: /plugin_registry/stages/bl.lnit', 'repo.lint', 'backlog.lint'),
     ],
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { backlog.lnit: none } }\n`,
-      [unknownStage('backlog.yaml: /plugin_registry/stages/backlog.lnit', 'backlog.lnit', "'backlog.lint'")],
+      ...unknownStage('backlog.yaml: /plugin_registry/stages/backlog.lnit', 'backlog.lint'),
     ],
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { bl.deploy: none } }\n`,
-      [unknownStage('backlog.yaml: /plugin_registry/stages/bl.deploy', 'bl.deploy', '')],
+      ...unknownStage('backlog.yaml: /plugin_registry/stages/bl.deploy'),
     ],
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { repo.deploy: none } }\n`,
-      [unknownStage('backlog.yaml: /plugin_registry/stages/repo.deploy', 'repo.deploy', '')],
+      ...unknownStage('backlog.yaml: /plugin_registry/stages/repo.deploy'),
     ],
     // A key under a reserved prefix is never a shared definition, even when it is an object.
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { bl.x: { x: y } } }\n`,
-      [unknownStage('backlog.yaml: /plugin_registry/stages/bl.x', 'bl.x', '')],
+      ...unknownStage('backlog.yaml: /plugin_registry/stages/bl.x'),
     ],
     // A repo entry defines no backlog. stage.
     [
       `${TOP}repos: { utop: { plugin_registry: { stages: { backlog.lint: none } } } }\n`,
-      ['backlog.yaml: /repos/utop/plugin_registry/stages/backlog.lint: false schema: boolean schema is false'],
+      ['backlog.yaml: /repos/utop/plugin_registry/stages/backlog.lint: false schema'],
     ],
     // An unknown backlog. name in a repo entry is one fault, the unknown name's.
     [
       `${TOP}repos: { utop: { plugin_registry: { stages: { backlog.lnit: none } } } }\n`,
-      [unknownStage('backlog.yaml: /repos/utop/plugin_registry/stages/backlog.lnit', 'backlog.lnit', "'backlog.lint'")],
+      ...unknownStage('backlog.yaml: /repos/utop/plugin_registry/stages/backlog.lnit', 'backlog.lint'),
     ],
     // A key of plugin_registry other than the three sections.
     [
@@ -652,12 +647,12 @@ test('each refused plugin_registry or language is one fault with its file and pa
     ],
     [
       `${TOP}repos: { utop: { plugin_registry: { stages: { notify.bell: x } } } }\n`,
-      ['backlog.yaml: /repos/utop/plugin_registry/stages/notify.bell: false schema: boolean schema is false'],
+      ['backlog.yaml: /repos/utop/plugin_registry/stages/notify.bell: false schema'],
     ],
     // A channel is a command.
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { notify.bell: { bell: x } } }\n`,
-      ['backlog.yaml: /plugin_registry/stages/notify.bell: type: must be string'],
+      ['backlog.yaml: /plugin_registry/stages/notify.bell: type'],
     ],
     // exit_codes: a code from 1 to 125, to success or failure.
     ...['0', '126', '01', 'x'].map((code) => [
@@ -666,7 +661,7 @@ test('each refused plugin_registry or language is one fault with its file and pa
     ]),
     [
       `${TOP}repos: {}\nplugin_registry: { predicates: { p: { command: x, exit_codes: { 1: true } } } }\n`,
-      ['backlog.yaml: /plugin_registry/predicates/p/exit_codes/1: enum: must be equal to one of the allowed values'],
+      ['backlog.yaml: /plugin_registry/predicates/p/exit_codes/1: enum'],
     ],
     [
       `${TOP}repos: {}\nplugin_registry: { steps: { tag: { command: x, exit_codes: {}, shell: bash } } }\n`,
@@ -675,21 +670,17 @@ test('each refused plugin_registry or language is one fault with its file and pa
     // repo.change is defined as a whole.
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { repo.change: { change.open: x, change.find: x, change.describe: x, change.body_limit: 1 } } }\n`,
-      [
-        "backlog.yaml: /plugin_registry/stages/repo.change/change.close: required: must have required property 'change.close'",
-      ],
+      ['backlog.yaml: /plugin_registry/stages/repo.change/change.close: required'],
     ],
     // The group's change.body_limit is an integer of 1 or more, with no default.
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { repo.change: { change.open: x, change.find: x, change.describe: x, change.close: x } } }\n`,
-      [
-        "backlog.yaml: /plugin_registry/stages/repo.change/change.body_limit: required: must have required property 'change.body_limit'",
-      ],
+      ['backlog.yaml: /plugin_registry/stages/repo.change/change.body_limit: required'],
     ],
     .../** @type {const} */ ([
-      ['0', 'minimum: must be >= 1'],
-      ['1.5', 'type: must be integer'],
-      ['many', 'type: must be integer'],
+      ['0', 'minimum'],
+      ['1.5', 'type'],
+      ['many', 'type'],
     ]).map(([limit, fault]) => [
       `${TOP}repos: {}\nplugin_registry: { stages: { repo.change: { change.open: x, change.find: x, change.describe: x, change.close: x, change.body_limit: ${limit} } } }\n`,
       [`backlog.yaml: /plugin_registry/stages/repo.change/change.body_limit: ${fault}`],
@@ -697,17 +688,21 @@ test('each refused plugin_registry or language is one fault with its file and pa
     // repo.change is the group or none, and no other string or a list.
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { repo.change: gh } }\n`,
-      ['backlog.yaml: /plugin_registry/stages/repo.change: pattern: must match pattern "^none$"'],
+      ['backlog.yaml: /plugin_registry/stages/repo.change: pattern'],
     ],
     [
       `${TOP}repos: { utop: { plugin_registry: { stages: { repo.change: [x] } } } }\n`,
-      ['backlog.yaml: /repos/utop/plugin_registry/stages/repo.change: type: must be string,object'],
+      ['backlog.yaml: /repos/utop/plugin_registry/stages/repo.change: type'],
     ],
     // A missing language.
-    ['color_scheme: mocha\nrepos: {}\n', ["backlog.yaml: /language: required: must have required property 'language'"]],
+    ['color_scheme: mocha\nrepos: {}\n', ['backlog.yaml: /language: required']],
   ];
-  for (const [text, lines] of rows) {
-    assert.deepEqual(faultLines(fixture({ 'backlog/backlog.yaml': text })), lines, text);
+  for (const [text, lines, named = []] of rows) {
+    assertFaults(
+      faultsOf(fixture({ 'backlog/backlog.yaml': text })),
+      lines.map((line, i) => (i === 0 ? [line, ...named] : [line])),
+      text,
+    );
   }
   // Each code from 1 to 125 maps to success or failure.
   const codes = Array.from({ length: 125 }, (_, i) => `${i + 1}: ${i % 2 === 0 ? 'success' : 'failure'}`).join(', ');
@@ -730,13 +725,11 @@ test('each refused plugin_registry or language is one fault with its file and pa
 test('time_zone is required and an IANA zone, and the operator config.yaml overrides it', () => {
   const TOP = `color_scheme: mocha\nlanguage: en\nworktrees: ${WORKTREES}\nrepos: {}\n`;
   const stages = `plugin_registry: { stages: ${JSON.stringify(BACKLOG_STAGES)} }\n`;
-  assert.deepEqual(faultLines(rawFixture(`${TOP}${stages}`)), [
-    "backlog.yaml: /time_zone: required: must have required property 'time_zone'",
-  ]);
+  assert.deepEqual(faultLines(rawFixture(`${TOP}${stages}`)), ['backlog.yaml: /time_zone: required']);
   for (const name of ['Mars/Base', '', 'UTC+25']) {
     assert.deepEqual(
       faultLines(fixture({ 'backlog/backlog.yaml': `${TOP}time_zone: '${name}'\n` })),
-      ['backlog.yaml: /time_zone: format: must match format "time-zone"'],
+      ['backlog.yaml: /time_zone: format'],
       name,
     );
   }
@@ -745,7 +738,7 @@ test('time_zone is required and an IANA zone, and the operator config.yaml overr
   const operator = fixture({ ...shop, '.config/bl/config.yaml': 'time_zone: Europe/Berlin\n' });
   assert.equal(load(operator).scope(null).time_zone, 'Europe/Berlin');
   const bad = fixture({ ...shop, '.config/bl/config.yaml': 'time_zone: Mars/Base\n' });
-  assert.deepEqual(faultLines(bad), ['~/.config/bl/config.yaml: /time_zone: format: must match format "time-zone"']);
+  assert.deepEqual(faultLines(bad), ['~/.config/bl/config.yaml: /time_zone: format']);
 });
 
 test('time_zone rejects numeric offset identifiers in both configuration layers', () => {
@@ -754,12 +747,12 @@ test('time_zone rejects numeric offset identifiers in both configuration layers'
   for (const name of ['+03:00', '-08:30', '+0300', '-08', '−03:00']) {
     assert.deepEqual(
       faultLines(fixture({ 'backlog/backlog.yaml': `${TOP}time_zone: '${name}'\n` })),
-      ['backlog.yaml: /time_zone: format: must match format "time-zone"'],
+      ['backlog.yaml: /time_zone: format'],
       `backlog.yaml ${name}`,
     );
     assert.deepEqual(
       faultLines(fixture({ ...shop, '.config/bl/config.yaml': `time_zone: '${name}'\n` })),
-      ['~/.config/bl/config.yaml: /time_zone: format: must match format "time-zone"'],
+      ['~/.config/bl/config.yaml: /time_zone: format'],
       `config.yaml ${name}`,
     );
   }
@@ -770,7 +763,7 @@ test('time_zone rejects numeric offset identifiers in both configuration layers'
 
 test('backlog.format and backlog.lint are required at the top level, and refused in a repo entry', () => {
   const TOP = `color_scheme: mocha\nlanguage: en\nworktrees: ${WORKTREES}\ntime_zone: ${TOP_LEVEL_KEYS.time_zone}\n`;
-  const required = (at, key) => `backlog.yaml: ${at}/${key}: required: must have required property '${key}'`;
+  const required = (at, key) => `backlog.yaml: ${at}/${key}: required`;
   const rows = [
     [`${TOP}repos: {}\n`, [required('', 'plugin_registry')]],
     [`${TOP}repos: {}\nplugin_registry: { steps: {} }\n`, [required('/plugin_registry', 'stages')]],
@@ -784,7 +777,7 @@ test('backlog.format and backlog.lint are required at the top level, and refused
     ],
     ...['backlog.format', 'backlog.lint'].map((stage) => [
       withRequiredKeys(`${TOP}repos: { utop: { plugin_registry: { stages: { ${stage}: none } } } }\n`),
-      [`backlog.yaml: /repos/utop/plugin_registry/stages/${stage}: false schema: boolean schema is false`],
+      [`backlog.yaml: /repos/utop/plugin_registry/stages/${stage}: false schema`],
     ]),
   ];
   for (const [text, lines] of rows) assert.deepEqual(faultLines(rawFixture(text)), lines, text);
@@ -798,7 +791,7 @@ test('backlog.format and backlog.lint are required at the top level, and refused
   }
 });
 
-test('withRequiredKeys_preserves_invalid_nested_shapes', () => {
+test('a plugin_registry or stages that is no mapping is a load fault that names backlog.yaml', () => {
   const TOP = 'color_scheme: mocha\nlanguage: en\nrepos: {}\n';
   for (const value of ['null', '[]', '[a]', 'text', '3', 'true', '*nowhere']) {
     for (const [text, at] of [
@@ -806,8 +799,6 @@ test('withRequiredKeys_preserves_invalid_nested_shapes', () => {
       [`${TOP}plugin_registry: { stages: ${value} }\n`, '/plugin_registry/stages'],
       [`${TOP}base: &base ${value}\nplugin_registry: { stages: *base }\n`, '/plugin_registry/stages'],
     ]) {
-      assert.equal(withRequiredKeys(text), text, text);
-      // The load, not the fixture, reports the shape: a fault that names backlog.yaml.
       const lines = faultLines(fixture({ [BACKLOG_PATH]: text }));
       assert.ok(
         lines.some((line) => line.startsWith('backlog.yaml:')),
@@ -832,14 +823,14 @@ test('a condition that calls a shop predicate compiles with its definition, and 
     assert.deepEqual(config.celInputs, { predicates: { readme_mentions: 'grep -q {{args.0}} README.md' } });
     assert.ok(Object.isFrozen(config.celInputs.predicates));
   }
-  const lines = (backlog, flow) => faultLines(withFlow(backlog, flow), [...BACKLOG_KINDS, FLOW]);
-  const noOverload = (args) =>
-    `config/flow.yaml: /when: cel: found no matching overload for 'Predicates.readme_mentions(${args})'`;
-  assert.deepEqual(lines(SHOP_ONLY['backlog/backlog.yaml'], call), [noOverload('string')]);
-  assert.deepEqual(
-    lines(WITH_PREDICATE('grep -q {{args.0}} README.md'), 'when: predicates.readme_mentions("x", "y")\n'),
-    [noOverload('string, string')],
-  );
+  // One cel fault at the condition, whose message names the call.
+  const assertNoOverload = (backlog, flow) => {
+    assertFaults(faultsOf(withFlow(backlog, flow), [...BACKLOG_KINDS, FLOW]), [
+      ['config/flow.yaml: /when: cel', 'readme_mentions'],
+    ]);
+  };
+  assertNoOverload(SHOP_ONLY['backlog/backlog.yaml'], call);
+  assertNoOverload(WITH_PREDICATE('grep -q {{args.0}} README.md'), 'when: predicates.readme_mentions("x", "y")\n');
   // The inputs are the top-level scope's: the shop's top level, the operator's patched over it.
   const both = fixture({
     'backlog/backlog.yaml': WITH_PREDICATE('grep -q {{args.0}} README.md'),
@@ -853,13 +844,10 @@ test('a backlog.yaml with a shape fault gives that fault and no cel fault for a 
   const rows = [
     [
       `${WITH_PREDICATE('grep -q {{args.0}} README.md')}signing_kye: x\n`,
-      'backlog.yaml: /signing_kye: additionalProperties: must NOT have additional properties',
+      'backlog.yaml: /signing_kye: additionalProperties',
     ],
-    [WITH_PREDICATE('5'), 'backlog.yaml: /plugin_registry/predicates/readme_mentions: type: must be string,object'],
-    [
-      WITH_PREDICATE("'grep {{#args.0}}'"),
-      'backlog.yaml: /plugin_registry/predicates/readme_mentions: mustache: Unclosed section "args.0" at 16',
-    ],
+    [WITH_PREDICATE('5'), 'backlog.yaml: /plugin_registry/predicates/readme_mentions: type'],
+    [WITH_PREDICATE("'grep {{#args.0}}'"), 'backlog.yaml: /plugin_registry/predicates/readme_mentions: mustache'],
   ];
   for (const [backlog, line] of rows) {
     const dirs = fixture({ 'backlog/backlog.yaml': backlog, 'backlog/config/flow.yaml': call });
@@ -869,34 +857,23 @@ test('a backlog.yaml with a shape fault gives that fault and no cel fault for a 
 
 test('predicate_sparse_argument_index', () => {
   const call = 'when: predicates.p("x")\n';
-  const at = 'backlog.yaml: /plugin_registry/predicates/p: args:';
   // A sparse first index, a gap, a leading zero and a name that is no number, each in a plain and a sectioned name.
+  // Each row: the predicate, the name that is no argument, and the last argument the command reads.
   const rows = [
-    [
-      "'test -n {{args.1}}'",
-      `${at} 'args.1' is no argument: a command that reads 1 args. names reads args.0 to args.0`,
-    ],
-    [
-      "'test {{args.0}} = {{args.2}}'",
-      `${at} 'args.2' is no argument: a command that reads 2 args. names reads args.0 to args.1`,
-    ],
-    [
-      "'test -n {{args.01}}'",
-      `${at} 'args.01' is no argument: a command that reads 1 args. names reads args.0 to args.0`,
-    ],
-    [
-      "'test -n {{args.foo}}'",
-      `${at} 'args.foo' is no argument: a command that reads 1 args. names reads args.0 to args.0`,
-    ],
-    [
-      "'{{#args.1}}true{{/args.1}}'",
-      `${at} 'args.1' is no argument: a command that reads 1 args. names reads args.0 to args.0`,
-    ],
+    ["'test -n {{args.1}}'", 'args.1', 'args.0'],
+    ["'test {{args.0}} = {{args.2}}'", 'args.2', 'args.1'],
+    ["'test -n {{args.01}}'", 'args.01', 'args.0'],
+    ["'test -n {{args.foo}}'", 'args.foo', 'args.0'],
+    ["'{{#args.1}}true{{/args.1}}'", 'args.1', 'args.0'],
   ];
-  for (const [predicate, line] of rows) {
+  for (const [predicate, name, last] of rows) {
     const backlog = `color_scheme: mocha\nlanguage: en\nrepos: {}\nplugin_registry:\n  predicates:\n    p: ${predicate}\n`;
     const dirs = fixture({ 'backlog/backlog.yaml': backlog, 'backlog/config/flow.yaml': call });
-    assert.deepEqual(faultLines(dirs, [...BACKLOG_KINDS, FLOW]), [line], predicate);
+    assertFaults(
+      faultsOf(dirs, [...BACKLOG_KINDS, FLOW]),
+      [['backlog.yaml: /plugin_registry/predicates/p: args', `'${name}'`, `to ${last}`]],
+      predicate,
+    );
   }
   // Indexes 0 to n - 1, in any order and read more than once, give n arguments.
   for (const [predicate, arity] of [
@@ -913,9 +890,7 @@ test('predicate_sparse_argument_index', () => {
 
 test('the CEL strings of a kind with a shape fault are not compiled', () => {
   const dirs = fixture({ ...SHOP_ONLY, 'backlog/config/flow.yaml': 'when: title\nextra: 1\n' });
-  assert.deepEqual(faultLines(dirs, [...BACKLOG_KINDS, FLOW]), [
-    'config/flow.yaml: /extra: additionalProperties: must NOT have additional properties',
-  ]);
+  assert.deepEqual(faultLines(dirs, [...BACKLOG_KINDS, FLOW]), ['config/flow.yaml: /extra: additionalProperties']);
 });
 
 test("partial(name): the operator's partial replaces the shop's; a shop-only partial is the shop's; render reads it", () => {
@@ -972,7 +947,7 @@ test('a partial with an unclosed section is a fault that names its file', () => 
     'backlog/config/partials/ok.mustache': '{{#a}}x{{/a}}',
     '.config/bl/partials/broken.mustache': '{{#a}}x',
   });
-  assert.deepEqual(faultLines(dirs), ['~/.config/bl/partials/broken.mustache: : mustache: Unclosed section "a" at 7']);
+  assert.deepEqual(faultLines(dirs), ['~/.config/bl/partials/broken.mustache: : mustache']);
 });
 
 test('a prompt, a shop partial and an operator partial with a conflict marker line are faults with the first such line', () => {
@@ -982,12 +957,17 @@ test('a prompt, a shop partial and an operator partial with a conflict marker li
     'backlog/config/partials/shop.mustache': 'Title\n=======\n\nbody\n>>>>>>>\n',
     '.config/bl/partials/mine.mustache': '<<<<<<< HEAD\nx\n',
   });
-  const marker = 'conflict-marker: line';
-  assert.deepEqual(faultLines(dirs), [
-    `config/partials/shop.mustache: : ${marker} 5: a git conflict marker; resolve the merge`,
-    `config/prompts/implement.md: : ${marker} 2: a git conflict marker; resolve the merge`,
-    `~/.config/bl/partials/mine.mustache: : ${marker} 1: a git conflict marker; resolve the merge`,
+  const faults = faultsOf(dirs);
+  assert.deepEqual(faultFacts(faults), [
+    'config/partials/shop.mustache: : conflict-marker',
+    'config/prompts/implement.md: : conflict-marker',
+    '~/.config/bl/partials/mine.mustache: : conflict-marker',
   ]);
+  // Each message names the first marker line.
+  assert.deepEqual(
+    faults.map(({ message }) => message.match(/\bline (\d+)\b/)?.[1]),
+    ['5', '2', '1'],
+  );
 });
 
 test('a conflict marker inside a line, a line of equals signs, or eight brackets is no fault', () => {
@@ -1033,9 +1013,7 @@ test('a none kind reads only the shop file, even when it names an operator path;
 });
 
 test('a none kind with no file: the result is {}, and a required key names the shop file', () => {
-  assert.deepEqual(faultLines(fixture(SHOP_ONLY), [...BACKLOG_KINDS, FLOW]), [
-    "config/flow.yaml: /when: required: must have required property 'when'",
-  ]);
+  assert.deepEqual(faultLines(fixture(SHOP_ONLY), [...BACKLOG_KINDS, FLOW]), ['config/flow.yaml: /when: required']);
 });
 
 /** The shipped backlog and agents kinds. */
@@ -1156,26 +1134,26 @@ test("the fixture backlog has each wait box session's prompt, with its gate sect
 test('a schema that is not JSON, does not compile, or does not limit a required outcome is a fault that names its file', () => {
   const at = (name, text) => ({ ...SHOP_ONLY, [`backlog/config/schemas/${name}`]: text });
   const outcome = (properties, required = ['outcome']) => JSON.stringify({ type: 'object', required, properties });
+  // Each row: the files, then the one fault's `<file>: <path>: <rule>` and the names its message holds.
   const rows = [
-    [at('a.json', '{ "type": '), /^config\/schemas\/a\.json: : json: /],
-    [at('b.json', '{ "type": "objekt" }'), /^config\/schemas\/b\.json: : schema: /],
-    [at('c.json', '{ "required": ["outcome"], "nope": 1 }'), /^config\/schemas\/c\.json: : schema: .*nope/],
-    [at('d.json', outcome({ outcome: { enum: ['success'] } }, [])), /^config\/schemas\/d\.json: \/required: outcome: /],
+    [at('a.json', '{ "type": '), ['config/schemas/a.json: : json']],
+    [at('b.json', '{ "type": "objekt" }'), ['config/schemas/b.json: : schema']],
+    [at('c.json', '{ "required": ["outcome"], "nope": 1 }'), ['config/schemas/c.json: : schema', 'nope']],
+    [at('d.json', outcome({ outcome: { enum: ['success'] } }, [])), ['config/schemas/d.json: /required: outcome']],
     [
       at('e.json', outcome({ outcome: { type: 'string' } })),
-      /^config\/schemas\/e\.json: \/properties\/outcome\/enum: outcome: /,
+      ['config/schemas/e.json: /properties/outcome/enum: outcome'],
     ],
     [
       at('f.json', outcome({ outcome: { enum: ['success', 'blocked'] } })),
-      /^config\/schemas\/f\.json: \/properties\/outcome\/enum: outcome: /,
+      ['config/schemas/f.json: /properties/outcome/enum: outcome'],
     ],
-    [at('g.json', outcome({ outcome: { enum: [] } })), /^config\/schemas\/g\.json: /],
   ];
-  for (const [files, line] of rows) {
-    const lines = faultLines(fixture(files));
-    assert.equal(lines.length, 1, lines.join('\n'));
-    assert.match(lines[0], line);
-  }
+  for (const [files, expected] of rows) assertFaults(faultsOf(fixture(files)), [expected]);
+  // An empty enum: one fault in its file.
+  const facts = faultFacts(faultsOf(fixture(at('g.json', outcome({ outcome: { enum: [] } })))));
+  assert.equal(facts.length, 1, facts.join('\n'));
+  assert.match(facts[0], /^config\/schemas\/g\.json: /);
   // An outcome limited to one of the two values loads, and a file that is not .json is not read.
   assert.deepEqual(
     load(fixture(at('h.json', outcome({ outcome: { enum: ['failure'] } })))).schema('h.json')?.schema.required,

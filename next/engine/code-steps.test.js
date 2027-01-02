@@ -13,13 +13,13 @@ import { checkState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
-import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
+import { contextCopies, copies, createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { FLOW_CHILD } from '../test/helpers/flow-child-run.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
-import { commitFile, git } from '../test/helpers/git.js';
+import { assertSubject, commitFile, git, subjectAt } from '../test/helpers/git.js';
 import { BELL_ROUTES, channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
-import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
+import { committedStateOf, prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { replayEnv, scriptOf } from '../test/helpers/replay.js';
 import { FORGE_CHANGE, fakeForge } from '../test/helpers/seed-backlog.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
@@ -40,9 +40,16 @@ const taskFlow = (/** @type {string} */ box, type = 'task') =>
     '',
   ].join('\n');
 
-/** A backlog with the task flow of `box`, and one task with `state`. */
+/** A backlog with the task flow of `box`. */
+const taskFlowBacklog = (/** @type {string} */ box) =>
+  engineBacklog({ 'task.yaml': taskFlow(box) }, undefined, CATALOGUE);
+
+/**
+ * A backlog with the task flow of `box`, and one task with `state`. A box that several tests run
+ * takes a copy of the backlog that the file builds once for it (`SHARED_TASK_FLOWS`).
+ */
 async function task(/** @type {string} */ box, /** @type {Record<string, unknown>} */ state = {}) {
-  const ctx = engineBacklog({ 'task.yaml': taskFlow(box) }, undefined, CATALOGUE);
+  const ctx = (SHARED_TASK_FLOWS.get(box) ?? (() => taskFlowBacklog(box)))();
   const [id] = await createItems(ctx, [{ type: 'task', state: { status: 'draft', run: 'idle', ...state } }]);
   return { ctx, id };
 }
@@ -60,6 +67,9 @@ const runTask = async (/** @type {string} */ box, /** @type {Record<string, unkn
 const ARROWS = 'success: { status: done, next: stop }, failure: { status: superseded, next: stop }';
 const ASSERT = `{ use: assert, with: ['counters.r.value < counters.r.threshold'], ${ARROWS} }`;
 const INCREMENT = '{ use: increment, with: { counter: r, threshold: 3 }, success: stop }';
+
+/** The boxes that several tests run, each with a copy of the backlog of its task flow, which the file builds once. */
+const SHARED_TASK_FLOWS = new Map([ASSERT, INCREMENT].map((box) => [box, copies(() => taskFlowBacklog(box))]));
 
 test('succeed_goes_to_its_success_arrow', async () => {
   assert.deepEqual(await runTask('{ use: succeed, success: { status: done, next: stop } }'), {
@@ -107,41 +117,40 @@ test('assert_calls_a_shop_predicate, and a call with the wrong number of argumen
   );
 });
 
-/** Run the task once, and give the subject of HEAD and the item's state.json in it. */
+/** Run the task once, and give the item's state.json in HEAD. */
 async function committed(/** @type {any} */ ctx, /** @type {string} */ id) {
   await run(ctx, id);
-  return {
-    subject: git(ctx.backlogDir, 'log', '-1', '--format=%s'),
-    state: JSON.parse(git(ctx.backlogDir, 'show', `HEAD:${itemDir(ctx, id).path}/state.json`)),
-  };
+  return committedStateOf(ctx, id);
 }
 
 test('increment_commits_counter_with_box_run_state', async () => {
   const { ctx, id } = await task(INCREMENT);
   // The box's own commit holds the counter beside the run state it ends with.
   assert.deepEqual(await committed(ctx, id), {
-    subject: `${id}: first success`,
-    state: { status: 'draft', run: 'idle', counters: { r: { value: 1, threshold: 3 } } },
+    status: 'draft',
+    run: 'idle',
+    counters: { r: { value: 1, threshold: 3 } },
   });
-  assert.deepEqual((await committed(ctx, id)).state.counters, { r: { value: 2, threshold: 3 } });
+  assertSubject(subjectAt(ctx.backlogDir), id, 'first', 'success');
+  assert.deepEqual((await committed(ctx, id)).counters, { r: { value: 2, threshold: 3 } });
 });
 
 test('increment_keeps_stored_threshold_and_other_counters', async () => {
   const stored = await task(INCREMENT, { counters: { r: { value: 4, threshold: 6 }, other: { threshold: 2 } } });
-  assert.deepEqual((await committed(stored.ctx, stored.id)).state.counters, {
+  assert.deepEqual((await committed(stored.ctx, stored.id)).counters, {
     r: { value: 5, threshold: 6 },
     other: { threshold: 2 },
   });
   // A stored counter with no value counts from 0, and keeps the threshold it has.
   const novalue = await task(INCREMENT, { counters: { r: { threshold: 5 } } });
-  assert.deepEqual((await committed(novalue.ctx, novalue.id)).state.counters, { r: { value: 1, threshold: 5 } });
+  assert.deepEqual((await committed(novalue.ctx, novalue.id)).counters, { r: { value: 1, threshold: 5 } });
 });
 
 test('increment_rejects_or_advances_counters_at_integer_limit', async () => {
   const MAX = Number.MAX_SAFE_INTEGER;
   // A counter below the limit advances by one, up to the limit.
   const below = await task(INCREMENT, { counters: { r: { value: MAX - 1, threshold: MAX } } });
-  assert.deepEqual((await committed(below.ctx, below.id)).state.counters, { r: { value: MAX, threshold: MAX } });
+  assert.deepEqual((await committed(below.ctx, below.id)).counters, { r: { value: MAX, threshold: MAX } });
   // A counter at the limit is a crash, and the box commits no counter.
   const at = await task(INCREMENT, { counters: { r: { value: MAX, threshold: 3 } } });
   const crash = await run(at.ctx, at.id);
@@ -179,14 +188,26 @@ const SHOP = [
   '',
 ].join('\n');
 
+/** The shop backlog with the task flow of `box`, and its one draft task `id`. */
+async function shopTask(/** @type {string} */ box) {
+  const ctx = engineBacklog({ 'task.yaml': taskFlow(box) }, SHOP, (config) => ({ ...CATALOGUE, ...shopSteps(config) }));
+  const [id] = await createItems(ctx, [{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
+  return { ctx, id };
+}
+
+/** A shop step that exits 2, which its exit_codes make a failure; several tests run it. */
+const TAG_FAILS = `{ use: steps.tag_release, with: { code: 2 }, ${ARROWS} }`;
+
+/** A copy of its own of the `shopTask` of `TAG_FAILS`, which the file builds once. */
+const tagFails = contextCopies(() => shopTask(TAG_FAILS));
+
 /**
  * One task of the task flow of `box` on the shop backlog, run once with `overrides`; its result and context.
  * @param {string} box
  * @param {import('./overrides.js').Override[]} [overrides]
  */
 async function runShopTask(box, overrides = []) {
-  const ctx = engineBacklog({ 'task.yaml': taskFlow(box) }, SHOP, (config) => ({ ...CATALOGUE, ...shopSteps(config) }));
-  const [id] = await createItems(ctx, [{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
+  const { ctx, id } = await (box === TAG_FAILS ? tagFails : () => shopTask(box))();
   const catalogue = { ...CATALOGUE, ...shopSteps(ctx.config) };
   const invocation = { id, by: 'operator', entry: 'run', catalogue, overrides };
   const result = await runFlow(ctx, invocation).catch((e) => e);
@@ -207,7 +228,7 @@ test('a shop step goes to the arrow of its exit status, by its exit_codes', asyn
 
 test('an override on a shop step replaces the with value that its command reads', async () => {
   // The box's own code is 2, which exits with failure; the override's 1 exits with success.
-  const box = `{ use: steps.tag_release, with: { code: 2 }, ${ARROWS} }`;
+  const box = TAG_FAILS;
   const { result } = await runShopTask(box, [{ sets: 'code', value: 1 }]);
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
   // A key that the command does not read is in no with schema, so the override applies to no box.
@@ -255,18 +276,28 @@ async function rankBacklog(/** @type {string} */ box, /** @type {string[]} */ ch
   return { ctx, ...ids };
 }
 
+/** Copies of their own of the `RANK_LAST` backlogs whose chain several tests start from, which the file builds once each. */
+const RANK_LAST_COPIES = {
+  none: contextCopies(() => rankBacklog(RANK_LAST)),
+  X: contextCopies(() => rankBacklog(RANK_LAST, ['X'])),
+  FX: contextCopies(() => rankBacklog(RANK_LAST, ['F', 'X'])),
+};
+
+/** A copy of the `RANK_LAST` backlog whose chain is `chain` (`RANK_LAST_COPIES`). */
+const rankLast = (/** @type {keyof typeof RANK_LAST_COPIES} */ chain) => RANK_LAST_COPIES[chain]();
+
 /** The rank chain at HEAD. */
 const chainAtHead = (/** @type {any} */ ctx) => JSON.parse(git(ctx.backlogDir, 'show', 'HEAD:graphs/order.json'));
 
 test('rank at: last commits the unit last in the chain, in the box commit, with its Bl-Item trailer and note', async () => {
-  const { ctx, F, X } = await rankBacklog(RANK_LAST, ['X']);
+  const { ctx, F, X } = await rankLast('X');
   assert.deepEqual(await run(ctx, F), { ended: 'stop', status: 'done', outcome: 'success' });
   assert.deepEqual(chainAtHead(ctx), [X, F]);
   const message = git(ctx.backlogDir, 'log', '-1', '--format=%B');
   assert.match(message, new RegExp(`^${F}: first success\\n\\n${F} placed last\\n`));
   assert.match(message, new RegExp(`^Bl-Item: ${F}$`, 'm'));
   // The run state of the box's end is in the same commit.
-  assert.equal(JSON.parse(git(ctx.backlogDir, 'show', `HEAD:${itemDir(ctx, F).path}/state.json`)).status, 'done');
+  assert.equal(committedStateOf(ctx, F).status, 'done');
   // at: first puts it before the others.
   const first = await rankBacklog(RANK_LAST.replace('last', 'first'), ['X']);
   await run(first.ctx, first.F);
@@ -274,7 +305,7 @@ test('rank at: last commits the unit last in the chain, in the box commit, with 
 });
 
 test('rank on a unit that the chain holds changes no chain, and its note names the unit and its place', async () => {
-  const { ctx, F, X } = await rankBacklog(RANK_LAST, ['F', 'X']);
+  const { ctx, F, X } = await rankLast('FX');
   const before = git(ctx.backlogDir, 'rev-parse', 'HEAD:graphs/order.json');
   assert.equal((await run(ctx, F)).outcome, 'success');
   assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD:graphs/order.json'), before);
@@ -283,7 +314,7 @@ test('rank on a unit that the chain holds changes no chain, and its note names t
 });
 
 test("rank on a story places the story's feature, and its note names the feature", async () => {
-  const { ctx, F, S } = await rankBacklog(RANK_LAST);
+  const { ctx, F, S } = await rankLast('none');
   await setGraph(ctx, 'containment', { [S]: { unit: F } });
   assert.equal((await run(ctx, S)).outcome, 'success');
   assert.deepEqual(chainAtHead(ctx), [F]);
@@ -295,15 +326,21 @@ test("rank on a story places the story's feature, and its note names the feature
 
 test('rank_note_matches_committed_graph_write', async (t) => {
   // Another writer sets the chain after the rank step read it and before the box commits:
-  // [what, the box, the chain before, the other writer's chain, the chain at the end, the note or null for a crash]
+  // [what, the backlog with the chain before, the other writer's chain, the chain at the end, the note or null for a crash]
   const cases = [
-    ['placed, and the other writer placed it first', RANK_LAST, ['X'], ['F', 'X'], ['F', 'X'], null],
-    ['held, and the other writer moved it', RANK_LAST, ['F', 'X'], ['X', 'F'], ['X', 'F'], null],
-    ['placed, and the other writer added another unit', RANK_LAST, [], ['X'], ['X', 'F'], 'F placed last'],
-    ['held, and the other writer added after it', RANK_LAST, ['F'], ['F', 'X'], ['F', 'X'], 'F kept its place 1'],
+    ['placed, and the other writer placed it first', () => rankLast('X'), ['F', 'X'], ['F', 'X'], null],
+    ['held, and the other writer moved it', () => rankLast('FX'), ['X', 'F'], ['X', 'F'], null],
+    ['placed, and the other writer added another unit', () => rankLast('none'), ['X'], ['X', 'F'], 'F placed last'],
+    [
+      'held, and the other writer added after it',
+      () => rankBacklog(RANK_LAST, ['F']),
+      ['F', 'X'],
+      ['F', 'X'],
+      'F kept its place 1',
+    ],
   ];
-  for (const [what, box, before, other, after, note] of cases) {
-    const { ctx, F, X } = await rankBacklog(box, before);
+  for (const [what, backlog, other, after, note] of cases) {
+    const { ctx, F, X } = await backlog();
     const ids = { F, X };
     const rank = {
       ...STEPS.rank,
@@ -350,7 +387,7 @@ test('rank_note_matches_committed_graph_write', async (t) => {
 });
 
 test('rank on an item with no work unit is a crash that names the item and its type', async () => {
-  const { ctx, T } = await rankBacklog(RANK_LAST);
+  const { ctx, T } = await rankLast('none');
   const crash = await run(ctx, T);
   assert.equal(crash.name, 'FlowCrash');
   assert.match(crash.message, new RegExp(`^first: ${T} is a task, which is no work type`));
@@ -496,7 +533,7 @@ test('bl-next run on a loose story reaches the box after prepare with one repo c
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
   const repo_path = origins.web.path;
   assert.deepEqual(seen, [[{ repo: 'web', repo_path, worktree_path: worktree('web'), branch, base: 'main' }]]);
-  const state = JSON.parse(git(ctx.backlogDir, 'show', `HEAD:${itemDir(ctx, id).path}/state.json`));
+  const state = committedStateOf(ctx, id);
   assert.deepEqual(state.bases, { web: 'main' });
 });
 
@@ -534,8 +571,8 @@ test('bl-next run on a loose story goes from prepare through an agent session an
     runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue: CATALOGUE }),
   );
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
-  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `${id}: open success`);
-  const state = JSON.parse(git(ctx.backlogDir, 'show', `HEAD:${itemDir(ctx, id).path}/state.json`));
+  assertSubject(subjectAt(ctx.backlogDir), id, 'open', 'success');
+  const state = committedStateOf(ctx, id);
   assert.deepEqual(state.bases, { web: 'main' });
   assert.deepEqual(state.changes, { web: FORGE_CHANGE });
   const pushed = git(origins.web.path, 'ls-remote', 'origin', `refs/heads/${branch}`).split('\t')[0];
@@ -627,6 +664,9 @@ const taskListBacklog = (box = RUN_TASK_LIST) =>
     'config/items/task.yaml': `dir: tasks\n${itemStatusLines('task')}sections:\n  - name: Task List\n`,
   });
 
+/** A copy of its own of the `taskListBacklog` of `RUN_TASK_LIST`, which the file builds once. */
+const runTaskList = copies(() => taskListBacklog());
+
 /** A task of `ctx` whose `Task List` is `list`. */
 const listTask = (/** @type {any} */ ctx, /** @type {string} */ list) =>
   storeWrite(ctx, { message: 'chore: task' }, (w) => {
@@ -636,7 +676,7 @@ const listTask = (/** @type {any} */ ctx, /** @type {string} */ list) =>
   });
 
 test('bl-next run on a task whose box runs run_task_list ticks every item and reaches done', async () => {
-  const ctx = taskListBacklog();
+  const ctx = runTaskList();
   const id = await listTask(
     ctx,
     ['```sh', 'export A=1', '```', '', '- [ ] `test "$A" = 1`', '- [ ] `true`'].join('\n'),
@@ -644,15 +684,14 @@ test('bl-next run on a task whose box runs run_task_list ticks every item and re
   assert.deepEqual(await run(ctx, id), { ended: 'stop', status: 'done', outcome: 'success' });
   const document = readFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'index.md'), 'utf8');
   assert.match(document, /^- \[x\] `test "\$A" = 1`\n- \[x\] `true`$/m);
-  assert.deepEqual(git(ctx.backlogDir, 'log', '-3', '--format=%s').split('\n'), [
-    `${id}: first success`,
-    `${id}: first item 2 of 2 passed`,
-    `${id}: first item 1 of 2 passed`,
-  ]);
+  // One commit for each ticked item, then the box's commit.
+  const subjects = git(ctx.backlogDir, 'log', '-3', '--format=%s').split('\n');
+  assert.equal(subjects.filter((subject) => /\bitem\b/.test(subject)).length, 2);
+  assertSubject(subjects[0], id, 'first', 'success');
 });
 
 test("a task item's stdout and stderr reach bl's stderr, and nothing reaches bl's stdout", async () => {
-  const ctx = taskListBacklog();
+  const ctx = runTaskList();
   const id = await listTask(ctx, '- [ ] `echo to-stdout; echo to-stderr >&2`');
   const resultFile = join(mkTempDir('bl-task-result-'), 'result.json');
   const child = spawnSyncFiles(process.execPath, [FLOW_CHILD, ctx.backlogDir, id, 'run', resultFile], {
@@ -665,7 +704,7 @@ test("a task item's stdout and stderr reach bl's stderr, and nothing reaches bl'
 });
 
 test('a run_task_list box needs a with of one string section, and no other key', () => {
-  assert.doesNotThrow(() => taskListBacklog());
+  assert.doesNotThrow(() => runTaskList());
   for (const args of ['with: {},', 'with: { section: 1 },', 'with: { section: Task List, other: x },', '']) {
     const box = RUN_TASK_LIST.replace('with: { section: Task List },', args);
     assert.throws(() => taskListBacklog(box), /\/flows\/task\/steps\/first(\/with\/\w+)?: /, args);

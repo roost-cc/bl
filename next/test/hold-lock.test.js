@@ -10,11 +10,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'fs';
 import { join } from 'path';
-import { setTimeout as delay } from 'timers/promises';
 import { holderOf } from '../lib/kernel-lock.js';
 import { holdLock, holdLockInChild } from './helpers/hold-lock.js';
 import { spawnToFiles } from './helpers/spawn-files.js';
 import { mkTempDir } from './helpers/tempdir.js';
+import { waitUntil } from './helpers/wait-until.js';
 
 const KERNEL_LOCK = new URL('../lib/kernel-lock.js', import.meta.url).href;
 
@@ -30,7 +30,7 @@ async function prober(path) {
      for (;;) holderOf(process.argv[1]);`,
     path,
   ]);
-  while (!run.read().stdout.includes('probing')) await delay(5);
+  await waitUntil(() => (run.read().stdout.includes('probing') ? true : undefined), 'the probe of the child');
   return {
     stop: async () => {
       run.child.kill('SIGKILL');

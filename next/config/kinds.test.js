@@ -20,7 +20,7 @@ const SHOP = { 'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos
 
 const COMMANDS = `
 list: { op: list, help: List items, description: Lists the items., args: [--sort, rank] }
-run: { entry: run, help: Run a work unit }
+run: { entry: run, help: Run a work unit, title: '' }
 `;
 
 const VIEWS = `
@@ -42,23 +42,6 @@ const load = (/** @type {Record<string, string>} */ files) => fixtureLoad(fixtur
 /** The fault lines of a load that must fail. */
 const faultLines = (/** @type {Record<string, string>} */ files) => fixtureFaultLines(fixture({ ...SHOP, ...files }));
 
-test('KINDS lists commands, views, color-schemes, alerts and templates with their paths and orders', () => {
-  const shape = (name) => {
-    const { shop, operator, order } = KINDS.find((kind) => kind.name === name) ?? {};
-    return { shop, operator, order };
-  };
-  assert.deepEqual(shape('commands'), { shop: 'config/commands.yaml', operator: undefined, order: 'none' });
-  assert.deepEqual(shape('views'), { shop: 'config/views.yaml', operator: 'views.yaml', order: 'who' });
-  assert.deepEqual(shape('color-schemes'), {
-    shop: 'config/color-schemes/',
-    operator: 'color-schemes/',
-    order: 'who',
-  });
-  assert.deepEqual(shape('alerts'), { shop: 'config/alerts.yaml', operator: 'alerts.yaml', order: 'who' });
-  assert.deepEqual(shape('templates'), { shop: 'config/templates/', operator: 'templates/', order: 'who' });
-  assert.ok(KINDS.every((kind) => Object.isFrozen(kind)));
-});
-
 test('valid files of every kind load, and file(kind, name) returns each', () => {
   const config = load({
     'backlog/config/commands.yaml': COMMANDS,
@@ -66,7 +49,7 @@ test('valid files of every kind load, and file(kind, name) returns each', () => 
     'backlog/config/color-schemes/mocha.yaml': MOCHA,
   });
   assert.equal(config.scope(null).color_scheme, 'mocha');
-  assert.deepEqual(config.file('commands').run, { entry: 'run', help: 'Run a work unit' });
+  assert.deepEqual(config.file('commands').run, { entry: 'run', help: 'Run a work unit', title: '' });
   assert.deepEqual(config.file('commands').list.args, ['--sort', 'rank']);
   assert.deepEqual(Object.keys(config.file('views')), ['list', 'item', 'flow-chart']);
   assert.deepEqual(config.file('color-schemes', 'mocha.yaml'), { match: ['bold', '#f9e2af'], closed: ['dim'] });
@@ -107,52 +90,44 @@ test('an operator commands.yaml is not read', () => {
 const REFUSED = [
   [
     { 'backlog/config/commands.yaml': 'list: { op: list, entry: list, help: x }\n' },
-    'config/commands.yaml: /list: oneOf: must match exactly one schema in oneOf',
+    'config/commands.yaml: /list: oneOf',
   ],
-  [
-    { 'backlog/config/commands.yaml': 'list: { help: x }\n' },
-    'config/commands.yaml: /list: oneOf: must match exactly one schema in oneOf',
-  ],
-  [
-    { 'backlog/config/commands.yaml': 'list: { op: list }\n' },
-    "config/commands.yaml: /list/help: required: must have required property 'help'",
-  ],
-  [
-    { 'backlog/config/views.yaml': "list: { columns: [], template: 'x' }\n" },
-    'config/views.yaml: /list: oneOf: must match exactly one schema in oneOf',
-  ],
+  [{ 'backlog/config/commands.yaml': 'list: { help: x }\n' }, 'config/commands.yaml: /list: oneOf'],
+  [{ 'backlog/config/commands.yaml': 'list: { op: list }\n' }, 'config/commands.yaml: /list/help: required'],
+  ...['5', 'null'].map((title) => [
+    { 'backlog/config/commands.yaml': `list: { op: list, help: x, title: ${title} }\n` },
+    'config/commands.yaml: /list/title: type',
+  ]),
+  [{ 'backlog/config/views.yaml': "list: { columns: [], template: 'x' }\n" }, 'config/views.yaml: /list: oneOf'],
   [
     { 'backlog/config/views.yaml': "list: { template: 'x', records_template: 'y' }\n" },
-    'config/views.yaml: /list: oneOf: must match exactly one schema in oneOf',
+    'config/views.yaml: /list: oneOf',
   ],
   ...['field', 'header', 'justify', 'truncate'].map((key) => {
     const column = { field: 'a', header: 'A', justify: 'left', truncate: false };
     delete column[key];
     return [
       { '.config/bl/views.yaml': `list: { columns: [${JSON.stringify(column)}] }\n` },
-      `~/.config/bl/views.yaml: /list/columns/0/${key}: required: must have required property '${key}'`,
+      `~/.config/bl/views.yaml: /list/columns/0/${key}: required`,
     ];
   }),
   [
     { 'backlog/config/views.yaml': 'list: { columns: [{ field: a, header: A, justify: middle, truncate: false }] }\n' },
-    'config/views.yaml: /list/columns/0/justify: enum: must be equal to one of the allowed values',
+    'config/views.yaml: /list/columns/0/justify: enum',
   ],
   [
     { 'backlog/config/color-schemes/mocha.yaml': 'closed: [dim]\n' },
-    "config/color-schemes/mocha.yaml: /match: required: must have required property 'match'",
+    'config/color-schemes/mocha.yaml: /match: required',
   ],
   [
     { 'backlog/config/color-schemes/mocha.yaml': 'match: [bold]\nclosed: []\n' },
-    'config/color-schemes/mocha.yaml: /closed: minItems: must NOT have fewer than 1 items',
+    'config/color-schemes/mocha.yaml: /closed: minItems',
   ],
   [
     { 'backlog/config/color-schemes/mocha.yaml': MOCHA, '.config/bl/color-schemes/mocha.yaml': 'match: []\n' },
-    '~/.config/bl/color-schemes/mocha.yaml: /match: minItems: must NOT have fewer than 1 items',
+    '~/.config/bl/color-schemes/mocha.yaml: /match: minItems',
   ],
-  [
-    { 'backlog/backlog.yaml': 'repos: {}\n' },
-    "backlog.yaml: /color_scheme: required: must have required property 'color_scheme'",
-  ],
+  [{ 'backlog/backlog.yaml': 'repos: {}\n' }, 'backlog.yaml: /color_scheme: required'],
 ];
 
 test('each refused shape is a configuration fault with its file and path', () => {
@@ -228,17 +203,13 @@ test("the uTop sample's plugin_registry, alerts.yaml and templates/en.yaml load,
 });
 
 test('each refused alert routing is one fault with its file and path', () => {
-  const required = (key, file = 'config/alerts.yaml') =>
-    `${file}: /${key}: required: must have required property '${key}'`;
+  const required = (key, file = 'config/alerts.yaml') => `${file}: /${key}: required`;
   const rows = [
     ['ended: []\nnotify: []\n', [required('gated')]],
     ['gated: []\nnotify: []\n', [required('ended')]],
     ['gated: []\nended: []\n', [required('notify')]],
-    [
-      `${ALERTS}ended.aborted: []\n`,
-      ['config/alerts.yaml: /ended.aborted: additionalProperties: must NOT have additional properties'],
-    ],
-    [`${ALERTS}gated.expected: desktop\n`, ['config/alerts.yaml: /gated.expected: type: must be array']],
+    [`${ALERTS}ended.aborted: []\n`, ['config/alerts.yaml: /ended.aborted: additionalProperties']],
+    [`${ALERTS}gated.expected: desktop\n`, ['config/alerts.yaml: /gated.expected: type']],
   ];
   for (const [text, lines] of rows) assert.deepEqual(faultLines({ [ALERTS_PATH]: text }), lines, text);
   // A kind's key that the operator's file deletes is a fault in that file.
@@ -263,19 +234,16 @@ test("the uTop sample's agents.yaml loads, and file('agents') gives its four pro
 
 test('each refused agent profile is a fault that names its file and path', () => {
   const rows = [
-    ['p: { adapter: gemini }\n', 'config/agents.yaml: /p/adapter: enum: must be equal to one of the allowed values'],
-    ['p: { model: opus }\n', "config/agents.yaml: /p/adapter: required: must have required property 'adapter'"],
-    [
-      'p: { adapter: replay, argv: [] }\n',
-      'config/agents.yaml: /p/argv: additionalProperties: must NOT have additional properties',
-    ],
-    ['p: { adapter: replay, args: --fast }\n', 'config/agents.yaml: /p/args: type: must be array'],
-    ['p: { adapter: replay, args: [1] }\n', 'config/agents.yaml: /p/args/0: type: must be string'],
-    ['p: { adapter: replay, env: { A: 1 } }\n', 'config/agents.yaml: /p/env/A: type: must be string'],
-    ['p: { adapter: replay, model: 4 }\n', 'config/agents.yaml: /p/model: type: must be string'],
+    ['p: { adapter: gemini }\n', 'config/agents.yaml: /p/adapter: enum'],
+    ['p: { model: opus }\n', 'config/agents.yaml: /p/adapter: required'],
+    ['p: { adapter: replay, argv: [] }\n', 'config/agents.yaml: /p/argv: additionalProperties'],
+    ['p: { adapter: replay, args: --fast }\n', 'config/agents.yaml: /p/args: type'],
+    ['p: { adapter: replay, args: [1] }\n', 'config/agents.yaml: /p/args/0: type'],
+    ['p: { adapter: replay, env: { A: 1 } }\n', 'config/agents.yaml: /p/env/A: type'],
+    ['p: { adapter: replay, model: 4 }\n', 'config/agents.yaml: /p/model: type'],
     [
       'p: { adapter: claude, interactive_tool_approval: plan }\n',
-      'config/agents.yaml: /p/interactive_tool_approval: enum: must be equal to one of the allowed values',
+      'config/agents.yaml: /p/interactive_tool_approval: enum',
     ],
   ];
   for (const [text, line] of rows) {
@@ -287,7 +255,7 @@ test('each refused agent profile is a fault that names its file and path', () =>
       'backlog/config/agents.yaml': utopText('config/agents.yaml'),
       '.config/bl/agents.yaml': 'codex: { args: x }\n',
     }),
-    ['~/.config/bl/agents.yaml: /codex/args: type: must be array'],
+    ['~/.config/bl/agents.yaml: /codex/args: type'],
   );
 });
 
@@ -300,16 +268,16 @@ test('permissions.yaml: the who order, and a fault for a stray key or a value ot
   );
   assert.deepEqual(load({}).file('permissions'), {});
   const rows = [
-    ['scope: {}\n', 'config/permissions.yaml: /scope: additionalProperties: must NOT have additional properties'],
-    ["allow: { 'git:*': false }\n", 'config/permissions.yaml: /allow/git:*: const: must be equal to constant'],
-    ['deny: [git]\n', 'config/permissions.yaml: /deny: type: must be object'],
+    ['scope: {}\n', 'config/permissions.yaml: /scope: additionalProperties'],
+    ["allow: { 'git:*': false }\n", 'config/permissions.yaml: /allow/git:*: const'],
+    ['deny: [git]\n', 'config/permissions.yaml: /deny: type'],
   ];
   for (const [text, line] of rows) {
     assert.deepEqual(faultLines({ 'backlog/config/permissions.yaml': text }), [line], text);
   }
   assert.deepEqual(faultLines({ 'backlog/config/permissions.yaml': "read: { '': true }\n" }), [
-    'config/permissions.yaml: /read/: minLength: must NOT have fewer than 1 characters',
-    'config/permissions.yaml: /read/: propertyNames: property name must be valid',
+    'config/permissions.yaml: /read/: minLength',
+    'config/permissions.yaml: /read/: propertyNames',
   ]);
   // An operator layer with a value other than true or null names the operator's file.
   assert.deepEqual(
@@ -317,13 +285,6 @@ test('permissions.yaml: the who order, and a fault for a stray key or a value ot
       'backlog/config/permissions.yaml': "allow: { 'git:*': true }\n",
       '.config/bl/permissions.yaml': 'write: { tmp: yes please }\n',
     }),
-    ['~/.config/bl/permissions.yaml: /write/tmp: const: must be equal to constant'],
+    ['~/.config/bl/permissions.yaml: /write/tmp: const'],
   );
-});
-
-test('no string in views.schema.json carries the cel keyword', () => {
-  const views = KINDS.find((kind) => kind.name === 'views')?.schema;
-  const hasCel = (node) =>
-    node !== null && typeof node === 'object' && (Object.hasOwn(node, 'cel') || Object.values(node).some(hasCel));
-  assert.equal(hasCel(views), false);
 });

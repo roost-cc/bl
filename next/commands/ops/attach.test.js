@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
-import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
-import { git } from '../../test/helpers/git.js';
+import { copies, createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { assertSubject, git, subjectAt } from '../../test/helpers/git.js';
 import { candidates } from '../complete.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
@@ -14,7 +14,7 @@ import { OPS } from './index.js';
  * A backlog with `attach` and `detach` lines in `commands.yaml`, features F-1 and F-2, a draft
  * story S-1 and a started story S-2 (`in_progress`).
  */
-async function backlog() {
+async function buildBacklog() {
   const ctx = {
     ...engineBacklog({}, 'repos: {}\n', undefined, {
       'config/commands.yaml': [
@@ -35,11 +35,13 @@ async function backlog() {
   return ctx;
 }
 
+/** A copy of its own of the backlog of `buildBacklog`, which the file builds once. */
+const backlog = copies(buildBacklog);
+
 /** Run `bl-next <argv>` through `dispatch`, and give its record. */
 const run = async (ctx, ...argv) => /** @type {any} */ (await dispatch(argv, ctx)).result;
 
 const head = (ctx) => git(ctx.backlogDir, 'rev-parse', 'HEAD');
-const subject = (ctx) => git(ctx.backlogDir, 'log', '-1', '--format=%s');
 const containment = (ctx) => {
   const path = join(ctx.backlogDir, 'graphs/containment.json');
   return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
@@ -50,7 +52,7 @@ test('bl-next attach writes the edge in the slot that takes a feature, in one co
   const base = head(ctx);
   assert.deepEqual(await run(ctx, 'attach', 's-1', 'f-1'), { item_id: 'S-1', parent: 'F-1', slot: 'unit' });
   assert.equal(git(ctx.backlogDir, 'rev-list', '--count', `${base}..HEAD`), '1');
-  assert.equal(subject(ctx), 'S-1: attach to F-1 (bl attach)');
+  assertSubject(subjectAt(ctx.backlogDir), 'S-1', 'attach', 'F-1');
   assert.deepEqual(containment(ctx)['S-1'], { unit: 'F-1' });
 });
 
@@ -76,7 +78,7 @@ test('bl-next detach removes the edge in one commit; a detach from an item that 
 
   assert.deepEqual(await run(ctx, 'detach', 'S-1', 'F-1'), { item_id: 'S-1', parent: 'F-1', slot: 'unit' });
   assert.equal(git(ctx.backlogDir, 'rev-list', '--count', `${base}..HEAD`), '1');
-  assert.equal(subject(ctx), 'S-1: detach from F-1 (bl detach)');
+  assertSubject(subjectAt(ctx.backlogDir), 'S-1', 'detach', 'F-1');
   assert.equal(containment(ctx)['S-1'], undefined);
 });
 

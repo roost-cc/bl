@@ -1,7 +1,7 @@
 /**
  * `bl-reseed [<dir>]` on backlogs that `bl-init` made from a fixture seed, which the test then
- * replaces with a newer one: `planFile` case by case, `mergeFile` with git, each case of
- * `planFile` in a run, the report, the errors, a run that stopped between two writes, and
+ * replaces with a newer one: `planFile` case by case, `mergeFile` with git, a run with every case
+ * at once, the report, the errors, a run that stopped between two writes, and
  * `next/bin/bl-reseed` itself as a process.
  */
 
@@ -93,128 +93,6 @@ const sorted = (/** @type {Record<string, string>} */ map) => Object.entries(map
 
 /** A file that every seed of the case tests has, so a seed always lists one. */
 const KEEP = { 'keep.md': 'k\n' };
-
-/**
- * One case of `planFile` for the file `f.md`: its text in the old seed, in the shop after
- * `bl-init` (`null` deletes it, no key leaves it as `bl-init` wrote it) and in the new seed, and
- * what a run gives: the records, the exit code and the file's text afterwards (undefined: gone).
- * @type {{ name: string, old?: string, shop?: string|null, next?: string, records: object[],
- *   code: number, after: string|undefined }[]}
- */
-const CASES = [
-  {
-    name: 'a file that the shop did not edit is replaced',
-    old: 'a\n',
-    next: 'b\n',
-    records: [{ path: 'f.md', result: 'replaced' }],
-    code: 0,
-    after: 'b\n',
-  },
-  {
-    name: 'a file that only the shop edited is kept, with no record',
-    old: 'a\n',
-    shop: 'mine\n',
-    next: 'a\n',
-    records: [],
-    code: 0,
-    after: 'mine\n',
-  },
-  {
-    name: 'a file that both edited on other lines is merged',
-    old: '1\n2\n3\n4\n5\n',
-    shop: '1\n2\n3\n4\n5\n6\n',
-    next: '0\n1\n2\n3\n4\n5\n',
-    records: [{ path: 'f.md', result: 'merged' }],
-    code: 0,
-    after: '0\n1\n2\n3\n4\n5\n6\n',
-  },
-  {
-    name: 'a file that both edited on one line is a conflict with the markers shop, old seed and new seed',
-    old: 'x\n',
-    shop: 'z\n',
-    next: 'y\n',
-    records: [{ path: 'f.md', result: 'conflict', message: MARKERS }],
-    code: 1,
-    after: conflict('z\n', 'x\n', 'y\n'),
-  },
-  {
-    name: 'a seed file that the shop deleted is added',
-    old: 'a\n',
-    shop: null,
-    next: 'a\n',
-    records: [{ path: 'f.md', result: 'added' }],
-    code: 0,
-    after: 'a\n',
-  },
-  {
-    name: 'a file new in the seed that the shop does not have is added',
-    next: 'n\n',
-    records: [{ path: 'f.md', result: 'added' }],
-    code: 0,
-    after: 'n\n',
-  },
-  {
-    name: 'a file new in the seed where the shop has its own file is merged with an empty base, so a difference is a conflict',
-    shop: 'own\n',
-    next: 'seed\n',
-    records: [{ path: 'f.md', result: 'conflict', message: MARKERS }],
-    code: 1,
-    after: conflict('own\n', '', 'seed\n'),
-  },
-  {
-    name: 'a file new in the seed where the shop has its own empty file is a conflict',
-    shop: '',
-    next: 'seed\n',
-    records: [{ path: 'f.md', result: 'conflict', message: MARKERS }],
-    code: 1,
-    after: conflict('', '', 'seed\n'),
-  },
-  {
-    name: 'an empty file new in the seed where the shop has its own file is a conflict',
-    shop: 'own\n',
-    next: '',
-    records: [{ path: 'f.md', result: 'conflict', message: MARKERS }],
-    code: 1,
-    after: conflict('own\n', '', ''),
-  },
-  {
-    name: 'a file that the seed dropped and the shop did not edit is deleted',
-    old: 'a\n',
-    records: [{ path: 'f.md', result: 'deleted' }],
-    code: 0,
-    after: undefined,
-  },
-  {
-    name: 'a file that the seed dropped and the shop edited is kept and is a conflict',
-    old: 'a\n',
-    shop: 'mine\n',
-    records: [{ path: 'f.md', result: 'conflict', message: DROPPED }],
-    code: 1,
-    after: 'mine\n',
-  },
-  {
-    name: 'a file that the seed never had is untouched',
-    shop: 'mine\n',
-    records: [],
-    code: 0,
-    after: 'mine\n',
-  },
-];
-
-for (const c of CASES) {
-  test(`a run's plan for a file: ${c.name}`, async () => {
-    const side = (/** @type {string|undefined} */ text) => ({
-      ...KEEP,
-      ...(text === undefined ? {} : { 'f.md': text }),
-    });
-    const { dir, run } = await prepare(side(c.old), c.shop === undefined ? {} : { 'f.md': c.shop }, side(c.next));
-    const { code, records, stderr } = await run();
-    assert.equal(stderr, '');
-    assert.deepEqual(records, c.records);
-    assert.equal(code, c.code);
-    assert.deepEqual(files(dir), sorted({ ...KEEP, ...(c.after === undefined ? {} : { 'f.md': c.after }) }));
-  });
-}
 
 /**
  * Check that a run that stopped at any step that changes a file (`stepsOf`: a write, or a removal
@@ -401,6 +279,7 @@ const SHOP = {
   'clash.md': 'z\n',
   'missing.md': null,
   'own.md': 'own\n',
+  'own-empty.md': '',
   'dropped-edited.md': 'mine\n',
   'shop-file.md': 'shop\n',
 };
@@ -416,6 +295,7 @@ const NEXT = {
   'missing.md': 'm\n',
   'new.md': 'n\n',
   'own.md': 'seed\n',
+  'own-empty.md': 'seed\n',
   'sub/new.md': 'deep\n',
 };
 
@@ -429,6 +309,7 @@ const AFTER = sorted({
   'missing.md': 'm\n',
   'new.md': 'n\n',
   'own.md': conflict('own\n', '', 'seed\n'),
+  'own-empty.md': conflict('', '', 'seed\n'),
   'shop-file.md': 'shop\n',
   'shop-only.md': 'mine\n',
   'sub/new.md': 'deep\n',
@@ -447,6 +328,7 @@ test('a run prints one record per file in sorted order of the backlog path, exit
     { path: 'dropped.md', result: 'deleted' },
     { path: 'missing.md', result: 'added' },
     { path: 'new.md', result: 'added' },
+    { path: 'own-empty.md', result: 'conflict', message: MARKERS },
     { path: 'own.md', result: 'conflict', message: MARKERS },
     { path: 'sub/new.md', result: 'added' },
     { path: 'unedited.md', result: 'replaced' },
@@ -492,7 +374,7 @@ test('of two runs that overlap in one process, the second waits for the first an
 });
 
 test('a file that changes after the run read it keeps the change, whatever the run would do with it, and the run stops with an error', async () => {
-  /** Each case: the file f.md in the old seed, the shop and the new seed, as `CASES` gives it. */
+  /** Each case: the file f.md in the old seed, the shop and the new seed. */
   const cases = [
     { name: 'replaced', old: 'a\n', next: 'b\n' },
     { name: 'merged', old: '1\n2\n3\n4\n5\n', shop: '1\n2\n3\n4\n5\n6\n', next: '0\n1\n2\n3\n4\n5\n' },

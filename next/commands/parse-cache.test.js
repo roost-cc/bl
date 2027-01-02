@@ -13,7 +13,7 @@ countParses();
 const { candidates } = await import('./complete.js');
 const { OPS } = await import('./ops/index.js');
 const { replaceBuiltin } = await import('../test/helpers/dir-reads.js');
-const { createItems } = await import('../test/helpers/engine-backlog.js');
+const { copies, createItems } = await import('../test/helpers/engine-backlog.js');
 const { cacheFile, writtenRows } = await import('../test/helpers/parse-cache.js');
 const { signatureEntry } = await import('../test/helpers/signatures.js');
 const { utopBacklog } = await import('../test/helpers/utop-backlog.js');
@@ -25,7 +25,7 @@ const { record, recordReader } = await import('../store/record.js');
 const { digest, signedText } = await import('../store/signatures.js');
 
 /** A backlog with the stories S-1 and S-2, whose commands complete an item. */
-async function backlog() {
+async function buildBacklog() {
   const ctx = utopBacklog({ commands: 'state: { op: list, args: [--id], help: the items given }\n' });
   await createItems(ctx, [
     { type: 'story', state: { status: 'draft', run: 'idle' } },
@@ -33,6 +33,9 @@ async function backlog() {
   ]);
   return { ...ctx, ops: OPS };
 }
+
+/** A copy of its own of the backlog of `buildBacklog`, which the file builds once. */
+const backlog = copies(buildBacklog);
 
 /** The number of parses that `run` makes. */
 async function parsesOf(/** @type {() => unknown} */ run) {

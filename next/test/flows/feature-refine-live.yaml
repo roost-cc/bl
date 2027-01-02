@@ -1,0 +1,28 @@
+# Scenario 9 of next/test/utop-flows.test.js: the replay answer of a feature's `bl refine` on a
+# terminal. The session makes one story, asks the operator, and ends with the answer's result.
+# An entry matches the item's id as a whole word, not the prompt's words, so a prompt that says
+# the same thing in other words still gets its answer.
+entries:
+  - match: '\b(?<id>F-1)\b'
+    turns:
+      - run:
+          [
+            bl,
+            new,
+            story,
+            --title,
+            A file,
+            --parent,
+            '{{id}}',
+            --points,
+            '1',
+            --repos,
+            '[utop]',
+            --body-file,
+            '{{script_dir}}/story-body.md',
+          ]
+      - say: 'The cut of {{id}} is one story.'
+      - ask:
+          question: 'Approve the cut of {{id}}?'
+          choices:
+            yes: [{ result: { outcome: success, summary: 'One story.' } }]

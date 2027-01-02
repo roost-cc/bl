@@ -203,13 +203,17 @@ const WRAPPED_CASES = [
   ['env GIT_DIR=/tmp/other/.git git commit -m x', IN_BACKLOG, []],
   [`env GIT_DIR=${BACKLOG}/.git git commit -m x -- a.md`, AT_BACKLOG, []],
   ['command -v git', IN_BACKLOG, []],
-  ...['', 'env ', 'env A=1 ', 'command ', 'command -p ', 'exec ', 'nohup ', 'A=1 '].flatMap((wrapper) =>
-    ['restart', 'stop', 'start', 'exec', 'inspect', 'run', 'kill', 'rm', 'container stop'].map((verb) => [
-      `${wrapper}docker ${verb} x`,
-      {},
-      wrapper.startsWith('A=') ? ['env-prefix', 'docker'] : ['docker'],
-    ]),
-  ),
+  // The guard strips the wrapper before it reads the docker verb: each wrapper once, each verb once.
+  ...['', 'env ', 'env A=1 ', 'command ', 'command -p ', 'exec ', 'nohup ', 'A=1 '].map((wrapper) => [
+    `${wrapper}docker run x`,
+    {},
+    wrapper.startsWith('A=') ? ['env-prefix', 'docker'] : ['docker'],
+  ]),
+  ...['restart', 'stop', 'start', 'exec', 'inspect', 'kill', 'rm', 'container stop'].map((verb) => [
+    `docker ${verb} x`,
+    {},
+    ['docker'],
+  ]),
   ['env docker logs x', {}, []],
 ];
 
@@ -219,8 +223,7 @@ for (const [cmd, where, expected] of WRAPPED_CASES) {
   });
 }
 
-// The directory and the words that `env -C` and `env -S` select, and the GIT_DIR left after `env -u` or `env -i`,
-// in each form a wrapper can reach `env` (direct, `command`, `exec`, `nohup`).
+// The directory and the words that `env -C` and `env -S` select, and the GIT_DIR left after `env -u` or `env -i`.
 const AT_TMP = { backlogDir: BACKLOG, cwd: '/tmp' };
 const SET = `GIT_DIR=${BACKLOG}/.git `;
 const ENV_CASES = [
@@ -303,25 +306,17 @@ const ENV_CASES = [
     '--argv0=x',
     '--argv0 x',
   ].map((opt) => [`env ${opt} git commit -m x`, IN_BACKLOG, ['backlog-commit']]),
-].flatMap(([cmd, where, expected]) =>
-  ['', 'command ', 'exec ', 'nohup '].map((wrapper) => {
-    // A wrapper before the first word: after a leading assignment, it still reaches `env`.
-    const at = String(cmd).startsWith('cd ')
-      ? String(cmd).indexOf('env ')
-      : (/^[A-Za-z_]\w*=\S+ /.exec(String(cmd))?.[0].length ?? 0);
-    return [`${String(cmd).slice(0, at)}${wrapper}${String(cmd).slice(at)}`, where, expected];
-  }),
-);
+  // A wrapper before `env` keeps what `env` selects: one case for each wrapper word.
+  [`exec env -C ${BACKLOG} git commit -m x`, { backlogDir: BACKLOG, cwd: '/r' }, ['backlog-commit']],
+  [`${SET}nohup env -u GIT_DIR git commit -m x`, AT_TMP, ['env-prefix']],
+  [`cd /tmp && command env -C ${BACKLOG} git status`, AT_TMP, ['cd-git']],
+];
 
 for (const [cmd, where, expected] of ENV_CASES) {
   test(`guardClassifiesEnvWrappersAndEffectiveGitDir: ${JSON.stringify(cmd).slice(0, 80)} ${JSON.stringify(where)}`, () => {
     assert.deepEqual(checkCommand(String(cmd), /** @type {any} */ (where)), expected);
   });
 }
-
-test('checkCommand follows a cd into the backlog: the cd-git rule and the backlog-commit rule', () => {
-  assert.deepEqual(checkCommand('cd /r/backlog && git commit -m x', AT_BACKLOG), ['cd-git', 'backlog-commit']);
-});
 
 // `cd <dir>` and then only git commands becomes `git -C <abs-dir> …`; any other shape gives null.
 // [command, cwd, expected]

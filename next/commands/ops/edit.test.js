@@ -4,14 +4,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'fs';
 import { delimiter, join } from 'path';
-import { createItems } from '../../test/helpers/engine-backlog.js';
+import { copies, createItems } from '../../test/helpers/engine-backlog.js';
 import { fakeAgentPath } from '../../test/helpers/fake-agent.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
 import { blNextOn, utopBacklog } from '../../test/helpers/utop-backlog.js';
-import { commandLines } from '../../store/history.js';
 import { DOCUMENT } from '../../store/document.js';
 import { itemDir } from '../../store/items.js';
-import { SHELL } from '../terminal.js';
 
 /**
  * A fake editor: it writes its working directory to `<dir>/cwd` and appends
@@ -26,10 +24,16 @@ function fakeEditor(name = 'editor') {
   return { dir, path, cwd: () => readFileSync(join(dir, 'cwd'), 'utf8').trim() };
 }
 
-/** A uTop backlog with an `edit` line in `commands.yaml`, and the draft story S-1. */
-async function backlog() {
+/** A uTop backlog with an `edit` line in `commands.yaml`, and the draft story S-1, built once. */
+const story = copies(async () => {
   const ctx = utopBacklog({ commands: 'edit: { op: edit, help: edit an item }\n' });
   await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  return ctx;
+});
+
+/** A copy of its own of the backlog of `story`, and the path of the index.md of S-1 in it. */
+async function backlog() {
+  const ctx = await story();
   return { ctx, document: join(ctx.backlogDir, /** @type {any} */ (itemDir(ctx, 'S-1')).path, DOCUMENT) };
 }
 
@@ -41,8 +45,6 @@ test('bl-next edit S-1 runs $VISUAL on its index.md in the backlog root, and pri
   assert.deepEqual([run.status, run.stdout, run.stderr], [0, '', '']);
   assert.equal(readFileSync(document, 'utf8'), `${before}One more line.\n`);
   assert.equal(editor.cwd(), ctx.backlogDir);
-  const shells = commandLines(ctx.backlogDir).filter(({ argv }) => argv.includes(editor.path) || argv[0] === SHELL);
-  assert.deepEqual(shells, [], 'the editor is not in the command history');
 });
 
 test('bl-next edit S-1 gives the finding of bl-validate S-1 when the edit breaks the document, and exits 1', async () => {

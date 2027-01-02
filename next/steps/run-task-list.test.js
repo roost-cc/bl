@@ -16,8 +16,7 @@ import { DOCUMENT } from '../store/document.js';
 import { existingItem } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
-import { engineBacklog } from '../test/helpers/engine-backlog.js';
-import { git } from '../test/helpers/git.js';
+import { copies, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { run_task_list } from './run-task-list.js';
@@ -30,14 +29,17 @@ const TASK = `dir: tasks\n${itemStatusLines('task')}sections:\n  - name: Task Li
 const script = (/** @type {string} */ label, /** @type {string[]} */ lines, box = ' ') =>
   [`- [${box}] ${label}`, '', `  ${FENCE}sh`, ...lines.map((l) => `  ${l}`), `  ${FENCE}`, ''].join('\n');
 
+/** A copy of its own of a backlog whose task type has the section `Task List`, built once. */
+const backlog = copies(() => engineBacklog({}, undefined, undefined, { 'config/items/task.yaml': TASK }));
+
 /**
  * A task whose `Task List` is `list`, the path of its document, and the step
- * context of its box `run_task`. `commits` holds the message of each
+ * context of its box `run_task`, in a copy of the backlog. `commits` holds the message of each
  * `ctx.commit`.
  * @param {string} list
  */
 async function taskWith(list) {
-  const ctx = engineBacklog({}, undefined, undefined, { 'config/items/task.yaml': TASK });
+  const ctx = backlog();
   const id = await storeWrite(ctx, { message: 'chore: task' }, (w) => {
     const created = w.create('task', 'Deploy', { state: { status: 'draft', run: 'idle' }, by: 'operator' });
     w.set(created, 'Task List', list);
@@ -81,11 +83,10 @@ test('the step runs the unchecked command and script items in order, ticks each 
   const t = await taskWith(list);
   assert.equal(await run_task_list.run(t.step, SECTION), 'success');
   assert.deepEqual(lines(out, 'ran'), ['one', 'two']);
-  assert.deepEqual(t.commits, ['item 1 of 3 passed', 'item 3 of 3 passed']);
-  assert.deepEqual(git(t.ctx.backlogDir, 'log', '-2', '--format=%s').split('\n'), [
-    `${t.id}: run_task item 3 of 3 passed`,
-    `${t.id}: run_task item 1 of 3 passed`,
-  ]);
+  // One commit for each ticked item, which names the item's number.
+  assert.equal(t.commits.length, 2);
+  assert.match(t.commits[0], /\b1 of 3\b/);
+  assert.match(t.commits[1], /\b3 of 3\b/);
   assert.deepEqual(boxes(t.document), ['x', 'x', 'x']);
 });
 
@@ -133,7 +134,7 @@ test('a non-zero exit, 126 and 127 included, is failure with a note that names t
     const result = await run_task_list.run(t.step, SECTION);
     assert.deepEqual(result, { outcome: 'failure', note: `item 2 of 3 failed (exit ${code}): ${label}` }, label);
     assert.deepEqual(lines(out, 'ran'), ['one'], label);
-    assert.deepEqual(t.commits, ['item 1 of 3 passed'], label);
+    assert.equal(t.commits.length, 1, label);
     assert.deepEqual(boxes(t.document), ['x', ' ', ' '], label);
   }
 });

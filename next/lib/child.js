@@ -24,7 +24,8 @@
  * raised (no listener runs during a synchronous wait) does not apply. A child
  * that a signal ended is a failed child for its caller. `opts.signal` (an
  * `AbortSignal`) sends SIGTERM to the child, then SIGKILL if it still runs
- * `SIGKILL_AFTER_MS` (10 s) later, and the wait returns when the child exits.
+ * `opts.sigkillAfter` ms later (by default `SIGKILL_AFTER_MS`, 10 s), and the
+ * wait returns when the child exits.
  * The module's `exit` listener sends SIGTERM to every long child that is
  * still running. `bl` does not wait for it and sends no SIGKILL, so a child
  * that handles or ignores SIGTERM can outlive `bl`.
@@ -144,7 +145,8 @@ let kept = null;
 
 /**
  * How long a long child may run after its stop signal sends it SIGTERM, in ms,
- * before `runLongChild` sends it SIGKILL. A process scope's
+ * before `runLongChild` sends it SIGKILL, when the caller gives no
+ * `sigkillAfter`. A process scope's
  * `TimeoutStopSec` is the same time (`process-scope.js`).
  */
 export const SIGKILL_AFTER_MS = 10_000;
@@ -176,10 +178,10 @@ process.on('exit', () => {
  * @param {string} command
  * @param {readonly string[]} [args]
  * @param {import('child_process').SpawnOptions & { encoding?: BufferEncoding | 'buffer', record?: boolean,
- *   recordArgv?: readonly string[] }} [opts]
+ *   recordArgv?: readonly string[], sigkillAfter?: number }} [opts]
  *   `opts.recordArgv` is the argv the command history records, when a wrapper execs it;
  *   `opts.signal` sends SIGTERM to the child when it fires, then SIGKILL if
- *   the child still runs `SIGKILL_AFTER_MS` later
+ *   the child still runs `opts.sigkillAfter` ms later (default `SIGKILL_AFTER_MS`)
  * @returns {Promise<ChildResult>}
  */
 export async function runLongChild(command, args = [], opts = {}) {
@@ -188,7 +190,7 @@ export async function runLongChild(command, args = [], opts = {}) {
   longChildren.add(controller);
   try {
     return await spawnRecorded([command, ...args], opts, async (rest, keep) =>
-      spawnFiles(command, args, { ...rest, shell: false, signal, sigkillAfter: SIGKILL_AFTER_MS, keep }),
+      spawnFiles(command, args, { sigkillAfter: SIGKILL_AFTER_MS, ...rest, shell: false, signal, keep }),
     );
   } finally {
     longChildren.delete(controller);

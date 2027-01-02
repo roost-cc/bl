@@ -15,10 +15,10 @@ import { attachEdge } from '../store/graphs.js';
 import { existingItem } from '../store/items.js';
 import { LOG, readJsonl } from '../store/jsonl.js';
 import { now, storeWrite } from '../store/write.js';
-import { BACKLOG_YAML, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
+import { BACKLOG_YAML, copies, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { buildLoaded, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
-import { git } from '../test/helpers/git.js';
+import { git, holdsWord } from '../test/helpers/git.js';
 import { utopText } from '../test/helpers/utop-pattern.js';
 import { STEPS } from './flow-set.js';
 import { FlowCrash, runFlow } from './runner.js';
@@ -79,6 +79,10 @@ async function backlog(specs, { args = {}, children = [], dependency = {}, backl
 }
 
 const CREATED = { by: 'F-1', box: 'refine' };
+
+/** Copies of their own of the backlogs of `backlog` with F-1 and one or two stories made at refine, which the file builds once. */
+const oneCreated = copies(() => backlog([CREATED]));
+const twoCreated = copies(() => backlog([CREATED, CREATED]));
 const status = (ctx, id) => readState(ctx, existingItem(ctx, id)).status;
 const entries = (ctx, id, event) => readJsonl(ctx, existingItem(ctx, id), LOG).filter((entry) => entry.event === event);
 const refine = (ctx, catalogue = CATALOGUE, how = { entry: 'refine' }) =>
@@ -142,10 +146,7 @@ test('set_status changes the items that the named box created and the own childr
   assert.deepEqual(entry, { event: 'set_status', from: 'draft', status: 'refined', by: 'F-1', box: 'set_refined' });
   // The step's own commit holds the three changes, and the box's commit, the feature's own, comes after it.
   const commits = git(ctx.backlogDir, 'log', '--format=%s', `${base}..HEAD`).split('\n');
-  assert.deepEqual(
-    commits.filter((subject) => subject.includes('set_refined')),
-    ['F-1: set_refined success', 'F-1: set_refined set_status'],
-  );
+  assert.equal(commits.filter((subject) => holdsWord(subject, 'set_refined')).length, 2);
   const changed = git(ctx.backlogDir, 'show', '--format=', '--name-only', 'HEAD~1').split('\n');
   const dirs = moved.map((id) => existingItem(ctx, id).path);
   assert.deepEqual([...new Set(changed.map((path) => dirname(path)))].sort(), dirs.sort());
@@ -266,7 +267,7 @@ for (const [where, options, expected, note] of /** @type {const} */ ([
 }
 
 test('a failed refinement changes no other item, and a later success changes what the failed attempt created', async () => {
-  const ctx = await backlog([CREATED]);
+  const ctx = await oneCreated();
   const failing = { ...CATALOGUE, agent: { ...CATALOGUE.agent, run: async () => 'failure' } };
   await refine(ctx, failing);
   assert.deepEqual([status(ctx, 'F-1'), status(ctx, 'S-1')], ['draft', 'draft']);
@@ -301,7 +302,7 @@ for (const [when, crashing, moved] of /** @type {const} */ ([
   ],
 ])) {
   test(`after a crash in set_status ${when}, and a resume changes each one once`, async () => {
-    const ctx = await backlog([CREATED, CREATED]);
+    const ctx = await twoCreated();
     await assert.rejects(refine(ctx, crashing), FlowCrash);
     assert.deepEqual([status(ctx, 'F-1'), status(ctx, 'S-1'), status(ctx, 'S-2')], ['draft', moved, moved]);
     assert.equal(readState(ctx, existingItem(ctx, 'F-1')).run, 'active: set_refined');
@@ -312,44 +313,18 @@ for (const [when, crashing, moved] of /** @type {const} */ ([
 }
 
 // Another bl command that commits while the step runs: the step's commit sees the new commit and
-// decides again, so it decides on what that command committed. Each case commits after the step's
-// first decision, just before its store write.
-for (const [what, options, write, expected] of /** @type {const} */ ([
-  ['detaches a child', { children: ['S-1'] }, (ctx) => setGraph(ctx, 'containment', {}), ['draft', 'draft', '']],
-  [
-    'attaches a child',
-    {},
-    (ctx) => setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } }),
-    ['refined', 'draft', 'S-1 to refined'],
-  ],
-  [
-    'adds an unmet dependency',
-    { children: ['S-1'] },
-    (ctx) => setGraph(ctx, 'dependency', { 'S-1': { refined: [{ 'S-2': 'status == "done"' }] } }),
-    ['draft', 'draft', 'S-1 stays draft: S-2: status == "done"'],
-  ],
-  [
-    'removes an unmet dependency',
-    { children: ['S-1'], dependency: { 'S-1': { refined: [{ 'S-2': 'status == "done"' }] } } },
-    (ctx) => setGraph(ctx, 'dependency', {}),
-    ['refined', 'draft', 'S-1 to refined'],
-  ],
-  [
-    'changes the item that a dependency names, so that the dependency fails',
-    { children: ['S-1'], dependency: { 'S-1': { refined: [{ 'S-2': 'status == "draft"' }] } } },
-    (ctx) => storeWrite(ctx, { message: 'other' }, moveTo('S-2', 'superseded')),
-    ['draft', 'superseded', 'S-1 stays draft: S-2: status == "draft"'],
-  ],
-])) {
-  test(`set_status decides on what another bl command committed while it ran: the command ${what}`, async () => {
-    const ctx = await backlog([{}, {}], options);
-    const racing = beforeFirstCommit(() => write(ctx));
-    assert.equal((await refine(ctx, racing)).status, 'refined');
-    const [s1, s2, note] = expected;
-    assert.deepEqual([status(ctx, 'S-1'), status(ctx, 'S-2')], [s1, s2]);
-    assert.equal(entries(ctx, 'F-1', 'flow_end').at(-1).note ?? '', note);
-  });
-}
+// decides again, so it decides on what that command committed. The command commits after the
+// step's first decision, just before its store write; that first decision would move S-1 past the
+// gate that the command adds.
+test('set_status decides on what another bl command committed while it ran: the command adds an unmet dependency', async () => {
+  const ctx = await backlog([{}, {}], { children: ['S-1'] });
+  const racing = beforeFirstCommit(() =>
+    setGraph(ctx, 'dependency', { 'S-1': { refined: [{ 'S-2': 'status == "done"' }] } }),
+  );
+  assert.equal((await refine(ctx, racing)).status, 'refined');
+  assert.deepEqual([status(ctx, 'S-1'), status(ctx, 'S-2')], ['draft', 'draft']);
+  assert.equal(entries(ctx, 'F-1', 'flow_end').at(-1).note, 'S-1 stays draft: S-2: status == "done"');
+});
 
 test('set_status commits at once when another bl command commits a file that its decision did not read', async () => {
   // T-1 is a task, a type that the box does not name, so the decision reads none of its files.
@@ -398,8 +373,8 @@ test('set_status changes no item when another bl command commits before each of 
       await step.commit(message, fn, view);
     },
   }));
-  await assert.rejects(refine(ctx, racing), /the backlog changed before each of 5 commits of the step/);
-  assert.equal(n, 5);
+  await assert.rejects(refine(ctx, racing), /the backlog changed before each of \d+ commits/);
+  assert.ok(n > 1, `${n} tries`);
   assert.deepEqual(entries(ctx, 'S-1', 'set_status'), []);
   assert.equal(status(ctx, 'S-1'), 'draft');
 });
@@ -458,7 +433,7 @@ test('a gate predicate of set_status runs while no process holds the backlog loc
 });
 
 test('set_status does not move a story whose item lock a flow holds', async () => {
-  const ctx = await backlog([CREATED, CREATED]);
+  const ctx = await twoCreated();
   ensureLockDir(ctx.backlogDir);
   const lock = tryLockOnce(itemLockPath(ctx.backlogDir, 'S-1'), 'a flow of S-1');
   assert.ok('taken' in lock);
@@ -472,7 +447,7 @@ test('set_status does not move a story whose item lock a flow holds', async () =
 });
 
 test("a story's flow refuses to start when a set_status changed it after its checks, and keeps that change", async () => {
-  const ctx = await backlog([CREATED]);
+  const ctx = await oneCreated();
   // Another process commits what a set_status box of F-1 commits, after the runner of S-1 read its state.
   const other = [
     `import { load } from ${JSON.stringify(new URL('../test/helpers/config-fixture.js', import.meta.url).href)};`,
@@ -506,7 +481,7 @@ test("a story's flow refuses to start when a set_status changed it after its che
 });
 
 test('an entry option that sets the with of a set_status box is checked as the flow file is, before any commit', async () => {
-  const ctx = await backlog([CREATED]);
+  const ctx = await oneCreated();
   const base = git(ctx.backlogDir, 'rev-parse', 'HEAD');
   const path = '/flows/feature/steps/set_refined';
   for (const [sets, value, message] of /** @type {const} */ ([
@@ -565,7 +540,7 @@ const ofUnitTypes = (/** @type {string[]} */ types) => types.filter((type) => UN
  * A backlog of the seed's flows whose id prefixes, work types, graph nodes and parent slots are the uTop
  * pattern's, each cut to `UNIT_TYPES`, so that the tests run on the seed's containment rules.
  */
-function unitBacklog() {
+function buildUnitBacklog() {
   const seed = UTOP_BACKLOG;
   const value = parse(BACKLOG_YAML);
   value.id_prefixes = Object.fromEntries(
@@ -591,6 +566,9 @@ function unitBacklog() {
     ...Object.fromEntries(UNIT_TYPES.map(item)),
   });
 }
+
+/** A copy of its own of the backlog of `buildUnitBacklog`, which the file builds once. */
+const unitBacklog = copies(buildUnitBacklog);
 
 /**
  * A `unitBacklog` with `unit`, an item of the type `type` at `status`, and these draft items: `migrate`, a

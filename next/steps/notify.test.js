@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { parse } from 'yaml';
 import { record } from '../store/record.js';
 import { fixture, load } from '../test/helpers/config-fixture.js';
-import { createItems } from '../test/helpers/engine-backlog.js';
+import { contextCopies, createItems } from '../test/helpers/engine-backlog.js';
+import { faultFacts } from '../test/helpers/faults.js';
 import { BELL_ROUTES, channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
 import { build, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { utopText } from '../test/helpers/utop-pattern.js';
@@ -60,7 +61,8 @@ test('templateText throws an error that names a language with no file, and a mis
 
 /**
  * The faults of `alertFaults` on the uTop flow set, with the alerts layers `alerts` (shop first)
- * and the language files `files`, name → texts, as `file: path: rule: message` lines.
+ * and the language files `files`, name → texts, as `<file>: <path>: <rule>`; the path names the
+ * class or the template.
  * @param {Record<string, any>[]} alerts
  * @param {Record<string, Record<string, string>>} files
  */
@@ -77,7 +79,7 @@ function alertLines(alerts, files) {
       kind === 'alerts' ? alertLayers : [{ file: `templates/${name}`, pointer: '', patch: files[name] }],
     names: () => Object.keys(files),
   });
-  return alertFaults(configured, UTOP_SET).map((f) => `${f.file}: ${f.path}: ${f.rule}: ${f.message}`);
+  return faultFacts(alertFaults(configured, UTOP_SET));
 }
 
 const UTOP_SET = build(UTOP, UTOP_STEPS);
@@ -90,8 +92,8 @@ test("alertFaults gives a fault for a gated.<class> key that no gate entry gives
   const shop = { ...ALERTS, 'gated.expectd': [] };
   const operator = { 'gated.needs_operater_action': ['bell'], 'gated.expected': ['bell'] };
   assert.deepEqual(alertLines([shop, operator], { 'en.yaml': EN }), [
-    "alerts.yaml: /gated.expectd: alert: no gate entry has the class 'expectd'",
-    "~/alerts.yaml: /gated.needs_operater_action: alert: no gate entry has the class 'needs_operater_action'",
+    'alerts.yaml: /gated.expectd: alert',
+    '~/alerts.yaml: /gated.needs_operater_action: alert',
   ]);
 });
 
@@ -100,9 +102,9 @@ test("alertFaults gives a fault for each alert kind's text and notify box's temp
     Object.fromEntries(Object.entries(EN).filter(([name]) => !names.includes(name)));
   const files = { 'en.yaml': without('gated', 'escalation_waiting'), 'de.yaml': without('ended') };
   assert.deepEqual(alertLines([ALERTS], files).sort(), [
-    "templates/de.yaml: /ended: template: templates/de.yaml has no template named 'ended'",
-    "templates/en.yaml: /escalation_waiting: template: templates/en.yaml has no template named 'escalation_waiting'",
-    "templates/en.yaml: /gated: template: templates/en.yaml has no template named 'gated'",
+    'templates/de.yaml: /ended: template',
+    'templates/en.yaml: /escalation_waiting: template',
+    'templates/en.yaml: /gated: template',
   ]);
 });
 
@@ -115,12 +117,29 @@ test("alertFaults gives a fault for each alert kind's text and notify box's temp
  * @param {Record<string, number>} [codes]
  * @param {string|null} [texts]
  */
-async function alertContext(alerts = BELL_ROUTES, codes = { terminal: 0, bell: 0 }, texts) {
+async function alertContext(alerts, codes, texts) {
+  const { ctx, id } =
+    alerts === undefined && codes === undefined && texts === undefined
+      ? await defaultTask()
+      : await taskBacklog(alerts, codes, texts);
+  return { ...ctx, id, type: 'task', box: 'review/check', record: record(ctx, id) };
+}
+
+/**
+ * The backlog of `alertContext`, with its task, and the task's id.
+ * @param {string} [alerts]
+ * @param {Record<string, number>} [codes]
+ * @param {string|null} [texts]
+ */
+async function taskBacklog(alerts = BELL_ROUTES, codes = { terminal: 0, bell: 0 }, texts) {
   const channels = Object.fromEntries(Object.entries(codes).map(([name, code]) => [name, channel(name, code)]));
   const ctx = notifyBacklog({ channels, alerts, texts });
   const [id] = await createItems(ctx, [{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
-  return { ...ctx, id, type: 'task', box: 'review/check', record: record(ctx, id) };
+  return { ctx, id };
 }
+
+/** A copy of its own of the default `taskBacklog`, which the file builds once. */
+const defaultTask = contextCopies(() => taskBacklog());
 
 test('sendAlert routes a gated alert by every class, and its text gets the first condition, its class and box.name', async () => {
   const ctx = await alertContext();

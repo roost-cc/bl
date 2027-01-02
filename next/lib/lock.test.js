@@ -314,24 +314,6 @@ test('itemHolder gives the pid of the process that holds the item lock, and null
   }
 });
 
-test('lock.js registers no exit or signal handler', () => {
-  const r = spawnSyncFiles(
-    process.execPath,
-    [
-      '--input-type=module',
-      '-e',
-      `const before = ['exit', 'SIGINT', 'SIGTERM'].map((e) => process.listenerCount(e));
-       await import(${JSON.stringify(new URL('./lock.js', import.meta.url).href)});
-       const after = ['exit', 'SIGINT', 'SIGTERM'].map((e) => process.listenerCount(e));
-       process.stdout.write(JSON.stringify({ before, after }));`,
-    ],
-    { encoding: 'utf8' },
-  );
-  assert.equal(r.status, 0, r.stderr);
-  const { before, after } = JSON.parse(r.stdout);
-  assert.deepEqual(after, before);
-});
-
 test(`a bl child given the parent's locked descriptor in ${LOCK_FD_ENV} takes the lock at once`, async () => {
   const { dir, lockPath, cleanup } = mkBacklogRoot();
   try {

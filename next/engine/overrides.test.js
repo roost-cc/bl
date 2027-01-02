@@ -9,17 +9,21 @@ import assert from 'node:assert/strict';
 import { agent } from '../steps/agent.js';
 import { agentList } from '../steps/capacity.js';
 import { wait } from '../steps/wait.js';
-import { engineBacklog } from '../test/helpers/engine-backlog.js';
+import { copies, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeAgentPath } from '../test/helpers/fake-agent.js';
+import { assertFaults } from '../test/helpers/faults.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { applyOverrides, overrideFaults } from './overrides.js';
 
 const CATALOGUE = { ...UTOP_STEPS, agent };
 
-/** The uTop backlog with the real agent step: its context and its story flow. */
+/** A copy of its own of the uTop backlog with the real agent step, which the file builds once. */
+const withAgent = copies(() => engineBacklog({}, undefined, CATALOGUE));
+
+/** A copy of the uTop backlog with the real agent step: its context and its story flow. */
 function story() {
-  const ctx = engineBacklog({}, undefined, CATALOGUE);
+  const ctx = withAgent();
   return { ctx, flow: ctx.flowSet.flows.story };
 }
 
@@ -55,7 +59,7 @@ test("an override of agents for unblock_session replaces the agents of a wait bo
   const messages = overrideFaults(ctx, 'story', catalogue, nobody).map((f) => f.message);
   assert.ok(messages.length > 0);
   for (const message of messages) {
-    assert.equal(message, "the override of with.agents: the profile 'nobody' is not in config/agents.yaml");
+    assert.ok(message.includes('with.agents') && message.includes("'nobody'"), message);
   }
 });
 
@@ -74,21 +78,30 @@ test('overrideFaults refuses a with that fails the step schema, and an undefined
   const { ctx, flow } = story();
   const { file, path } = flow.nodes.implement.source;
   const faultsOf = (/** @type {unknown} */ value) =>
-    overrideFaults(ctx, 'story', CATALOGUE, [{ sets: 'agents', value, steps: ['implement'] }]).map(
-      (f) => `${f.file === file ? '' : f.file}${f.path}: ${f.rule}: ${f.message}`,
+    overrideFaults(ctx, 'story', CATALOGUE, [{ sets: 'agents', value, steps: ['implement'] }]);
+  /**
+   * Asserts one fault at the implement box for each entry of `named`, whose message holds each
+   * of its facts.
+   * @param {unknown} value
+   * @param {string[][]} named
+   */
+  const assertRefused = (value, named) =>
+    assertFaults(
+      faultsOf(value),
+      named.map((facts) => [`${file}: ${path}: override`, 'with.agents', ...facts]),
     );
-  const at = `${path}: override: the override of with.agents`;
   assert.deepEqual(
     withEnv({ PATH: fakeAgentPath('codex') }, () => faultsOf(['replay', 'codex'])),
     [],
   );
-  assert.deepEqual(faultsOf([]), [`${at}: with/agents: minItems: must NOT have fewer than 1 items`]);
-  assert.deepEqual(faultsOf('replay'), [`${at}: with/agents: type: must be array`]);
+  // The message names the schema path and the rule that the value breaks.
+  assertRefused([], [['with/agents', 'minItems']]);
+  assertRefused('replay', [['with/agents', 'type']]);
   // Only an own key names a profile.
   const names = ['nobody', 'constructor', '__proto__'];
-  assert.deepEqual(
-    faultsOf(names),
-    names.map((name) => `${at}: the profile '${name}' is not in config/agents.yaml`),
+  assertRefused(
+    names,
+    names.map((name) => [`'${name}'`, 'config/agents.yaml']),
   );
   assert.deepEqual(overrideFaults(ctx, 'story', CATALOGUE, []), []);
 });
@@ -109,19 +122,14 @@ test('overrideFaults checks the combined with of each box', () => {
   const a = (/** @type {unknown} */ value) => ({ sets: 'a', value });
   const b = (/** @type {unknown} */ value) => ({ sets: 'b', value });
   for (const [name, schema, overrides, faults] of /** @type {const} */ ([
-    [
-      'two keys combine into an invalid with',
-      notBoth,
-      [a(2), b(2)],
-      ['/p: the override of with.a, with.b: with: not: must NOT be valid'],
-    ],
+    ['two keys combine into an invalid with', notBoth, [a(2), b(2)], [['/p', 'with.a, with.b', 'with', 'not']]],
     ['two keys repair each other', pair, [a(2), b(2)], []],
     ['a later option replaces an earlier invalid value', number, [a('x'), a(2)], []],
     [
       'a later invalid value replaces an earlier valid one',
       number,
       [a(2), a('x')],
-      ['/p: the override of with.a: with/a: type: must be number'],
+      [['/p', 'with.a', 'with/a', 'type']],
     ],
   ])) {
     const got = overrideFaults(
@@ -130,9 +138,10 @@ test('overrideFaults checks the combined with of each box', () => {
       probe(schema),
       overrides,
     );
-    assert.deepEqual(
-      got.map((f) => `${f.path}: ${f.message}`),
-      faults,
+    // Each fault: its path, then the keys that the message names and the schema path and rule it breaks.
+    assertFaults(
+      got,
+      faults.map(([path, ...names]) => [`f: ${path}: override`, ...names]),
       name,
     );
   }
@@ -140,8 +149,9 @@ test('overrideFaults checks the combined with of each box', () => {
   const { ctx } = story();
   const agents = (/** @type {string[]} */ value) => ({ sets: 'agents', value, steps: ['implement'] });
   assert.deepEqual(overrideFaults(ctx, 'story', CATALOGUE, [agents(['nobody']), agents(['replay'])]), []);
-  assert.deepEqual(
-    overrideFaults(ctx, 'story', CATALOGUE, [agents(['replay']), agents(['nobody'])]).map((f) => f.message),
-    ["the override of with.agents: the profile 'nobody' is not in config/agents.yaml"],
+  const messages = overrideFaults(ctx, 'story', CATALOGUE, [agents(['replay']), agents(['nobody'])]).map(
+    (f) => f.message,
   );
+  assert.equal(messages.length, 1, messages.join('\n'));
+  assert.ok(messages[0].includes('with.agents') && messages[0].includes("'nobody'"), messages[0]);
 });

@@ -19,7 +19,7 @@ import fs, { chmodSync, writeFileSync } from 'fs';
 import { syncBuiltinESMExports } from 'module';
 import { delimiter, join } from 'path';
 import { pathToFileURL } from 'url';
-import { SIGKILL_AFTER_MS, runChild } from './child.js';
+import { runChild } from './child.js';
 import { inBox } from './command-history.js';
 import {
   isPidAlive,
@@ -35,6 +35,7 @@ import {
 import { ignoresSigterm } from '../test/helpers/ignores-sigterm.js';
 import { recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { recordTimers } from '../test/helpers/timers.js';
 
 const probe = scopeAvailable();
 const skip = probe.ok ? false : probe.why;
@@ -82,23 +83,27 @@ test(
   },
 );
 
-test('a scoped capture returns when the command exits, though a child it left holds its stdout', { skip }, async () => {
-  const unit = scopeUnitName(UNIT, 6);
-  try {
-    const started = Date.now();
-    const r = await scopedSpawn(unit)('bash', ['-c', 'setsid sleep 300 & echo done; exit 2'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 30_000,
-    });
-    assert.equal(r.status, 2, `${r.error?.message ?? ''}`);
-    assert.equal(r.stdout, 'done\n');
-    assert.ok(Date.now() - started < 20_000, 'not held until the sleep or the timeout');
-    assert.ok(eventually(() => scopeProcesses(unit).some((p) => p.command === 'sleep 300')));
-  } finally {
-    stopScope(unit);
-  }
-});
+// The test's timeout is below the capture's 30 s timeout and the sleep: a capture held until
+// either one fails the test.
+test(
+  'a scoped capture returns when the command exits, though a child it left holds its stdout',
+  { skip, timeout: 20_000 },
+  async () => {
+    const unit = scopeUnitName(UNIT, 6);
+    try {
+      const r = await scopedSpawn(unit)('bash', ['-c', 'setsid sleep 300 & echo done; exit 2'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 30_000,
+      });
+      assert.equal(r.status, 2, `${r.error?.message ?? ''}`);
+      assert.equal(r.stdout, 'done\n');
+      assert.ok(eventually(() => scopeProcesses(unit).some((p) => p.command === 'sleep 300')));
+    } finally {
+      stopScope(unit);
+    }
+  },
+);
 
 // Today the test gate's command; here the same shell line, run by `scopedSpawn`.
 test('a scoped shell command line runs in the scope, output and status intact', { skip }, async () => {
@@ -147,28 +152,33 @@ test('a scoped command gets its arguments as given: systemd-run expands no $ in 
   }
 });
 
-// SIGKILL_AFTER_MS is the real 10 s, so this row takes about 10 s.
-test('a scoped long child that ignores SIGTERM gets SIGKILL 10 s after the stop signal', { skip }, async () => {
-  const unit = scopeUnitName(UNIT, 8);
-  const child = ignoresSigterm(mkTempDir('bl-scope-kill-'));
-  const controller = new AbortController();
-  try {
-    const wait = scopedSpawn(unit)(child.command, child.args, {
-      cwd: mkTempDir('bl-scope-kill-cwd-'),
-      signal: controller.signal,
-    });
-    await child.ready();
-    const aborted = Date.now();
-    controller.abort();
-    const r = await wait;
-    const ms = Date.now() - aborted;
-    assert.ok(ms >= SIGKILL_AFTER_MS && ms < SIGKILL_AFTER_MS + 5000, `the wait took ${ms} ms after the abort`);
-    assert.equal(r.signal, 'SIGKILL');
-    assert.equal(r.error?.message, 'The operation was aborted');
-  } finally {
-    stopScope(unit);
-  }
-});
+// The option passes through the scope to `runLongChild`; `child.test.js` checks the default delay.
+test(
+  'a scoped long child that ignores SIGTERM gets SIGKILL sigkillAfter ms after the stop signal',
+  { skip },
+  async (t) => {
+    const timers = recordTimers(t);
+    const unit = scopeUnitName(UNIT, 8);
+    const child = ignoresSigterm(mkTempDir('bl-scope-kill-'));
+    const controller = new AbortController();
+    try {
+      const wait = scopedSpawn(unit)(child.command, child.args, {
+        cwd: mkTempDir('bl-scope-kill-cwd-'),
+        signal: controller.signal,
+        sigkillAfter: 300,
+      });
+      await child.ready();
+      controller.abort();
+      const r = await wait;
+      assert.equal(r.signal, 'SIGKILL');
+      assert.equal(r.error?.message, 'The operation was aborted');
+      const delays = timers.map(({ ms }) => ms);
+      assert.ok(delays.includes(300), `the delays of the timers: ${delays}`);
+    } finally {
+      stopScope(unit);
+    }
+  },
+);
 
 test('a scope whose command left nothing is gone at once and lists nothing', { skip }, async () => {
   const unit = scopeUnitName(UNIT, 2);

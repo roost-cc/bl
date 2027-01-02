@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { itemDir } from '../../store/items.js';
-import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
-import { commitFile, git } from '../../test/helpers/git.js';
+import { copies, createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { assertSubject, commitFile, git, subjectAt } from '../../test/helpers/git.js';
 import { candidates } from '../complete.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
@@ -14,7 +14,7 @@ import { OPS } from './index.js';
 const IMPLEMENTED = 'status == "implemented"';
 
 /** A backlog with a `depend` line in `commands.yaml`, and the draft stories S-1, S-2 and S-3. */
-async function backlog() {
+async function buildBacklog() {
   const ctx = {
     ...engineBacklog({}, 'repos: {}\n', undefined, {
       'config/commands.yaml': 'depend: { op: depend, help: add or remove a dependency entry }\n',
@@ -30,11 +30,13 @@ async function backlog() {
   return ctx;
 }
 
+/** A copy of its own of the backlog of `buildBacklog`, which the file builds once. */
+const backlog = copies(buildBacklog);
+
 /** Run `bl-next <argv>` through `dispatch`, and give its record or records. */
 const run = async (ctx, ...argv) => /** @type {any} */ (await dispatch(argv, ctx)).result;
 
 const head = (ctx) => git(ctx.backlogDir, 'rev-parse', 'HEAD');
-const subject = (ctx) => git(ctx.backlogDir, 'log', '-1', '--format=%s');
 const dependency = (ctx) => {
   const path = join(ctx.backlogDir, 'graphs/dependency.json');
   return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
@@ -52,7 +54,7 @@ test('bl-next depend adds the entry in one commit and gives its record; a repeat
   const record = { item_id: 'S-2', status: 'in_progress', item: 'S-1', expression: IMPLEMENTED };
   assert.deepEqual(await run(ctx, 'depend', 's-2', 'in_progress', 's-1', IMPLEMENTED), record);
   assert.equal(git(ctx.backlogDir, 'rev-list', '--count', `${base}..HEAD`), '1');
-  assert.equal(subject(ctx), 'S-2: depend on S-1 before in_progress (bl depend)');
+  assertSubject(subjectAt(ctx.backlogDir), 'S-2', 'depend', 'S-1');
   assert.deepEqual(dependency(ctx), { 'S-2': { in_progress: [{ 'S-1': IMPLEMENTED }] } });
 
   const after = head(ctx);
@@ -71,7 +73,7 @@ test('bl-next depend --remove removes every entry of the other item in one commi
     { item_id: 'S-2', status: 'in_progress', item: 'S-1', expression: IMPLEMENTED },
   ]);
   assert.equal(git(ctx.backlogDir, 'rev-list', '--count', `${base}..HEAD`), '1');
-  assert.equal(subject(ctx), 'S-2: remove the entries of S-1 before in_progress (bl depend --remove)');
+  assertSubject(subjectAt(ctx.backlogDir), 'S-2', 'depend', 'S-1', '--remove');
   assert.deepEqual(dependency(ctx), { 'S-2': { in_progress: [{ 'S-3': IMPLEMENTED }] } });
 
   const after = head(ctx);

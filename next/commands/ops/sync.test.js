@@ -13,7 +13,7 @@ import { attachEdge } from '../../store/graphs.js';
 import { itemDir, listItems } from '../../store/items.js';
 import { pushBacklog } from '../../store/sync.js';
 import { storeWrite } from '../../store/write.js';
-import { copyBacklog, createItems, withItemDefinition } from '../../test/helpers/engine-backlog.js';
+import { contextCopies, copies, createItems, withItemDefinition } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { commitFile, git, gitBefore, holdPushes, pushedToOrigin, withOrigin } from '../../test/helpers/git.js';
 import { stderrOfAsync } from '../../test/helpers/streams.js';
@@ -26,10 +26,10 @@ const KERNEL_LOCK = fileURLToPath(new URL('../../lib/kernel-lock.js', import.met
 
 /**
  * Alice's committed backlog with the `sync` line, the stage `backlog.format` (a YAML value),
- * `docs/a.md`, `docs/b.md` and `roadmap.md`, the stories of `states`, and a bare origin.
+ * `docs/a.md`, `docs/b.md` and `roadmap.md`, and the stories of `states`.
  * @param {{ format?: string, states?: Array<Record<string, unknown>> }} options
  */
-async function backlog({ format = 'none', states = [{ status: 'draft', run: 'idle' }] } = {}) {
+async function build({ format = 'none', states = [{ status: 'draft', run: 'idle' }] } = {}) {
   const ctx = utopBacklog({
     commands: 'sync: { op: sync, help: sync the backlog }\n',
     backlogYaml: `plugin_registry: { stages: { backlog.format: ${format}, backlog.lint: none } }\n`,
@@ -39,6 +39,18 @@ async function backlog({ format = 'none', states = [{ status: 'draft', run: 'idl
     ctx,
     states.map((state) => ({ type: 'story', state })),
   );
+  return { ctx, ids };
+}
+
+/** A copy of its own of the backlog of `build` with its default options, which the file builds once. */
+const built = contextCopies(() => build());
+
+/**
+ * Alice's backlog of `build`, a copy when `options` is not given, with a bare origin of its own.
+ * @param {{ format?: string, states?: Array<Record<string, unknown>> }} [options]
+ */
+async function backlog(options) {
+  const { ctx, ids } = options === undefined ? await built() : await build(options);
   return { ctx, ids, ...withOrigin(ctx.backlogDir) };
 }
 
@@ -319,34 +331,6 @@ test('sync --commit with an item and a path named twice commits each once, with 
   ]);
 });
 
-test('sync_path_only_commit_matches_history_trailer_rule', async () => {
-  const { ctx, ids } = await backlog({
-    states: [
-      { status: 'draft', run: 'idle' },
-      { status: 'draft', run: 'waiting: review' },
-    ],
-  });
-  edit(ctx, 'docs/a.md');
-  const before = head(ctx.backlogDir);
-  // A commit of paths alone would name no item: it is a usage error.
-  assert.deepEqual(await run(ctx, 'sync', '--commit', '-m', 'docs', '--path', 'docs/a.md'), {
-    status: 2,
-    stdout: '',
-    stderr: 'bl-next sync: error: --commit needs at least one --item\n',
-  });
-  assert.equal(head(ctx.backlogDir), before);
-  // With an item, the commit names it; an item at a box adds its flow and step.
-  for (const [id, trailers] of [
-    [ids[0], [`Bl-Item: ${ids[0]}`]],
-    [ids[1], [`Bl-Item: ${ids[1]}`, 'Bl-Flow: story', 'Bl-Step: review']],
-  ]) {
-    edit(ctx, 'docs/a.md');
-    const { result } = await run(ctx, 'sync', '--commit', '-m', 'docs', '--item', id, '--path', 'docs/a.md');
-    assert.equal(result.commit, head(ctx.backlogDir), id);
-    assert.deepEqual(git(ctx.backlogDir, 'log', '-1', '--format=%(trailers:only,unfold)').split('\n'), trailers, id);
-  }
-});
-
 test('sync_commit_ignored_only_path_is_no_change', async () => {
   const { ctx, ids } = await backlog();
   const [id] = ids;
@@ -558,22 +542,20 @@ test('sync_commit_renamed_item_staged_but_uncommitted', async () => {
 });
 
 test('sync_commit_refuses_item_changed_after_check', async () => {
-  for (const file of ['state.json', 'index.md', 'attributes.json']) {
-    const { ctx, ids } = await backlog();
-    const [id] = ids;
-    const dir = itemDir(ctx, id).path;
-    edit(ctx, documentOf(ctx, id));
-    const before = head(ctx.backlogDir);
-    // Another writer breaks the file after the check, as git add starts.
-    const bin = gitBefore('add', `printf 'broken\\n' > ${JSON.stringify(join(ctx.backlogDir, dir, file))}`);
-    await assert.rejects(
-      withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => run(ctx, 'sync', '--commit', '-m', 'race', '--item', id)),
-      { message: new RegExp(`${dir}/${file} changed after bl checked it$`), code: 'ECHANGED' },
-      file,
-    );
-    assert.equal(head(ctx.backlogDir), before, `${file}: nothing is committed`);
-    assert.equal(head(ctx.backlogDir, 'origin/main'), before, `${file}: nothing is pushed`);
-  }
+  // Every file of an item goes through the one read of the check, so one file shows the refusal.
+  const { ctx, ids } = await backlog();
+  const [id] = ids;
+  const dir = itemDir(ctx, id).path;
+  edit(ctx, documentOf(ctx, id));
+  const before = head(ctx.backlogDir);
+  // Another writer breaks the file after the check, as git add starts.
+  const bin = gitBefore('add', `printf 'broken\\n' > ${JSON.stringify(join(ctx.backlogDir, dir, 'state.json'))}`);
+  await assert.rejects(
+    withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => run(ctx, 'sync', '--commit', '-m', 'race', '--item', id)),
+    { message: new RegExp(`${dir}/state.json changed after bl checked it$`), code: 'ECHANGED' },
+  );
+  assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
+  assert.equal(head(ctx.backlogDir, 'origin/main'), before, 'nothing is pushed');
 });
 
 test('sync_commit_rejects_blank_message_as_usage', async () => {
@@ -629,25 +611,20 @@ test('sync_commit_off_main_does_not_claim_a_push', async () => {
   );
 });
 
-/** @type {any} */
-let unitBacklog;
-
 /**
- * A copy of one committed backlog with the sync line, the feature F-1 and the story S-1 in its unit, both
- * open (`copyBacklog`).
+ * A copy of its own of a committed backlog with the sync line, the feature F-1 and the story S-1 in
+ * its unit, both open, which the file builds once.
  */
-async function withUnit() {
-  if (unitBacklog === undefined) {
-    unitBacklog = utopBacklog({ commands: 'sync: { op: sync, help: sync the backlog }\n' });
-    const open = { status: 'draft', run: 'idle' };
-    await createItems(unitBacklog, [
-      { type: 'feature', state: open },
-      { type: 'story', state: open },
-    ]);
-    await storeWrite(unitBacklog, { message: 'chore: unit' }, (w) => attachEdge(unitBacklog, w, 'S-1', 'F-1'));
-  }
-  return copyBacklog(unitBacklog);
-}
+const withUnit = copies(async () => {
+  const ctx = utopBacklog({ commands: 'sync: { op: sync, help: sync the backlog }\n' });
+  const open = { status: 'draft', run: 'idle' };
+  await createItems(ctx, [
+    { type: 'feature', state: open },
+    { type: 'story', state: open },
+  ]);
+  await storeWrite(ctx, { message: 'chore: unit' }, (w) => attachEdge(ctx, w, 'S-1', 'F-1'));
+  return ctx;
+});
 
 /** The rule and the item of each finding of a `StoreCheckError`, or of no error. */
 const rulesOf = async (/** @type {Promise<unknown>} */ commit) => {

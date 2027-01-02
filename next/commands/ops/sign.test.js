@@ -13,25 +13,29 @@ import { STAGING_DIR } from '../../lib/staging.js';
 import { DOCUMENT } from '../../store/document.js';
 import { itemDir } from '../../store/items.js';
 import { digest, signedText } from '../../store/signatures.js';
-import { storeWrite } from '../../store/write.js';
-import { createItems } from '../../test/helpers/engine-backlog.js';
-import { git } from '../../test/helpers/git.js';
+import { LOCK_FILE } from '../../lib/lock.js';
+import { createItems, keyedCopies } from '../../test/helpers/engine-backlog.js';
+import { git, holdsWord, subjectAt } from '../../test/helpers/git.js';
+import { changeWhileWaiting } from '../../test/helpers/lock-announcement.js';
 import { blSign as sign, editDocument, keyPair, signingBacklog } from '../../test/helpers/signing.js';
 import { recorder } from '../../test/helpers/streams.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
 import { writeOutput } from '../output.js';
-import { OPS } from './index.js';
 
 const keys = mkTempDir('bl-sign-keys-');
 const signer = keyPair(keys, 'signer');
 const stranger = keyPair(keys, 'stranger');
 
-/** A signing backlog with one story, and the story's id. */
-async function backlog({ allowed = [`senior-eng ${signer.pub}`], signingKey = signer.key } = {}) {
+/** A signing backlog with one story, and the story's id, built once for each `allowed` and `signingKey`. */
+const built = keyedCopies(async (/** @type {string[]} */ allowed, /** @type {string | null} */ signingKey) => {
   const ctx = signingBacklog({ allowed, signingKey });
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'in_progress', run: 'idle' } }]);
   return { ctx, id };
-}
+});
+
+/** A copy of its own of a signing backlog with one story, and the story's id (`built`). */
+const backlog = ({ allowed = [`senior-eng ${signer.pub}`], signingKey = signer.key } = {}) =>
+  built(allowed, signingKey);
 
 const head = (ctx) => git(ctx.backlogDir, 'rev-parse', 'HEAD');
 const documentOf = (ctx, id) => readFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, DOCUMENT), 'utf8');
@@ -67,7 +71,9 @@ test('bl-next sign <id> "Implementation Plan" commits one signature entry by the
   assert.deepEqual({ item_id, ...logOf(ctx, id).at(-1) }, done.result, 'the record is the entry in the log');
 
   assert.equal(git(ctx.backlogDir, 'rev-list', '--count', `${base}..HEAD`), '1');
-  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `sign: ${id} "Implementation Plan" by senior-eng`);
+  const subject = subjectAt(ctx.backlogDir);
+  for (const fact of [id, 'Implementation Plan', 'senior-eng'])
+    assert.ok(holdsWord(subject, fact), `${JSON.stringify(subject)} holds ${fact}`);
   const trailers = git(ctx.backlogDir, 'log', '-1', '--format=%(trailers:only,unfold)').trim().split('\n');
   assert.deepEqual(trailers, [`Bl-Item: ${id}`]);
   assert.deepEqual(
@@ -81,15 +87,6 @@ test('bl-next sign <id> "Implementation Plan" commits one signature entry by the
   const { name, op, args, result } = done;
   await writeOutput({ command: name, op, args, result, config: ctx.config, stdout: stream });
   assert.equal(chunks.join(''), `${JSON.stringify(done.result)}\n`);
-});
-
-test('with two principals on the first line of the key, --principal b records b', async () => {
-  const { ctx, id } = await backlog({ allowed: [`a,b ${signer.pub}`] });
-  const done = /** @type {import('../dispatch.js').Run} */ (
-    await sign(ctx, id, 'Implementation Plan', '--principal', 'b')
-  );
-  assert.equal(/** @type {any} */ (done.result).principal, 'b');
-  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `sign: ${id} "Implementation Plan" by b`);
 });
 
 /**
@@ -161,10 +158,10 @@ const AUTHORIZATION = [
     refusal: /ssh-keygen -Y verify refuses the signature for a in the namespace bl-section/,
   },
   {
-    name: 'two principals on one line, one named by --principal',
+    name: 'two principals on one line, the second named by --principal',
     allowed: [`a,b ${signer.pub}`],
-    argv: ['--principal', 'a'],
-    principal: 'a',
+    argv: ['--principal', 'b'],
+    principal: 'b',
   },
   { name: 'a key on no line', allowed: [`senior-eng ${stranger.pub}`], refusal: /on no line/ },
 ];
@@ -216,12 +213,6 @@ const REFUSALS = [
     reason: () => "no config/allowed_signers in the backlog: bl sign finds the signer's principal there",
   },
   {
-    name: 'a key on no line',
-    options: { allowed: [`senior-eng ${stranger.pub}`] },
-    argv: ['Implementation Plan'],
-    reason: () => 'the key of signing_key is on no line of config/allowed_signers',
-  },
-  {
     name: 'a line with two principals and no --principal, listing both',
     options: { allowed: [`a,b ${signer.pub}`] },
     argv: ['Implementation Plan'],
@@ -255,21 +246,17 @@ for (const { name, options, argv, edit, reason } of REFUSALS) {
   });
 }
 
-// The store write compares the whole document that the op read, so an edit of a section that the op
-// does not sign makes it refuse too.
-test('bl-next sign refuses, with no signature entry, when a commit edits the Summary of the document while it signs', async () => {
+// Another process holds the backlog lock until bl-next sign has read the document, signed the
+// section and waits for the lock, then edits the Summary. The store write compares the whole
+// document that the op read, so an edit of a section that the op does not sign makes it refuse too.
+test('bl-next sign refuses, with no signature entry, when a commit edits the Summary of the document while it signs', async (t) => {
   const { ctx, id } = await backlog();
-  /** @type {() => void} */
-  let release = () => {};
-  const read = new Promise((resolve) => (release = () => resolve(undefined)));
-  // Queued first, and held until the op has read the document, so it lands before the op's commit.
-  const edit = storeWrite(ctx, { message: 'edit while bl sign signs' }, async (w) => {
-    await read;
-    w.set(id, 'Summary', 'Edited.');
-  });
-  const signing = OPS.sign.run({ id, section: 'Implementation Plan' }, /** @type {any} */ ({ ...ctx, ops: OPS }));
-  release();
-  await edit;
+  const signing = changeWhileWaiting(
+    t,
+    join(ctx.backlogDir, LOCK_FILE),
+    () => sign(ctx, id, 'Implementation Plan'),
+    () => editDocument(ctx, id, (text) => text.replace('## Summary\n', '## Summary\n\nEdited.\n')),
+  );
   const error = await signing.then(
     () => assert.fail('the op signed'),
     (/** @type {any} */ e) => e,

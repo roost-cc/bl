@@ -48,27 +48,17 @@ test('codexWindows maps buckets, windows and resets', () => {
   );
 });
 
-// [usedPercent, remaining_percent]: a used part out of range gives a remaining part within 0 to 100.
-const BOUNDS = [
-  [-10, 100],
-  [0, 100],
-  [40, 60],
-  [100, 0],
-  [150, 0],
-];
-
-for (const [used, remaining] of BOUNDS) {
-  test(`codexWindowsBoundsPercent: usedPercent ${used} in either window of any bucket gives ${remaining}`, () => {
-    for (const key of ['primary', 'secondary']) {
-      const bucket = { [key]: w(used, 300, null) };
-      for (const result of [{ rateLimits: bucket }, { rateLimitsByLimitId: { a: bucket, b: bucket } }]) {
-        const quota = /** @type {any} */ (codexWindows(result));
-        assert.ok(quota.windows.length > 0, JSON.stringify(result));
-        for (const window of quota.windows) assert.equal(window.remaining_percent, remaining, JSON.stringify(result));
-      }
+// A used part out of range gives a remaining part within 0 to 100; the quota tests give each bound.
+test('codexWindowsBoundsPercent: usedPercent 150 in either window of any bucket gives 0', () => {
+  for (const key of ['primary', 'secondary']) {
+    const bucket = { [key]: w(150, 300, null) };
+    for (const result of [{ rateLimits: bucket }, { rateLimitsByLimitId: { a: bucket, b: bucket } }]) {
+      const quota = /** @type {any} */ (codexWindows(result));
+      assert.ok(quota.windows.length > 0, JSON.stringify(result));
+      for (const window of quota.windows) assert.equal(window.remaining_percent, 0, JSON.stringify(result));
     }
-  });
-}
+  }
+});
 
 test('codexWindows gives why for an answer with nothing to read, or a reset that is not a time', () => {
   for (const r of [null, 'x', [], {}, { rateLimitsByLimitId: {} }, { rateLimits: { primary: null } }]) {
@@ -115,11 +105,9 @@ test('readCodexRateLimits gives the result of account/rateLimits/read, and stops
 });
 
 test('readCodexRateLimits rejects at its deadline and kills a hung app-server', async () => {
-  const at = Date.now();
   const { error, running } = await readFake('hang', { timeoutMs: 400 });
   assert.equal(error, 'codex app-server did not answer within 0.4s');
   assert.equal(running, false, 'the hung app-server is killed');
-  assert.ok(Date.now() - at < 4_000, 'the read ends at its deadline');
 });
 
 test('readCodexRateLimits rejects with the reason of a JSON-RPC error, an early exit, or a program that cannot start', async () => {

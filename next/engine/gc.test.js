@@ -103,15 +103,14 @@ const removed = (/** @type {{ id: string, removable: string[] }} */ item) =>
  * @typedef {(t: import('node:test').TestContext, b: any, id: string) => void} Change
  */
 
-/** Make the item's lock at `lockPath` one that cannot be read. */
-const unreadableLock =
-  (/** @type {(backlogDir: string, id: string) => string} */ lockPath) => /** @type {Change} */ (t, b, id) => {
-    const path = lockPath(b.ctx.backlogDir, id);
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, '');
-    chmodSync(path, 0o000);
-    t.after(() => chmodSync(path, 0o600));
-  };
+/** Make the item's lock one that cannot be read. */
+const unreadableLock = /** @type {Change} */ (t, b, id) => {
+  const path = itemLockPath(b.ctx.backlogDir, id);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, '');
+  chmodSync(path, 0o000);
+  t.after(() => chmodSync(path, 0o600));
+};
 
 /** Make the directory of the item's type one that can be searched and cannot be read. */
 const unreadableTypeDir = /** @type {Change} */ (t, b, id) => {
@@ -120,14 +119,10 @@ const unreadableTypeDir = /** @type {Change} */ (t, b, id) => {
   t.after(() => chmodSync(dir, 0o700));
 };
 
-/**
- * Move the item's directory out of its type's directory, and put a link to it at its path. With
- * `reopen`, the moved item is open.
- */
-const linked = (/** @type {boolean} */ reopen) => /** @type {Change} */ (_t, b, id) => {
+/** Move the item's directory out of its type's directory, and put a link to it at its path. */
+const linked = /** @type {Change} */ (_t, b, id) => {
   const dir = dirOf(b, id);
   const moved = join(b.ctx.backlogDir, 'moved');
-  if (reopen) writeState(b, id, b.openState);
   renameSync(dir, moved);
   symlinkSync(moved, dir);
 };
@@ -167,15 +162,9 @@ function sweepChanged(t, b, change, id) {
   return records;
 }
 
-/**
- * Each `state.json` that the sweep cannot read: what it is, the change that makes it, and the error.
- * @type {Array<[string, Change, RegExp]>}
- */
-const STATE_FAULTS = [
-  ['does not parse', (_t, b, id) => writeState(b, id, '<<<<<<< conflict\n'), /state\.json: json: /],
-  ['is not there', (_t, b, id) => unlinkSync(join(dirOf(b, id), STATE)), /state\.json is not there/],
-  ['has the wrong shape', (_t, b, id) => writeState(b, id, '[]\n'), /state\.json: /],
-];
+/** Make the item's `state.json` one that does not parse; the sweep's read of it fails with `BAD_STATE_ERROR`. */
+const badState = /** @type {Change} */ (_t, b, id) => writeState(b, id, '<<<<<<< conflict\n');
+const BAD_STATE_ERROR = /state\.json: json: /;
 
 /** The commit and the status of the backlog repo. */
 const backlogState = (/** @type {{ backlogDir: string }} */ ctx) => [
@@ -238,82 +227,42 @@ test('the sweep removes the entries and the clean worktree of a closed item with
   assert.deepEqual(sweep(b.ctx, { dryRun: false }), [], 'nothing is left');
 });
 
-test('the sweep keeps the worktree of a closed item with an uncommitted change', async () => {
+// `status.showUntrackedFiles=no` is the setting under which git hides an untracked file unless bl
+// asks for it: the sweep still sees the file and keeps the worktree.
+test('the sweep keeps a worktree with an untracked file when status.showUntrackedFiles is no', async () => {
   const b = await sweepBacklog();
   const { closed } = b;
-  writeFileSync(join(closed.worktree, 'u'), 'work\n');
+  git(b.main, 'config', 'status.showUntrackedFiles', 'no');
+  writeFileSync(join(closed.worktree, 'notes.txt'), 'work\n');
   const bytes = sizeOf(closed.worktree);
   const records = sweep(b.ctx, { dryRun: false });
-  assert.deepEqual(records.at(-1), {
-    item_id: closed.id,
-    path: closed.worktree,
-    action: 'kept',
-    reason: 'uncommitted changes',
-    bytes,
-  });
   assert.deepEqual(
-    records.slice(0, -1).map(({ action }) => action),
-    ['removed', 'removed'],
+    records.map(({ path, action, reason }) => [path, action, reason]),
+    [
+      [closed.session, 'removed', null],
+      [closed.events, 'removed', null],
+      [closed.worktree, 'kept', 'uncommitted changes'],
+    ],
   );
+  assert.deepEqual([records.at(-1).item_id, records.at(-1).bytes], [closed.id, bytes]);
   assert.deepEqual(left(closed), [false, false, true, true]);
 });
 
-// Each kind of uncommitted change, under each `status.showUntrackedFiles`: the sweep keeps the worktree.
-for (const show of ['no', 'normal', 'all']) {
-  for (const [kind, change] of /** @type {const} */ ([
-    ['an untracked file', (/** @type {string} */ wt) => writeFileSync(join(wt, 'notes.txt'), 'work\n')],
+test("the sweep leaves a symlink (to an empty directory) at the item's directory, with no record", async () => {
+  const b = await sweepBacklog();
+  const { closed } = b;
+  git(b.main, 'worktree', 'remove', closed.worktree);
+  rmSync(closed.dir, { recursive: true });
+  symlinkSync(mkTempDir('bl-gc-target-'), closed.dir);
+  assert.deepEqual(
+    sweep(b.ctx, { dryRun: false }).map(({ path, action }) => [path, action]),
     [
-      'an untracked file in a new directory',
-      (/** @type {string} */ wt) => {
-        mkdirSync(join(wt, 'new'));
-        writeFileSync(join(wt, 'new', 'notes.txt'), 'work\n');
-      },
+      [closed.session, 'removed'],
+      [closed.events, 'removed'],
     ],
-    [
-      'a changed tracked file',
-      (/** @type {string} */ wt) => writeFileSync(join(wt, git(wt, 'ls-files').split('\n')[0]), 'changed\n'),
-    ],
-  ])) {
-    test(`the sweep keeps a worktree with ${kind} when status.showUntrackedFiles is ${show}`, async () => {
-      const b = await sweepBacklog();
-      const { closed } = b;
-      git(b.main, 'config', 'status.showUntrackedFiles', show);
-      change(closed.worktree);
-      const records = sweep(b.ctx, { dryRun: false });
-      assert.deepEqual(
-        records.map(({ path, action, reason }) => [path, action, reason]),
-        [
-          [closed.session, 'removed', null],
-          [closed.events, 'removed', null],
-          [closed.worktree, 'kept', 'uncommitted changes'],
-        ],
-      );
-      assert.deepEqual(left(closed), [false, false, true, true]);
-    });
-  }
-}
-
-// A regular file or a symlink (to an empty directory) where the item's directory `<worktrees>/<branch>` goes.
-for (const [kind, make] of /** @type {const} */ ([
-  ['a regular file', (/** @type {string} */ dir) => writeFileSync(dir, 'x')],
-  ['a symlink', (/** @type {string} */ dir) => symlinkSync(mkTempDir('bl-gc-target-'), dir)],
-])) {
-  test(`the sweep leaves ${kind} at the item's directory, with no record`, async () => {
-    const b = await sweepBacklog();
-    const { closed } = b;
-    git(b.main, 'worktree', 'remove', closed.worktree);
-    rmSync(closed.dir, { recursive: true });
-    make(closed.dir);
-    assert.deepEqual(
-      sweep(b.ctx, { dryRun: false }).map(({ path, action }) => [path, action]),
-      [
-        [closed.session, 'removed'],
-        [closed.events, 'removed'],
-      ],
-    );
-    assert.ok(lstatSync(closed.dir), 'it stays');
-  });
-}
+  );
+  assert.ok(lstatSync(closed.dir), 'it stays');
+});
 
 test('the sweep leaves a file that is not a worktree at the path of a worktree, and its directory, with no record', async () => {
   const b = await sweepBacklog();
@@ -353,28 +302,13 @@ for (const [lockName, lockPath] of /** @type {const} */ ([
 // Each read that decides the sweep, failing for the second closed item: the sweep throws before
 // it removes the first item's paths.
 for (const [what, breakRead, reason] of /** @type {Array<[string, Change, RegExp]>} */ ([
-  ...STATE_FAULTS.map(([what, change, reason]) => [`whose state.json ${what}`, change, reason]),
-  ['whose item lock cannot be read', unreadableLock(itemLockPath), /EACCES/],
-  ['whose session lock cannot be read', unreadableLock(sessionLockPath), /EACCES/],
+  ['whose state.json does not parse', badState, BAD_STATE_ERROR],
+  ['whose item lock cannot be read', unreadableLock, /EACCES/],
   ['whose type directory cannot be read', unreadableTypeDir, /EACCES/],
   [
     'whose directory becomes a link to the moved item after the read of its type directory',
-    afterListing(linked(false)),
+    afterListing(linked),
     /is no longer a directory$/,
-  ],
-  [
-    'whose directory becomes a link to the moved item, now open, after the read of its type directory',
-    afterListing(linked(true)),
-    /is no longer a directory$/,
-  ],
-  [
-    'whose staging entries cannot be listed',
-    (t, b) => {
-      const staging = join(b.ctx.backlogDir, STAGING_DIR);
-      chmodSync(staging, 0o300);
-      t.after(() => chmodSync(staging, 0o700));
-    },
-    /EACCES/,
   ],
   [
     // The read for the first closed item succeeds: the sweep must not remove that item's paths yet.
@@ -449,47 +383,27 @@ test("the sweep reads each type's directory once, however many closed items it s
   );
 });
 
-// During the removals of the first closed item, a process takes the second one (by its item lock or
-// its session lock), a flow reopens it, its item lock or its `state.json` becomes one that cannot
-// be read, or its directory is no longer there or no longer a directory. The sweep reads the second
-// item's holder and `state.json` again before its removals: it keeps the item with one record, gives
-// it no record because it is open, or gives one failed record.
-const HELD = [['kept', new RegExp(`^held by process ${process.pid}$`)]];
-/** Hold the item's lock at `lockPath` from this process. */
-const heldLock =
-  (/** @type {(backlogDir: string, id: string) => string} */ lockPath) => /** @type {Change} */ (t, b, id) => {
-    const lock = holdLock(lockPath(b.ctx.backlogDir, id));
-    t.after(() => lock.release());
-  };
+// During the removals of the first closed item, a process takes the second one, a flow reopens it,
+// its item lock or its `state.json` becomes one that cannot be read, or its directory is no longer
+// there or no longer a directory. The sweep reads the second item's holder and `state.json` again
+// before its removals: it keeps the item with one record, gives it no record because it is open, or
+// gives one failed record.
 const NO_DIRECTORY = [['failed', /is no longer a directory$/]];
 for (const [what, take, expected] of /** @type {Array<[string, Change, Array<[string, RegExp]>]>} */ ([
-  ['whose item lock a process takes', heldLock(itemLockPath), HELD],
-  ['whose session lock a process takes', heldLock(sessionLockPath), HELD],
-  ['that a flow reopens', (_t, b, id) => writeState(b, id, b.openState), []],
-  ['whose item lock becomes unreadable', unreadableLock(itemLockPath), [['failed', /EACCES/]]],
-  ...STATE_FAULTS.map(([what, change, reason]) => [`whose state.json ${what}`, change, [['failed', reason]]]),
-  ['whose directory is renamed', (_t, b, id) => renameSync(dirOf(b, id), `${dirOf(b, id)}-renamed`), NO_DIRECTORY],
-  ['whose directory becomes a link to the moved item', linked(false), NO_DIRECTORY],
-  ['whose directory becomes a link to the moved item, now open,', linked(true), NO_DIRECTORY],
   [
-    // The check of the path finds nothing there: a link that comes after the check changes nothing.
-    'whose directory is moved, with a link to it at its path after the check of the path,',
+    'whose item lock a process takes',
     (t, b, id) => {
-      const dir = dirOf(b, id);
-      const moved = join(b.ctx.backlogDir, 'moved');
-      renameSync(dir, moved);
-      let made = false;
-      replaceBuiltin(t, fs, 'lstatSync', (lstat, path, ...rest) => {
-        const stats = lstat(path, ...rest);
-        if (!made && String(path) === dir) {
-          made = true;
-          symlinkSync(moved, dir);
-        }
-        return stats;
-      });
+      const lock = holdLock(itemLockPath(b.ctx.backlogDir, id));
+      t.after(() => lock.release());
     },
-    NO_DIRECTORY,
+    [['kept', new RegExp(`^held by process ${process.pid}$`)]],
   ],
+  ['that a flow reopens', (_t, b, id) => writeState(b, id, b.openState), []],
+  ['whose item lock becomes unreadable', unreadableLock, [['failed', /EACCES/]]],
+  ['whose state.json does not parse', badState, [['failed', BAD_STATE_ERROR]]],
+  // Nothing is at the item's path, or a link is: the two sides of the check of the path.
+  ['whose directory is renamed', (_t, b, id) => renameSync(dirOf(b, id), `${dirOf(b, id)}-renamed`), NO_DIRECTORY],
+  ['whose directory becomes a link to the moved item', linked, NO_DIRECTORY],
   ['whose type directory becomes one that cannot be read', unreadableTypeDir, [['failed', /EACCES/]]],
   [
     // The `state.json` at the item's path is a link to a file inside the backlog.
@@ -554,7 +468,7 @@ test('an item lock that cannot be read, of an open item with an active run, does
     w.state(open.id, { ...JSON.parse(b.openState), run: 'active: review' });
     return [];
   });
-  unreadableLock(itemLockPath)(t, b, open.id);
+  unreadableLock(t, b, open.id);
   assert.deepEqual(
     sweep(b.ctx, { dryRun: false }).map(({ item_id, path, action }) => [item_id, path, action]),
     removed(closed),

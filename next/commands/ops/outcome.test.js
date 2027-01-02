@@ -1,19 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'fs';
+import { readdirSync, readFileSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { join, sep } from 'path';
 import { STEPS } from '../../engine/flow-set.js';
 import { runFlow } from '../../engine/runner.js';
 import { holderOf } from '../../lib/kernel-lock.js';
-import { itemLockPath } from '../../lib/lock.js';
+import { itemLockPath, LOCK_FILE } from '../../lib/lock.js';
 import { itemDir } from '../../store/items.js';
-import { storeWrite } from '../../store/write.js';
-import { createItems, definedSteps, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { copies, createItems, definedSteps, engineBacklog, storyCopies } from '../../test/helpers/engine-backlog.js';
 import { assertPushHoldsNoBacklogLock } from '../../test/helpers/fake-ssh.js';
 import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
-import { git, withOrigin } from '../../test/helpers/git.js';
+import { assertSubject, git, subjectAt, withOrigin } from '../../test/helpers/git.js';
 import { holdLockInChild } from '../../test/helpers/hold-lock.js';
+import { changeWhileWaiting } from '../../test/helpers/lock-announcement.js';
 import { recorder } from '../../test/helpers/streams.js';
 import { recordingWake, suspending } from '../../test/helpers/suspending.js';
 import { waitUntil } from '../../test/helpers/wait-until.js';
@@ -22,16 +22,20 @@ import { writeOutput } from '../output.js';
 import { OPS } from './index.js';
 
 /**
- * A backlog with the uTop flow set and an `outcome` line in `commands.yaml` that names the op.
+ * A backlog with the uTop flow set, the flow files `flows` and an `outcome` line in `commands.yaml`
+ * that names the op.
  * @param {Record<string, string>} [flows]  more flow files, as `engineBacklog` takes them
  */
-const backlog = (flows = {}) =>
+const outcomeBacklog = (flows = {}) =>
   engineBacklog(flows, undefined, undefined, {
     'config/commands.yaml': 'outcome: { op: outcome, help: record the outcome of a box by hand }\n',
   });
 
-/** Make one story with `state`, and give its id. */
-const story = async (ctx, state) => (await createItems(ctx, [{ type: 'story', state }]))[0];
+/** A copy of its own of `outcomeBacklog()`, which the file builds once. */
+const backlog = copies(() => outcomeBacklog());
+
+/** A copy of `backlog()` with one story of the state it is given (`storyCopies`). */
+const backlogStory = storyCopies(backlog);
 
 /** Run `bl-next outcome <argv>` through `dispatch`. */
 const outcome = (ctx, ...argv) => dispatch(['outcome', ...argv], { ...ctx, ops: OPS });
@@ -56,8 +60,7 @@ for (const [run, state] of /** @type {const} */ ([
   ['interrupted: wait_implement', { status: 'in_progress', run: 'active: wait_implement', host: hostname() }],
 ])) {
   test(`bl-next outcome <id> success "<note>" on ${run} commits the outcome entry with the trailers of the box, and prints that entry`, async (t) => {
-    const ctx = backlog();
-    const id = await story(ctx, state);
+    const { ctx, id } = await backlogStory(state);
     if (run.startsWith('active')) {
       // A live process runs the box, so the run state reads active, not interrupted.
       const child = await holdLockInChild(itemLockPath(ctx.backlogDir, id));
@@ -77,7 +80,7 @@ for (const [run, state] of /** @type {const} */ ([
     assert.deepEqual(logOf(ctx, id).at(-1), done.result, 'the record is the entry in the log');
 
     assert.equal(git(ctx.backlogDir, 'rev-list', '--count', `${base}..HEAD`), '1');
-    assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `${id}: wait_implement success (bl outcome)`);
+    assertSubject(subjectAt(ctx.backlogDir), id, 'wait_implement', 'success');
     const trailers = git(ctx.backlogDir, 'log', '-1', '--format=%(trailers:only,unfold)').trim().split('\n');
     assert.deepEqual(trailers, ['Bl-Flow: story', 'Bl-Step: wait_implement', `Bl-Item: ${id}`]);
     const path = itemDir(ctx, id).path;
@@ -94,23 +97,20 @@ for (const [run, state] of /** @type {const} */ ([
 }
 
 test('bl-next outcome with no note writes an entry with no note', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
+  const { ctx, id } = await backlogStory({ status: 'in_progress', run: 'waiting: wait_implement' });
   const done = /** @type {import('../dispatch.js').Run} */ (await outcome(ctx, id, 'failure'));
   const { at, ...entry } = /** @type {any} */ (done.result);
   assert.deepEqual(entry, { event: 'outcome', box: 'wait_implement', outcome: 'failure', by: 'operator' });
 });
 
 test('bl-next outcome starts bl-push, which pushes its commit with neither the backlog lock nor the main sync lock held', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
+  const { ctx, id } = await backlogStory({ status: 'in_progress', run: 'waiting: wait_implement' });
   const { origin } = withOrigin(ctx.backlogDir);
   await assertPushHoldsNoBacklogLock(ctx.backlogDir, origin, () => outcome(ctx, id, 'success'));
 });
 
 test('bl-next outcome refuses an outcome other than success and failure, with no commit', async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
+  const { ctx, id } = await backlogStory({ status: 'in_progress', run: 'waiting: wait_implement' });
   const base = head(ctx);
   const refused = /** @type {import('../dispatch.js').Exit} */ (await outcome(ctx, id, 'maybe'));
   assert.equal(refused.status, 2);
@@ -124,8 +124,7 @@ for (const [run, state] of [
   ['gated before: close', { status: 'implemented', run: 'gated before: close' }],
 ]) {
   test(`bl-next outcome refuses an item at ${run}, with the reason and no commit`, async () => {
-    const ctx = backlog();
-    const id = await story(ctx, state);
+    const { ctx, id } = await backlogStory(state);
     const base = head(ctx);
     await assert.rejects(outcome(ctx, id, 'success'), {
       message: `${id}: the run state is ${run}; an outcome is for a box that is active, interrupted or waiting`,
@@ -135,8 +134,7 @@ for (const [run, state] of [
 }
 
 test("bl-next outcome on a closed item that waits at a box refuses with closedRefusal's message and no commit", async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'done', run: 'waiting: wait_implement' });
+  const { ctx, id } = await backlogStory({ status: 'done', run: 'waiting: wait_implement' });
   const base = head(ctx);
   await assert.rejects(outcome(ctx, id, 'success'), {
     message: `${id} is closed (status done); no flow runs on a closed item; bl force ${id} /status <open status> reopens it`,
@@ -144,20 +142,19 @@ test("bl-next outcome on a closed item that waits at a box refuses with closedRe
   assert.equal(head(ctx), base);
 });
 
-test("bl-next outcome refuses, and records nothing, when a store write changes the item's state.json after the op read it", async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
-  /** @type {() => void} */
-  let release = () => {};
-  const read = new Promise((done) => (release = /** @type {() => void} */ (done)));
-  // Queued first, and held until the op has read, so it lands between the op's read and its commit.
-  const before = storeWrite(ctx, { message: `${id}: force /run` }, async (w) => {
-    await read;
-    w.state(id, { status: 'in_progress', run: 'waiting: close' });
-  });
-  const recorded = OPS.outcome.run({ id, outcome: 'success' }, /** @type {any} */ ({ ...ctx, ops: OPS }));
-  release();
-  await before;
+test("bl-next outcome refuses, and records nothing, when another process changes the item's state.json while the outcome waits for the backlog lock", async (t) => {
+  const { ctx, id } = await backlogStory({ status: 'in_progress', run: 'waiting: wait_implement' });
+  // The outcome reads waiting, then waits for the lock while the other process changes the run state.
+  const recorded = changeWhileWaiting(
+    t,
+    join(ctx.backlogDir, LOCK_FILE),
+    () => OPS.outcome.run({ id, outcome: 'success' }, /** @type {any} */ ({ ...ctx, ops: OPS })),
+    () => {
+      const state = join(ctx.backlogDir, itemDir(ctx, id).path, 'state.json');
+      writeFileSync(state, `${JSON.stringify({ status: 'in_progress', run: 'waiting: close' })}\n`);
+      git(ctx.backlogDir, 'commit', '-qm', `${id}: force /run`, '--', state);
+    },
+  );
   const error = await recorded.then(
     () => assert.fail('the op recorded an outcome'),
     (/** @type {any} */ e) => e,
@@ -172,8 +169,8 @@ test("bl-next outcome refuses, and records nothing, when a store write changes t
 
 test("an outcome that bl-next outcome commits after the step returned, before the box's commit, wins: the box decides again and follows its arrow", async () => {
   // The defined steps with no step gates and no post-conditions, so each box of the run entry goes on.
-  const ctx = backlog({ 'defined-steps.yaml': definedSteps() });
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const ctx = outcomeBacklog({ 'defined-steps.yaml': definedSteps() });
+  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'refined', run: 'idle' } }]);
   const base = head(ctx);
   /** @type {Promise<unknown>|undefined} */
   let written;
@@ -214,8 +211,7 @@ test('bl-next outcome on an item that does not exist names it, with no commit', 
 });
 
 test("bl-next outcome on a waiting item wakes its suspended process, which follows the outcome's arrow", async (t) => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
+  const { ctx, id } = await backlogStory({ status: 'in_progress', run: 'waiting: wait_implement' });
   const { runs, wake } = recordingWake();
   // A resume finds the wait box with no outcome, and suspends with the item lock.
   const run = suspending(t, ctx, { id, resume: true, catalogue: { ...UTOP_STEPS, wait: STEPS.wait }, wake });

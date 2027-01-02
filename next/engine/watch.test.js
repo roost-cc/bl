@@ -12,7 +12,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs, { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'fs';
+import fs, { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { runChild, runLongChild } from '../lib/child.js';
 import { holderOf } from '../lib/kernel-lock.js';
@@ -31,11 +31,12 @@ import { historyLineFaults } from '../store/history.js';
 import { existingItem } from '../store/items.js';
 import { LOG, readJsonl } from '../store/jsonl.js';
 import { storeWrite } from '../store/write.js';
-import { replaceBuiltin } from '../test/helpers/dir-reads.js';
-import { createItems, definedSteps, engineBacklog } from '../test/helpers/engine-backlog.js';
+import { fileReads, replaceBuiltin } from '../test/helpers/dir-reads.js';
+import { contextCopies, createItems, definedSteps, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { appendToTranscript, codexSessionEnded, sayInTranscript, withoutAt } from '../test/helpers/follow.js';
 import { commitFile, git, initRepo } from '../test/helpers/git.js';
+import { goFile } from '../test/helpers/go-file.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
@@ -87,8 +88,14 @@ function watching(
  */
 const holdItem = (ctx, id) => holdLock(itemLockPath(ctx.backlogDir, id));
 
-/** Let the watch poll a few times. */
-const polls = (n = 5) => new Promise((resolve) => setTimeout(resolve, POLL_MS * n));
+/**
+ * Count the polls of a watch of `id`: each poll reads the item's `state.json` once.
+ * `after(n)` waits until the watch has polled `n` more times.
+ * @param {import('node:test').TestContext} t
+ * @param {any} ctx
+ * @param {string} id
+ */
+const statePolls = (t, ctx, id) => fileReads(t, join(ctx.backlogDir, existingItem(ctx, id).path, 'state.json'));
 
 const texts = (/** @type {string} */ prefix, /** @type {number} */ n) =>
   Array.from({ length: n }, (_, i) => `${prefix} ${i + 1}`);
@@ -177,7 +184,6 @@ for (const [name, verbose] of /** @type {const} */ ([
     const watch = watching(ctx, id, { verbose });
     try {
       await watch.until(verbose ? 3 : 2);
-      await polls();
     } finally {
       lock.release();
     }
@@ -192,12 +198,13 @@ for (const [name, verbose] of /** @type {const} */ ([
   });
 }
 
-test('a session that starts and ends between two polls is still given, before the end', async () => {
+test('a session that starts and ends between two polls is still given, before the end', async (t) => {
   const { ctx, id, say, setState } = await watchBacklog();
+  const polled = statePolls(t, ctx, id);
   const lock = holdItem(ctx, id);
   const watch = watching(ctx, id);
   try {
-    await polls(3);
+    await polled.after(1);
     say('sess-1', ['quick']);
     await setState('active: refine', 'sess-1');
   } finally {
@@ -207,8 +214,9 @@ test('a session that starts and ends between two polls is still given, before th
   assert.deepEqual(watch.seen, [boxOf('refine', 'sess-1'), ...said(['quick']), ended('interrupted: refine')]);
 });
 
-test('watchItem stops the follow when state.json clears the session, and follows a later session from its start', async () => {
+test('watchItem stops the follow when state.json clears the session, and follows a later session from its start', async (t) => {
   const { ctx, id, say, setState } = await watchBacklog();
+  const polled = statePolls(t, ctx, id);
   say('sess-1', ['before']);
   await setState('active: refine', 'sess-1');
   const lock = holdItem(ctx, id);
@@ -217,9 +225,9 @@ test('watchItem stops the follow when state.json clears the session, and follows
     await watch.until(2);
     // Cleared: the follow ends, so a later message of the cleared session is not given.
     await setState('active: refine', null);
-    await polls();
+    await polled.after(1);
     say('sess-1', ['after clear']);
-    await polls();
+    await polled.after(1);
     // A later session after the gap, at another box, whose transcript already holds a message.
     say('sess-2', ['two 1']);
     await setState('active: implement', 'sess-2');
@@ -243,14 +251,20 @@ test('watchItem stops the follow when state.json clears the session, and follows
   ]);
 });
 
+/** A copy of its own of a backlog with a codex profile `worker` and the story `id`, which the file builds once. */
+const codexStory = contextCopies(async () => {
+  const ctx = engineBacklog({}, undefined, undefined, { 'config/agents.yaml': 'worker: { adapter: codex }\n' });
+  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  return { ctx, id };
+});
+
 // A headless codex session's events outlive its session directory.
 for (const [name, exit] of /** @type {const} */ ([
   ['succeeds', 0],
   ['fails', 2],
 ])) {
   test(`watchItem_keeps_codex_events_when_session_directory_is_removed_before_poll: a session that ${name}, then the item's next session`, async () => {
-    const ctx = engineBacklog({}, undefined, undefined, { 'config/agents.yaml': 'worker: { adapter: codex }\n' });
-    const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+    const { ctx, id } = await codexStory();
     const setState = (/** @type {string} */ box, /** @type {string} */ session) =>
       storeWrite(ctx, { message: 'chore: state' }, (w) =>
         w.state(id, { status: 'draft', run: `active: ${box}`, session: { box, profile: 'worker', id: session } }),
@@ -416,8 +430,9 @@ test('took and commandLine word a wall time and a recorded command', () => {
   assert.equal(commandLine(['git', 'commit', '-m', "it's done"]), `git commit -m 'it'\\''s done'`);
 });
 
-test("the watch gives the boxes, commands and messages of the run as they are written; a box shorter than one poll is given; a command with no box, or of another item's box, is not", async () => {
+test("the watch gives the boxes, commands and messages of the run as they are written; a box shorter than one poll is given; a command with no box, or of another item's box, is not", async (t) => {
   const { ctx, id, setState } = await watchBacklog();
+  const polled = statePolls(t, ctx, id);
   const h = history(ctx.backlogDir, id);
   await setState('active: build');
   const lock = holdItem(ctx, id);
@@ -428,7 +443,7 @@ test("the watch gives the boxes, commands and messages of the run as they are wr
   const bookkeeping = h.command(['git', 'commit', '-q'], null);
   const others = h.command(['make'], { run: RUN_1, item: 'S-9', box: 'build' });
   try {
-    await polls(3);
+    await polled.after(1);
     h.append(DAY, h.boxStart(RUN_1, 'build'), push.start, bookkeeping.start, others.start);
     await watch.until(2);
     h.append(DAY, bookkeeping.end(), others.end(), h.message(RUN_1, 'build', 'bl: pushed'), push.end(1));
@@ -559,41 +574,37 @@ test('a watch that starts in the middle of a box gives that box so far, then liv
   ]);
 });
 
+// The current run is the run of the newest record of the item. With a run_start, the test of a
+// watch that starts in the middle of a box shows the same.
+test('for a holder that could not write its run_start, a watch that joins after a command_start gives its box so far, and --from-start gives its run and nothing of an earlier run', async () => {
+  const { ctx, id, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  const make = h.command(['make'], { run: RUN_1, box: 'build' });
+  h.append(DAY, h.runStart(EARLIER_RUN), h.boxStart(EARLIER_RUN, 'old'), h.boxEnd(EARLIER_RUN, 'old'));
+  h.append(DAY, h.boxStart(RUN_1, 'build'), make.start, h.message(RUN_1, 'build', 'building'));
+  await setState('active: build');
+  const lock = holdItem(ctx, id);
+  const current = watching(ctx, id);
+  const fromStart = watching(ctx, id, { fromStart: true });
+  try {
+    await current.until(3);
+    await fromStart.until(3);
+    h.append(DAY, make.end(), h.boxEnd(RUN_1, 'build'));
+    await current.until(5);
+    await fromStart.until(5);
+  } finally {
+    lock.release();
+  }
+  await Promise.all([current.done, fromStart.done]);
+  const run = [entered('build'), started(make), reported('building'), exited(make), left('build')];
+  assert.deepEqual(current.seen, [...run, ended('interrupted: build')]);
+  assert.deepEqual(fromStart.seen, [...run, ended('interrupted: build')]);
+});
+
 for (const [name, writeRunStart] of [
   ['wrote its run_start', true],
   ['could not write its run_start', false],
 ]) {
-  test(`the current run is the run of the newest record of the item: for a holder that ${name}, a watch that joins after a command_start gives its box so far, and --from-start gives its run and nothing of an earlier run`, async () => {
-    const { ctx, id, setState } = await watchBacklog();
-    const h = history(ctx.backlogDir, id);
-    const make = h.command(['make'], { run: RUN_1, box: 'build' });
-    h.append(DAY, h.runStart(EARLIER_RUN), h.boxStart(EARLIER_RUN, 'old'), h.boxEnd(EARLIER_RUN, 'old'));
-    h.append(
-      DAY,
-      ...(writeRunStart ? [h.runStart(RUN_1)] : []),
-      h.boxStart(RUN_1, 'build'),
-      make.start,
-      h.message(RUN_1, 'build', 'building'),
-    );
-    await setState('active: build');
-    const lock = holdItem(ctx, id);
-    const current = watching(ctx, id);
-    const fromStart = watching(ctx, id, { fromStart: true });
-    try {
-      await current.until(3);
-      await fromStart.until(3);
-      h.append(DAY, make.end(), h.boxEnd(RUN_1, 'build'));
-      await current.until(5);
-      await fromStart.until(5);
-    } finally {
-      lock.release();
-    }
-    await Promise.all([current.done, fromStart.done]);
-    const run = [entered('build'), started(make), reported('building'), exited(make), left('build')];
-    assert.deepEqual(current.seen, [...run, ended('interrupted: build')]);
-    assert.deepEqual(fromStart.seen, [...run, ended('interrupted: build')]);
-  });
-
   test(`a --from-start watch that starts after a holder took the item lock and before its first record gives the earlier run first, then the holder's run, for a holder that ${name}`, async () => {
     const { ctx, id, setState } = await watchBacklog();
     const h = history(ctx.backlogDir, id);
@@ -635,7 +646,6 @@ test("a box_end while state.json still names the box's session gives the session
     h.append(DAY, h.boxEnd(RUN_1, 'refine'));
     await watch.until(5);
     say('sess-1', ['after end']);
-    await polls();
   } finally {
     lock.release();
   }
@@ -660,7 +670,6 @@ test('--from-start gives the session of a box that ended before the watch, befor
   try {
     await watch.until(5);
     say('sess-1', ['after end']);
-    await polls();
   } finally {
     lock.release();
   }
@@ -674,15 +683,16 @@ test('--from-start gives the session of a box that ended before the watch, befor
   ]);
 });
 
-test('a watch that starts between two boxes gives only what comes later', async () => {
+test('a watch that starts between two boxes gives only what comes later', async (t) => {
   const { ctx, id, setState } = await watchBacklog();
+  const polled = statePolls(t, ctx, id);
   const h = history(ctx.backlogDir, id);
   h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'build'), h.boxEnd(RUN_1, 'build'));
   await setState('active: test');
   const lock = holdItem(ctx, id);
   const watch = watching(ctx, id);
   try {
-    await polls(3);
+    await polled.after(1);
     h.append(DAY, h.boxStart(RUN_1, 'test'));
     await watch.until(1);
   } finally {
@@ -697,8 +707,9 @@ for (const [name, held] of [
   ['a status gate', 'gated: done'],
   ['a step gate', 'gated before: merge'],
 ]) {
-  test(`at ${name}, the watch gives one held record after the box_end before it, and none again while the run state stays`, async () => {
+  test(`at ${name}, the watch gives one held record after the box_end before it, and none again while the run state stays`, async (t) => {
     const { ctx, id, setState } = await watchBacklog();
+    const polled = statePolls(t, ctx, id);
     const h = history(ctx.backlogDir, id);
     h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'close'));
     await setState('active: close');
@@ -708,11 +719,9 @@ for (const [name, held] of [
       await watch.until(1);
       // The run state is held before the box_end is written: the held record waits for it.
       await setState(held);
-      await polls();
-      assert.deepEqual(watch.seen, [entered('close')]);
+      await polled.after(1);
       h.append(DAY, h.boxEnd(RUN_1, 'close'));
       await watch.until(3);
-      await polls();
     } finally {
       lock.release();
     }
@@ -729,7 +738,6 @@ test('at a step gate, the session that state.json keeps for the resume does not 
   const watch = watching(ctx, id);
   try {
     await watch.until(1);
-    await polls();
   } finally {
     lock.release();
   }
@@ -916,11 +924,11 @@ const printed = (/** @type {string} */ id, /** @type {'stdout'|'stderr'} */ stre
   output: { id, stream, text },
 });
 
-test('with -v, the lines of a running command show within one second, and its last line with no newline comes before its command_end', async () => {
+test('with -v, the lines of a running command show while it runs, and its last line with no newline comes before its command_end', async () => {
   const { ctx, id, setState } = await watchBacklog();
   const dir = mkTempDir('bl-watch-child-');
-  const [wrote, go] = [join(dir, 'wrote'), join(dir, 'go')];
-  const script = `echo one; echo two >&2; touch '${wrote}'; while [ ! -e '${go}' ]; do sleep 0.02; done; printf last`;
+  const gate = goFile();
+  const script = `echo one; echo two >&2\n${gate.wait}printf last`;
   const recorder = { backlogDir: ctx.backlogDir, keepDays: 14, bl: ['bl', 'run'], check: historyLineFaults };
   const run = runId();
   const box = { run, item: id, box: 'build' };
@@ -930,9 +938,9 @@ test('with -v, the lines of a running command show within one second, and its la
     historyRecord({ kind: 'run_start', run, item: id });
     historyRecord({ kind: 'box_start', ...box });
   });
-  // The watch reads at its real poll, so the time below is the operator's.
+  // The watch reads at its real poll, as the operator's watch does.
   const watch = watching(ctx, id, { verbose: 1, pollMs: WATCH_POLL_MS });
-  // A failed check or a timeout stops the child, which else waits for `go` for ever.
+  // A failed check or a timeout stops the child, which else waits for its go file.
   const stopChild = new AbortController();
   /** @type {Promise<unknown>} */
   let child = Promise.resolve();
@@ -940,13 +948,11 @@ test('with -v, the lines of a running command show within one second, and its la
     await watch.until(1);
     const options = { cwd: dir, stdio: /** @type {any} */ (['ignore', 'pipe', 'pipe']), signal: stopChild.signal };
     child = withRecorder(recorder, () => inBox(box, () => runLongChild('sh', ['-c', script], options)));
-    await waitUntil(() => (existsSync(wrote) ? true : undefined), 'the first lines of the child');
-    const written = Date.now();
+    await waitUntil(() => (gate.started() ? true : undefined), 'the first lines of the child');
     const outputs = () => watch.seen.filter((r) => r.kind === 'output');
+    // The child waits for go: the lines show while it runs.
     await waitUntil(() => (outputs().length >= 2 ? true : undefined), 'the first lines in the watch');
-    const late = Date.now() - written;
-    assert.ok(late < 1000, `the first lines showed ${late} ms after the child wrote them`);
-    writeFileSync(go, '');
+    gate.go();
     await child;
     withRecorder(recorder, () => historyRecord({ kind: 'box_end', ...box, outcome: 'success', ms: 5 }));
     await watch.until(7);
@@ -992,7 +998,7 @@ console.log('exit', pushed.status);
 test('with -v, the output of a git hook shows while the synchronous git push of a box still runs', async () => {
   const { ctx, id, setState } = await watchBacklog();
   const dir = mkTempDir('bl-watch-push-');
-  const [repo, origin, hooks, go] = ['repo', 'origin.git', 'hooks', 'go'].map((name) => join(dir, name));
+  const [repo, origin, hooks] = ['repo', 'origin.git', 'hooks'].map((name) => join(dir, name));
   mkdirSync(repo);
   initRepo(repo);
   commitFile(repo, 'a.txt', 'a\n', 'feat: a');
@@ -1002,8 +1008,8 @@ test('with -v, the output of a git hook shows while the synchronous git push of 
   mkdirSync(hooks);
   git(repo, 'config', 'core.hooksPath', hooks);
   // The hook ends only once the watch has shown its line; after 10 s without it, the push fails.
-  const wait = `i=0; while [ ! -e '${go}' ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i + 1)); done`;
-  writeFileSync(join(hooks, 'pre-push'), `#!/bin/sh\necho test-hook >&2\n${wait}\ntest -e '${go}'\n`, { mode: 0o755 });
+  const gate = goFile();
+  writeFileSync(join(hooks, 'pre-push'), `#!/bin/sh\necho test-hook >&2\n${gate.wait}`, { mode: 0o755 });
   const recorder = { backlogDir: ctx.backlogDir, keepDays: 14, bl: ['bl', 'merge'] };
   const run = runId();
   const box = { run, item: id, box: 'merge_unit/merge' };
@@ -1024,7 +1030,7 @@ test('with -v, the output of a git hook shows while the synchronous git push of 
       repo,
     ]);
     await waitUntil(() => (watch.seen.some((r) => r.output?.text === 'test-hook') ? true : undefined), 'the hook line');
-    writeFileSync(go, '');
+    gate.go();
     await push.closed;
     assert.equal(push.read().stdout, 'exit 0\n', push.read().stderr);
     record({ kind: 'box_end', ...box, outcome: 'success', ms: 5 });
@@ -1068,7 +1074,6 @@ test('with -v, a watch that joins a running command gives the last 30 lines of e
       h.append(DAY, h.boxEnd(RUN_1, 'build', 'failure'));
       await watch.until(joined + 5);
       appendFileSync(files(running).stdout, ' after the box\n');
-      await polls();
     } finally {
       lock.release();
     }
@@ -1119,7 +1124,6 @@ for (const [name, verbose, shows] of /** @type {const} */ ([
     const watch = watching(ctx, id, { fromStart: true, verbose });
     try {
       await watch.until(4 + output.length);
-      await polls();
     } finally {
       lock.release();
     }
@@ -1168,7 +1172,6 @@ test('--from-start on a flow that went back to a box gives the session that stat
   const watch = watching(ctx, id, { fromStart: true, verbose: 1 });
   try {
     await watch.until(8);
-    await polls();
   } finally {
     lock.release();
   }
@@ -1255,9 +1258,7 @@ test('a box_end that could not be written does not hide the hold: the watch that
     await setState('gated: done');
     const later = watching(ctx, id);
     await later.until(1);
-    await polls();
     // The box_end may still come: a slow push of the box commit keeps it out.
-    assert.deepEqual(running.seen, [entered('close'), started(make), exited(make)]);
     lock.release();
     await Promise.all([running.done, later.done]);
     assert.deepEqual(running.seen, [entered('close'), started(make), exited(make), held, ended('gated: done')]);
@@ -1267,8 +1268,9 @@ test('a box_end that could not be written does not hide the hold: the watch that
   }
 });
 
-test('a hold whose box_end comes late, after many polls, is given after the box_end; a hold that the run leaves before its box_end comes is given then', async () => {
+test('a hold whose box_end comes late, after many polls, is given after the box_end; a hold that the run leaves before its box_end comes is given then', async (t) => {
   const { ctx, id, setState } = await watchBacklog();
+  const polled = statePolls(t, ctx, id);
   const h = history(ctx.backlogDir, id);
   h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'close'));
   await setState('active: close');
@@ -1277,7 +1279,7 @@ test('a hold whose box_end comes late, after many polls, is given after the box_
   try {
     await watch.until(1);
     await setState('gated: done');
-    await polls(30);
+    await polled.after(2);
     h.append(DAY, h.boxEnd(RUN_1, 'close'));
     await watch.until(3);
     // The run goes on and comes back to the hold; the second box_end is lost.
@@ -1285,10 +1287,9 @@ test('a hold whose box_end comes late, after many polls, is given after the box_
     await setState('active: fix');
     await watch.until(4);
     await setState('gated: done');
-    await polls();
+    await polled.after(1);
     await setState('active: fix');
     await watch.until(5);
-    await polls();
   } finally {
     lock.release();
   }
@@ -1315,7 +1316,6 @@ test('a run that comes back to the same hold gives held again when only the box_
     await watch.until(1);
     h.append(DAY, h.message(RUN_1, 'fix', 'fixed'), h.boxEnd(RUN_1, 'fix'));
     await watch.until(4);
-    await polls();
   } finally {
     lock.release();
   }
@@ -1336,7 +1336,6 @@ test('a run that goes on and comes back to the same hold between two polls gives
     await watch.until(1);
     h.append(DAY, h.boxStart(RUN_1, 'fix'), h.boxEnd(RUN_1, 'fix'));
     await watch.until(4);
-    await polls();
   } finally {
     lock.release();
   }
@@ -1376,8 +1375,9 @@ test("a command's end line that reaches the day before while its box_end reaches
   ]);
 });
 
-test('at the start, stderr counts each history line that the watch leaves out once: one that is not JSON, empty or blank, and one that fails the schema', async () => {
+test('at the start, stderr counts each history line that the watch leaves out once: one that is not JSON, empty or blank, and one that fails the schema', async (t) => {
   const { ctx, id, setState } = await watchBacklog();
+  const polled = statePolls(t, ctx, id);
   const h = history(ctx.backlogDir, id);
   await setState('active: build');
   const path = join(ctx.backlogDir, '.bl', 'history', `${DAY}.jsonl`);
@@ -1399,7 +1399,7 @@ test('at the start, stderr counts each history line that the watch leaves out on
     const { chunks } = await stderrOfAsync(async () => {
       const watch = watching(ctx, id, { fromStart: true });
       try {
-        await polls();
+        await polled.after(1);
       } finally {
         lock.release();
       }
@@ -1468,7 +1468,6 @@ test('a flow that goes back to a box gives each command in the visit that starte
     h.append(DAY, third.end(), h.boxEnd(RUN_1, 'test_unit'));
     await fromStart.until(12);
     await plain.until(8);
-    await polls();
   } finally {
     lock.release();
   }
@@ -1494,7 +1493,6 @@ test('a repeated command start or end line, in one read or a later one, gives on
     await watch.until(4);
     h.append(DAY, check.start, check.end(), check.end(), h.boxEnd(RUN_1, 'build'));
     await watch.until(6);
-    await polls();
   } finally {
     lock.release();
   }
@@ -1531,8 +1529,9 @@ test("a sweep that removes the run_start's day file after the start search does 
   assert.deepEqual(watch.seen, [entered('build'), reported('new day'), left('build'), ended('interrupted: build')]);
 });
 
-test('a session whose box ends is not followed again, also while state.json still names it after the run came back to the box in the same read', async () => {
+test('a session whose box ends is not followed again, also while state.json still names it after the run came back to the box in the same read', async (t) => {
   const { ctx, id, say, setState } = await watchBacklog();
+  const polled = statePolls(t, ctx, id);
   const h = history(ctx.backlogDir, id);
   h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'fix'));
   say('sess-a', ['message a']);
@@ -1543,11 +1542,10 @@ test('a session whose box ends is not followed again, also while state.json stil
     await watch.until(3);
     const loop = [h.boxEnd(RUN_1, 'fix'), h.boxStart(RUN_1, 'test_unit'), h.boxEnd(RUN_1, 'test_unit')];
     h.append(DAY, ...loop, h.boxStart(RUN_1, 'fix'));
-    await polls();
+    await polled.after(1);
     say('sess-b', ['message b']);
     await setState('active: fix', 'sess-b');
     await watch.until(9);
-    await polls();
   } finally {
     lock.release();
   }

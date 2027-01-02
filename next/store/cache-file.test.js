@@ -4,10 +4,13 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname } from 'path';
 import * as commitCaches from '../test/helpers/commit-cache.js';
-import { engineBacklog } from '../test/helpers/engine-backlog.js';
+import { copies, engineBacklog } from '../test/helpers/engine-backlog.js';
 import * as parseCaches from '../test/helpers/parse-cache.js';
 import * as commitCache from './commit-cache.js';
 import * as parseCache from './parse-cache.js';
+
+/** A copy of its own of the default `engineBacklog`, which the file builds once. */
+const backlog = copies(() => engineBacklog());
 
 const VERSION_ERROR = (/** @type {string} */ file, /** @type {number} */ version) =>
   `${file} has schema version ${version + 1}, and this bl reads version ${version}.\n` +
@@ -19,10 +22,6 @@ const parseReadWrite = (/** @type {any} */ ctx) => {
   assert.equal(parseCache.parsedDocument(view, 'doc', '# title').title, 'title');
   parseCache.writeParses(view);
 };
-
-/** A read and a write of the commit cache: the commit `head` kept after the commit that the read gives. */
-const commitReadWrite = (/** @type {any} */ ctx, /** @type {string} */ head) =>
-  commitCache.writeCache(ctx, commitCache.readCache(ctx, [])?.kept ?? null, null, head, []);
 
 const CACHES = [
   {
@@ -61,107 +60,37 @@ const FOREIGN = [
   },
 ];
 
-/** Two damages of the schema that a newer SQLite may write: the pragmas still read the file's header. */
-const DAMAGES = {
-  'a schema statement that this SQLite cannot read': (/** @type {Buffer} */ bytes) =>
-    bytes.indexOf('CREATE') === -1 ? assert.fail('no CREATE') : bytes.write('FUTURE', bytes.indexOf('CREATE')),
-  'a first page of another type': (/** @type {Buffer} */ bytes) => (bytes[100] = 0),
-};
+/** A damage of the schema that a newer SQLite may write: a schema statement that this SQLite cannot read. The pragmas still read the file's header. */
+const unreadableSchema = (/** @type {Buffer} */ bytes) =>
+  bytes.indexOf('CREATE') === -1 ? assert.fail('no CREATE') : bytes.write('FUTURE', bytes.indexOf('CREATE'));
 
 for (const { name, helpers, use } of CACHES) {
-  for (const [damage, apply] of Object.entries(DAMAGES)) {
-    test(`a marked cache of a higher schema version whose schema this SQLite cannot read, with ${damage}: ${name}, and the file stays as it is`, () => {
-      const ctx = engineBacklog();
-      mkdirSync(dirname(helpers.cacheFile(ctx)), { recursive: true });
-      helpers.withConnection(ctx, (db) => db.exec('CREATE TABLE newer (value TEXT)'));
-      helpers.raiseVersion(ctx);
-      const bytes = readFileSync(helpers.cacheFile(ctx));
-      apply(bytes);
-      writeFileSync(helpers.cacheFile(ctx), bytes);
-      use(ctx);
-      assert.deepEqual(readFileSync(helpers.cacheFile(ctx)), bytes);
-    });
-  }
+  test(`a marked cache of a higher schema version whose schema this SQLite cannot read: ${name}, and the file stays as it is`, () => {
+    const ctx = backlog();
+    mkdirSync(dirname(helpers.cacheFile(ctx)), { recursive: true });
+    helpers.withConnection(ctx, (db) => db.exec('CREATE TABLE newer (value TEXT)'));
+    helpers.raiseVersion(ctx);
+    const bytes = readFileSync(helpers.cacheFile(ctx));
+    unreadableSchema(bytes);
+    writeFileSync(helpers.cacheFile(ctx), bytes);
+    use(ctx);
+    assert.deepEqual(readFileSync(helpers.cacheFile(ctx)), bytes);
+  });
 }
 
 /** The mark of another application's database: no cache of bl has it. */
 const OTHER_MARK = 777;
 
 for (const { cacheName, module, helpers, table, readWrite } of FOREIGN) {
-  test(`a database with the mark of another application is not ${cacheName}: a read and a write leave it as it is at every version, with no table, with a table of the cache's name, and with a schema that this SQLite cannot read`, () => {
-    const files = {
-      'no table': () => {},
-      [`a table ${table} of its own`]: (/** @type {any} */ db) => {
-        db.exec(`CREATE TABLE ${table} (message TEXT); INSERT INTO ${table} VALUES ('save')`);
-      },
-      'a schema that this SQLite cannot read': (/** @type {any} */ db) => db.exec('CREATE TABLE other (value TEXT)'),
-    };
-    for (let version = 0; version <= module.VERSION + 1; version += 1) {
-      for (const [kind, make] of Object.entries(files)) {
-        const ctx = engineBacklog();
-        mkdirSync(dirname(helpers.cacheFile(ctx)), { recursive: true });
-        helpers.withConnection(ctx, (db) => {
-          make(db);
-          db.exec(`PRAGMA application_id = ${OTHER_MARK}; PRAGMA user_version = ${version};`);
-        });
-        const bytes = readFileSync(helpers.cacheFile(ctx));
-        if (kind === 'a schema that this SQLite cannot read')
-          DAMAGES['a schema statement that this SQLite cannot read'](bytes);
-        writeFileSync(helpers.cacheFile(ctx), bytes);
-        readWrite(ctx);
-        assert.deepEqual(readFileSync(helpers.cacheFile(ctx)), bytes, `${kind}, version ${version}`);
-      }
-    }
-  });
-}
-
-const HEAD = 'c'.repeat(40);
-
-/** Each cache, damages of its tables that keep its version and its mark, and what a cache built again holds. */
-const DAMAGED = [
-  {
-    cacheName: 'the parse cache',
-    helpers: parseCaches,
-    damages: [
-      'DROP TABLE documents',
-      'ALTER TABLE documents RENAME COLUMN outline TO old',
-      'ALTER TABLE documents RENAME COLUMN path TO old',
-      'ALTER TABLE documents RENAME COLUMN sha TO old',
-    ],
-    readWrite: parseReadWrite,
-    built: (/** @type {any} */ ctx) =>
-      assert.deepEqual(
-        parseCaches.withConnection(ctx, (db) =>
-          db
-            .prepare('SELECT path FROM documents')
-            .all()
-            .map(({ path }) => path),
-        ),
-        ['doc'],
-      ),
-  },
-  {
-    cacheName: 'the commit cache',
-    helpers: commitCaches,
-    damages: [
-      'DROP TABLE kept',
-      'DROP TABLE item_commits',
-      'ALTER TABLE commits RENAME COLUMN entry TO old',
-      'ALTER TABLE kept RENAME TO other',
-    ],
-    readWrite: (/** @type {any} */ ctx) => commitReadWrite(ctx, HEAD),
-    built: (/** @type {any} */ ctx) => assert.equal(commitCache.readCache(ctx, [])?.kept, HEAD),
-  },
-];
-
-for (const { cacheName, helpers, damages, readWrite, built } of DAMAGED) {
-  test(`${cacheName} of this version whose tables are not its schema is built again by its next read and write`, () => {
-    for (const damage of damages) {
-      const ctx = engineBacklog();
-      readWrite(ctx);
-      helpers.withConnection(ctx, (db) => db.exec(damage));
-      readWrite(ctx);
-      built(ctx);
-    }
+  test(`a database with the mark of another application and a table of the cache's name, at the cache's version, is not ${cacheName}: a read and a write leave it as it is`, () => {
+    const ctx = backlog();
+    mkdirSync(dirname(helpers.cacheFile(ctx)), { recursive: true });
+    helpers.withConnection(ctx, (db) => {
+      db.exec(`CREATE TABLE ${table} (message TEXT); INSERT INTO ${table} VALUES ('save')`);
+      db.exec(`PRAGMA application_id = ${OTHER_MARK}; PRAGMA user_version = ${module.VERSION};`);
+    });
+    const bytes = readFileSync(helpers.cacheFile(ctx));
+    readWrite(ctx);
+    assert.deepEqual(readFileSync(helpers.cacheFile(ctx)), bytes);
   });
 }

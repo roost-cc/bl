@@ -16,7 +16,7 @@ import { holderOf, release, tryLockOnce } from '../../lib/kernel-lock.js';
 import { ensureLockDir, itemLockPath } from '../../lib/lock.js';
 import { itemDir } from '../../store/items.js';
 import { StoreCheckError, now, storeWrite } from '../../store/write.js';
-import { createItems, definedSteps, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { copies, createItems, definedSteps, engineBacklog, storyCopies } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { fakeAgentPath } from '../../test/helpers/fake-agent.js';
 import { TASK_SUPERSEDE, UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
@@ -53,6 +53,9 @@ const backlog = (/** @type {Readonly<Record<string, any>>} */ catalogue, flows =
   }),
   catalogue,
 });
+
+/** The `backlog` of `UTOP_STEPS`, which the file builds once: a copy of its own for each call. */
+const utopSteps = copies(() => backlog(UTOP_STEPS));
 
 /** Make one item of `type`, a story by default, with `state`, and give its id. */
 const story = async (ctx, state, type = 'story') => (await createItems(ctx, [{ type, state }]))[0];
@@ -131,7 +134,7 @@ test('bl-next resume with no holder continues an interrupted item at its box and
 
 test('bl-next resume of an idle item with no next prints the entries from its status, gives no records and commits nothing', async (t) => {
   const lines = stderrLines(t);
-  const ctx = backlog(UTOP_STEPS);
+  const ctx = utopSteps();
   const id = await story(ctx, { status: 'refined', run: 'idle' });
   const base = head(ctx);
   assert.deepEqual(await resume(ctx, id), []);
@@ -161,7 +164,7 @@ test('bl-next resume --agent <profile> replaces the agents of the defined step o
 });
 
 test('bl-next resume --agent refuses a start box that runs no defined step, with no commit', async () => {
-  const ctx = backlog(UTOP_STEPS);
+  const ctx = utopSteps();
   const id = await story(ctx, { status: 'in_progress', run: 'idle', next: 'child_check' });
   const base = head(ctx);
   await assert.rejects(resume(ctx, id, '--agent', 'claude'), {
@@ -251,7 +254,7 @@ for (const [what, state] of /** @type {Array<[string, Record<string, unknown>]>}
 }
 
 test('bl-next resume of an item that does not exist names it', async () => {
-  const ctx = backlog(UTOP_STEPS);
+  const ctx = utopSteps();
   await assert.rejects(resume(ctx, 'S-99'), { message: 'there is no item S-99 in the backlog' });
 });
 
@@ -278,19 +281,22 @@ const TASK_FLOW = [
 
 /**
  * A uTop backlog of `bl-next` with `TASK_FLOW`, the commands `run` and `resume`, and the profile
- * `replay-b` beside the fixture's, and one task with `state`.
+ * `replay-b` beside the fixture's, and one task of the state it is given, which the file builds
+ * once for each state: a copy of its own for each call (`storyCopies`).
  */
-async function sessionBacklog(/** @type {Record<string, unknown>} */ state) {
-  const ctx = utopBacklog({
-    flows: { 'task.yaml': TASK_FLOW },
-    commands:
-      'run: { entry: run, help: run a task }\nresume: { op: resume, help: continue an item }\n' +
-      'outcome: { op: outcome, help: record an outcome }\n',
-    catalogue: { ...UTOP_STEPS, wait: STEPS.wait },
-    files: { 'config/agents.yaml': `${utopText('config/agents.yaml')}replay-b: { adapter: replay }\n` },
-  });
-  return { ctx, id: await story(ctx, state, 'task') };
-}
+const sessionBacklog = storyCopies(
+  copies(() =>
+    utopBacklog({
+      flows: { 'task.yaml': TASK_FLOW },
+      commands:
+        'run: { entry: run, help: run a task }\nresume: { op: resume, help: continue an item }\n' +
+        'outcome: { op: outcome, help: record an outcome }\n',
+      catalogue: { ...UTOP_STEPS, wait: STEPS.wait },
+      files: { 'config/agents.yaml': `${utopText('config/agents.yaml')}replay-b: { adapter: replay }\n` },
+    }),
+  ),
+  'task',
+);
 
 /** `bl-next <argv>` under a pseudo-terminal of its own, on the backlog of `ctx`, with `env` added. */
 const blNext = (

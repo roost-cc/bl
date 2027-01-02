@@ -821,7 +821,7 @@ test('codexFollow_replaced_file_preserves_thread_boundary_and_prior_events', asy
   // The next session writes more bytes than the first, past the live follow's read offset.
   const next = ['x'.repeat(300), 'next session'];
   assert.equal(await codexSessionEnded(backlog, 'S-1', { thread: 'thread-2', texts: next, exit: 2 }), 'thread-2');
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  // The stop reads the file once more, so the follow sees the new session's bytes.
   await live.stop();
   assert.deepEqual(
     live.seen.map((e) => e.text),

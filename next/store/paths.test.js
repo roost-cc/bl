@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
-import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
+import { contextCopies, createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { git } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { existingItem } from './items.js';
@@ -15,9 +15,10 @@ import { committablePaths, markdownFiles, namedPaths, oldItemDirs, parsePorcelai
 
 /**
  * A committed backlog with a feature and a story, and `docs/` with two
- * committed Markdown files and one other file.
+ * committed Markdown files and one other file. Each call gives a copy of its own of the backlog,
+ * which the file builds once.
  */
-async function backlog() {
+const backlog = contextCopies(async () => {
   const ctx = engineBacklog();
   const [feature, story] = await createItems(ctx, [
     { type: 'feature', state: { status: 'draft', run: 'idle' } },
@@ -34,7 +35,7 @@ async function backlog() {
   git(ctx.backlogDir, 'add', '.');
   git(ctx.backlogDir, 'commit', '-q', '-m', 'docs');
   return { ctx, feature, story };
-}
+});
 
 /** The backlog-relative directory of the item `id`. */
 const dirOf = (ctx, id) => namedPaths(ctx, { items: [id] })[0];
