@@ -1,14 +1,17 @@
 # Scenario 11 of next/test/utop-flows.test.js: the replay answers of a merged loose story with one
 # open Deferred bullet. The headless triage, with no terminal, proposes to drop the bullet; the
 # triage_resolution session of `bl resume` on a terminal asks the operator and drops it.
+# Each entry matches the item's id as a whole word, not the prompt's words, so a prompt that says
+# the same thing in other words still gets its answer. The sessions come in the order of the
+# entries, and each entry answers one prompt.
 entries:
-  - match: '^You are triaging the Deferred section of S-\d+'
+  - match: '\bS-1\b'
     turns:
       - result:
           outcome: success
           proposals:
             - { bullet: 1, choice: drop, target: null, reason: The list is short. }
-  - match: '^You are settling the triage of (?<id>S-\d+)'
+  - match: '\b(?<id>S-1)\b'
     turns:
       - say: 'Bullet 1 of {{id}}: cache the list. The proposal is drop.'
       - ask:
