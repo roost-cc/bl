@@ -20,7 +20,7 @@ import { recorded, recordingFor, withRecorder } from '../lib/command-history.js'
 import { cacheFile, raiseVersion, withConnection } from '../test/helpers/commit-cache.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { gitCalls } from '../test/helpers/dir-reads.js';
-import { copies, createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog, keyedCopies } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { commitFile, git } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -124,6 +124,22 @@ const items = (ctx, ids) => ids.map((id) => existingItem(ctx, id));
 const draftStory = (ctx, /** @type {string} */ date) =>
   at(date, () => createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]));
 
+/** A copy of `backlog()` with the items `specs`, which the file builds once for each `specs`. */
+const itemsBacklog = keyedCopies(
+  async (/** @type {Array<{ type: string, state: Record<string, unknown> }>} */ specs) => {
+    const ctx = backlog();
+    await createItems(ctx, specs);
+    return { ctx };
+  },
+);
+
+/** A copy of `backlog()` with the draft story of `draftStory` at `date`, built once for each date. */
+const draftAt = keyedCopies(async (/** @type {string} */ date) => {
+  const ctx = backlog();
+  await draftStory(ctx, date);
+  return { ctx };
+});
+
 test('itemLogs gives each item its log entries in file order', async () => {
   const ctx = backlog();
   await createItems(ctx, [
@@ -190,8 +206,7 @@ test('itemCommands gives every item its lines of the command history, sorted by 
 });
 
 test('itemCommands gives an empty list for each item when there is no command history', async () => {
-  const ctx = backlog();
-  await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  const { ctx } = await itemsBacklog([{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
   assert.deepEqual([...itemCommands(ctx, items(ctx, ['S-1']))], [['S-1', []]]);
 });
 
@@ -228,8 +243,7 @@ test('readHistory gives every line of the day files, in date and file order, and
 });
 
 test('itemCommands_checks_items_shape_at_history_boundary: a malformed line is an error naming its file and line', async () => {
-  const ctx = backlog();
-  await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  const { ctx } = await itemsBacklog([{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
   const root = join(ctx.backlogDir, '.bl', 'history');
   mkdirSync(root, { recursive: true });
   const file = join(root, '2026-11-13.jsonl');
@@ -385,8 +399,7 @@ test('readHistory takes a good line of each kind and a line with no kind; a bad 
 });
 
 test('itemCommands leaves out the records with a kind', async () => {
-  const ctx = backlog();
-  await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  const { ctx } = await itemsBacklog([{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
   const root = join(ctx.backlogDir, '.bl', 'history');
   mkdirSync(root, { recursive: true });
   const end = historyLine({ id: RUN, items: ['S-1'] });
@@ -411,8 +424,7 @@ test('a commit that changes two items is listed for each, with the status in eac
 });
 
 test('a commit with Bl-Item, Bl-Flow and Bl-Step gives items, flow and step; a plain commit gives none and is listed', async (t) => {
-  const ctx = backlog();
-  await draftStory(ctx, '2026-03-01T00:00:01Z');
+  const { ctx } = await draftAt('2026-03-01T00:00:01Z');
   await at('2026-03-01T00:00:02Z', () =>
     storeWrite(ctx, { message: 'refine: S-1', trailers: ['Bl-Flow: story', `Bl-Step: ${BOX}`] }, (w) =>
       w.state('S-1', { status: 'in_review', run: 'idle' }),
@@ -452,8 +464,7 @@ test("the git settings of the repository do not change a commit's subject or tra
     'log.showRoot': 'false',
   };
   for (const [key, value] of Object.entries(settings)) {
-    const ctx = backlog();
-    await draftStory(ctx, '2026-03-01T00:00:01Z');
+    const { ctx } = await draftAt('2026-03-01T00:00:01Z');
     await at('2026-03-01T00:00:02Z', () =>
       storeWrite(ctx, { message: 'refine: café', trailers: [`Bl-Step: ${BOX}`] }, (w) =>
         w.state('S-1', { status: 'in_review', run: 'idle' }),
@@ -502,8 +513,7 @@ test('a legacy commit from before state.json gives no status; the later commits 
 });
 
 test('a state.json whose object the repository lacks for a while: the commit cache keeps nothing of it, and the read with the object back gives its status; a commit view fails on such an object', async (t) => {
-  const ctx = backlog();
-  await draftStory(ctx, '2026-03-01T00:00:00Z');
+  const { ctx } = await draftAt('2026-03-01T00:00:00Z');
   await at('2026-03-02T00:00:00Z', () =>
     storeWrite(ctx, { message: 'chore: done' }, (w) => w.state('S-1', { status: 'done', run: 'idle' })),
   );
@@ -544,8 +554,7 @@ test('a state.json whose object the repository lacks for a while: the commit cac
 });
 
 test('a commit view fails at the first read of a text when the repository lacks an object of its commit', async () => {
-  const ctx = backlog();
-  await draftStory(ctx, '2026-03-01T00:00:00Z');
+  const { ctx } = await draftAt('2026-03-01T00:00:00Z');
   const [s1] = items(ctx, ['S-1']);
   const oid = git(ctx.backlogDir, 'rev-parse', `HEAD:${s1.path}/log.jsonl`);
   const loose = join(
@@ -584,8 +593,7 @@ test('a state.json with multi-byte characters does not shift the next reply of g
 });
 
 test('itemCommits decodes quoted paths and preserves subject separators', async (t) => {
-  const ctx = backlog();
-  await draftStory(ctx, '2026-03-01T00:00:00Z');
+  const { ctx } = await draftAt('2026-03-01T00:00:00Z');
   const [item] = items(ctx, ['S-1']);
   git(ctx.backlogDir, 'config', 'core.quotePath', 'true');
   // Each case is one commit of one new file in the item's directory: a path that git quotes, or a
@@ -715,8 +723,7 @@ test('a committed state.json of T-1 that is not JSON or has no valid status fail
   // Each state with no valid status, and one that does not parse.
   const shapes = ['{', ...NO_STATUS.map(({ state }) => state)];
   for (const bad of shapes) {
-    const ctx = backlog();
-    await createItems(ctx, [
+    const { ctx } = await itemsBacklog([
       { type: 'story', state: { status: 'draft', run: 'idle' } },
       { type: 'task', state: { status: 'draft', run: 'idle' } },
     ]);
@@ -745,8 +752,7 @@ test('a committed state.json of T-1 that is not JSON or has no valid status fail
 });
 
 test('two directories for T-1 leave a read of S-1 as it was, on disk and in a commit view', async (t) => {
-  const ctx = backlog();
-  await createItems(ctx, [
+  const { ctx } = await itemsBacklog([
     { type: 'story', state: { status: 'draft', run: 'idle' } },
     { type: 'task', state: { status: 'draft', run: 'idle' } },
   ]);
@@ -766,8 +772,7 @@ test('two directories for T-1 leave a read of S-1 as it was, on disk and in a co
 
 test('an item that a commit deletes and a revert restores at its path gets the same commits from the commit cache as after its removal, whatever the cache held before the deletion', async (t) => {
   for (const before of ['no cache', 'a cache filled before the deletion']) {
-    const ctx = backlog();
-    await createItems(ctx, [
+    const { ctx } = await itemsBacklog([
       { type: 'story', state: { status: 'draft', run: 'idle' } },
       { type: 'task', state: { status: 'draft', run: 'idle' } },
     ]);
@@ -854,8 +859,7 @@ test('a replace ref or a grafts file that gives HEAD no parent, made or removed 
     },
   };
   for (const [name, { add, remove }] of Object.entries(graft)) {
-    const ctx = backlog();
-    await draftStory(ctx, '2026-03-01T00:00:00Z');
+    const { ctx } = await draftAt('2026-03-01T00:00:00Z');
     await at('2026-03-02T00:00:00Z', () =>
       storeWrite(ctx, { message: 'chore: done' }, (w) => w.state('S-1', { status: 'done', run: 'idle' })),
     );
@@ -1465,8 +1469,7 @@ test('statusTimeline keeps distinct statuses within one second', () => {
 });
 
 test('a status that a flow sets between its flow_start and its flow_end, with no log entry, is in the timeline', async (t) => {
-  const ctx = backlog();
-  await draftStory(ctx, '2026-03-01T00:00:00Z');
+  const { ctx } = await draftAt('2026-03-01T00:00:00Z');
   const flow = { trailers: ['Bl-Flow: story', `Bl-Step: ${BOX}`] };
   const start = { at: '2026-03-01T00:01:00Z', event: 'flow_start', entry: 'refine', status: 'draft', by: 'operator' };
   await at('2026-03-01T00:01:00Z', () =>
@@ -1496,8 +1499,7 @@ test('a status that a flow sets between its flow_start and its flow_end, with no
 });
 
 test('flow writes of two statuses in one second, with no log entry, both stay in the timeline', async (t) => {
-  const ctx = backlog();
-  await draftStory(ctx, '2026-03-01T00:00:00Z');
+  const { ctx } = await draftAt('2026-03-01T00:00:00Z');
   const T = '2026-03-02T00:00:00Z';
   for (const status of ['in_review', 'refined']) {
     await at(T, () =>
