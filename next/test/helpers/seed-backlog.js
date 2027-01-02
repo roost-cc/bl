@@ -27,7 +27,7 @@ const bin = (/** @type {string} */ name) => fileURLToPath(new URL(`../../bin/${n
 const AGENT_PROGRAMS = Object.freeze(['claude', 'codex']);
 
 /**
- * The backlog in `<home>/backlog`, with `run`, `env` and `yaml` as `seedBacklog` gives them.
+ * The backlog in `<home>/backlog`, with `run`, `pty`, `env` and `yaml` as `seedBacklog` gives them.
  * @param {string} home
  * @param {{ path?: string[], agents?: readonly string[], env?: Record<string, string> }} [opts]
  *   as `seedBacklog` takes them
@@ -51,9 +51,11 @@ function backlogAt(home, { path = [], agents = AGENT_PROGRAMS, env: extra = {} }
 
 /**
  * A fresh backlog of the seed pattern `pattern`: `bl-init <pattern>` into `<home>/backlog`, then
- * `git init` and one commit. `run(prog, argv)` runs a program of `next/bin/` in the backlog, with
- * `blNextEnv`, the variables `env`, and `PATH`: the directories of `path` first, then a fake
+ * `git init` and one commit. `run(prog, argv, opts)` runs a program of `next/bin/` in the backlog,
+ * with `blNextEnv`, the variables `env`, and `PATH`: the directories of `path` first, then a fake
  * agent of each name of `agents`, then the test's own `PATH` without a real `claude` or `codex`.
+ * `opts` are spawn options, which win over those. `pty(prog, argv)` runs the program the same way
+ * under a pseudo-terminal.
  * @param {string} pattern  a pattern name of `next/seed/seeds.yaml`
  * @param {{ path?: string[], agents?: readonly string[], env?: Record<string, string> }} [opts]
  *   `path`: directories to put first on the `PATH`; `agents`: the fake agents, `claude` and
