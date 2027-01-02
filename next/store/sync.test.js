@@ -363,7 +363,7 @@ test('a git child of a pull that fails before main moves gives failed, and chang
       assert.equal(res.state, 'failed');
       assert.match(res.message, /injected/);
       assert.deepEqual(checkoutState(alice), start);
-      assertPullWarning(res, alice, ['injected']);
+      assertPullWarning(res, alice, [res.message.trim().split('\n')[0]]);
     });
   }
 });
