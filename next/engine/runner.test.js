@@ -469,10 +469,9 @@ test('runFlow_invalid_staged_files_reach_store_check: a staged file that breaks 
     ['findings.json', (w, id) => w.findings(id, () => [{ invalid: true }])],
     ['a graph', (w) => w.graph('rank', () => ({ invalid: true }))],
   ];
-  const ranked = copies(() => engineBacklog({ 'defined-steps.yaml': definedSteps() }, WITH_RANK));
+  const ranked = storyCopies(copies(() => engineBacklog({ 'defined-steps.yaml': definedSteps() }, WITH_RANK)));
   for (const [what, stage] of cases) {
-    const ctx = ranked();
-    const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
+    const { ctx, id } = await ranked({ status: 'implemented', run: 'idle', next: 'close' });
     const { catalogue } = fakeSteps({
       close: (/** @type {any} */ step) => {
         step.stage((/** @type {any} */ w) => stage(w, id));
@@ -528,15 +527,29 @@ test('box_commits_when_another_writer_ranks_another_item: when another writer ch
   /** A backlog with a rank graph, whose story flow `edit` changed. */
   const build = (/** @type {(flow: any) => void} */ edit) =>
     engineBacklog({ 'defined-steps.yaml': definedSteps(), 'story.yaml': storyFlow(edit) }, WITH_RANK);
-  const noGateBacklog = copies(() => build(noGate));
-  /** @type {Array<[string, () => any, boolean, (id: string) => (w: any) => void]>} */
+  /** The backlog `ctx` with the story to close, another story, and a first block in its change.md. */
+  const withStories = async (/** @type {any} */ ctx) => {
+    const [id, other] = await createItems(ctx, [
+      { type: 'story', state: { status: 'implemented', run: 'idle', next: 'close' } },
+      { type: 'story', state: { status: 'implemented', run: 'idle' } },
+    ]);
+    await storeWrite(ctx, { message: 'a first block' }, (w) => w.change(id, 'First block.'));
+    return { ctx, id, other };
+  };
+  const noGateBacklog = contextCopies(() => withStories(build(noGate)));
+  /** @type {Array<[string, () => Promise<any>, boolean, (id: string) => (w: any) => void]>} */
   const cases = [
-    // [what, the backlog, the story already holds a place, the box's staged write]
+    // [what, the backlog with its stories, the story already holds a place, the box's staged write]
     ['no condition', noGateBacklog, false, ranked],
-    ["a condition that does not read the changed file (uTop's done gate)", () => build(() => {}), false, ranked],
+    [
+      "a condition that does not read the changed file (uTop's done gate)",
+      () => withStories(build(() => {})),
+      false,
+      ranked,
+    ],
     [
       'a condition that reads the changed file and gives the same result',
-      () => build((flow) => (flow.statuses.done = { gate: ['rank > 0'] })),
+      () => withStories(build((flow) => (flow.statuses.done = { gate: ['rank > 0'] }))),
       false,
       ranked,
     ],
@@ -544,12 +557,7 @@ test('box_commits_when_another_writer_ranks_another_item: when another writer ch
     ['a change.md', noGateBacklog, false, (id) => (w) => w.change(id, 'Staged block.')],
   ];
   for (const [what, fixture, placed, stage] of cases) {
-    const ctx = fixture();
-    const [id, other] = await createItems(ctx, [
-      { type: 'story', state: { status: 'implemented', run: 'idle', next: 'close' } },
-      { type: 'story', state: { status: 'implemented', run: 'idle' } },
-    ]);
-    await storeWrite(ctx, { message: 'a first block' }, (w) => w.change(id, 'First block.'));
+    const { ctx, id, other } = await fixture();
     const start = placed ? [id] : [];
     const rank = join(ctx.backlogDir, 'graphs/rank.json');
     await setGraph(ctx, 'rank', [...start, other]);
@@ -634,11 +642,14 @@ test('box_commit_does_not_retry_after_its_own_write: when the store write fails 
     ],
     ['a file changes after the store write read it, as it writes the files (writeLocked)', () => null, true],
   ];
-  const noGate = copies(() => buildBacklog({ 'story.yaml': storyFlow((flow) => delete flow.statuses.done.gate) }));
-  for (const [what, before, inCommit] of cases) {
-    const ctx = noGate();
+  const noGate = contextCopies(async () => {
+    const ctx = buildBacklog({ 'story.yaml': storyFlow((flow) => delete flow.statuses.done.gate) });
     const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
     await storeWrite(ctx, { message: 'a first block' }, (w) => w.change(id, 'First block.'));
+    return { ctx, id };
+  });
+  for (const [what, before, inCommit] of cases) {
+    const { ctx, id } = await noGate();
     const dir = itemPath(ctx, id);
     const base = head(ctx);
     let calls = 0;
@@ -900,11 +911,17 @@ const withAfter = (/** @type {string[]} */ after) =>
     }),
   });
 
-/** A copy of a backlog whose implement box has the post-condition `worktree_unchanged()`. */
-const afterUnchanged = copies(() => withAfter(['worktree_unchanged()']));
+/**
+ * A copy of a backlog whose implement box has the post-condition `worktree_unchanged()`, with one
+ * story of the state it is given (`storyCopies`).
+ */
+const afterUnchanged = storyCopies(copies(() => withAfter(['worktree_unchanged()'])));
 
-/** A copy of a backlog whose implement box has the post-condition `worktree_clean()`. */
-const afterClean = copies(() => withAfter(['worktree_clean()']));
+/**
+ * A copy of a backlog whose implement box has the post-condition `worktree_clean()`, with one story
+ * of the state it is given (`storyCopies`).
+ */
+const afterClean = storyCopies(copies(() => withAfter(['worktree_clean()'])));
 
 /** A copy of a backlog whose implement box has the post-condition `status == "implemented"`. */
 const afterImplemented = copies(() => withAfter(['status == "implemented"']));
@@ -925,12 +942,12 @@ function commitFile(/** @type {string} */ dir) {
 /**
  * Run a story from prepare to wait_implement, with `implement` as the implement step and the repo
  * contexts of `twoRepos`, and give the implement box's outcome.
- * @param {() => any} fixture  gives the backlog, whose implement box has the post-conditions
+ * @param {(state: Record<string, unknown>) => Promise<{ ctx: any, id: string }>} fixture  gives the
+ *   backlog, whose implement box has the post-conditions, with the story (a `storyCopies`)
  * @param {(dir: string) => void} implement  changes the worktree of the second repo
  */
 async function implementWith(fixture, implement) {
-  const ctx = fixture();
-  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { ctx, id } = await fixture({ status: 'refined', run: 'idle' });
   const base = head(ctx);
   const { repos, repoContexts } = twoRepos();
   const { catalogue } = fakeSteps({

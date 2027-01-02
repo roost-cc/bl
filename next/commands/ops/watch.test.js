@@ -13,7 +13,7 @@ import { FOLLOW_LAST } from '../../lib/follow.js';
 import { itemLockPath, sessionLockPath } from '../../lib/lock.js';
 import { historyLineFaults } from '../../store/history.js';
 import { storeWrite } from '../../store/write.js';
-import { copies, createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog, storyCopies } from '../../test/helpers/engine-backlog.js';
 import { sayInTranscript, withoutAt } from '../../test/helpers/follow.js';
 import { holdLock } from '../../test/helpers/hold-lock.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
@@ -140,11 +140,16 @@ test('each kind of watch record, with its level, fits the schema of the op, and 
   assert.notDeepEqual(checkValue(watch.schema, result), [], 'a result that does not name its call by tool and summary');
 });
 
-/** A backlog with a `watch` line, which the file builds once: a copy of its own for each call. */
-const watchLine = copies(() =>
-  engineBacklog({}, undefined, undefined, {
-    'config/commands.yaml': 'watch: { op: watch, help: follow the run of an item }\n',
-  }),
+/**
+ * A backlog with a `watch` line and one story of the state it is given, which the file builds once
+ * for each state: a copy of its own for each call (`storyCopies`).
+ */
+const watchLine = storyCopies(
+  copies(() =>
+    engineBacklog({}, undefined, undefined, {
+      'config/commands.yaml': 'watch: { op: watch, help: follow the run of an item }\n',
+    }),
+  ),
 );
 
 for (const [flags, shows] of /** @type {const} */ ([
@@ -154,8 +159,7 @@ for (const [flags, shows] of /** @type {const} */ ([
   [['--verbose'], true],
 ])) {
   test(`bl-next watch <id> --from-start ${flags.join(' ') || 'with no flag'} gives ${shows ? 'the output of each command' : 'no output record'}`, async () => {
-    const ctx = watchLine();
-    const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'active: build' } }]);
+    const { ctx, id } = await watchLine({ status: 'draft', run: 'active: build' });
     const recorder = { backlogDir: ctx.backlogDir, keepDays: 14, bl: ['bl', 'run'], check: historyLineFaults };
     // The lock first: the watch takes a run as the holder's only when it is newer than the lock.
     const lock = holdLock(itemLockPath(ctx.backlogDir, id));

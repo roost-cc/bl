@@ -11,7 +11,7 @@ import { STEPS } from '../steps/index.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
-import { copies, createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
+import { copies, createItems, engineBacklog, storyCopies } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { flowChildUnderPty } from '../test/helpers/flow-child-run.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
@@ -37,14 +37,10 @@ const deferring = copies(() =>
 );
 
 /**
- * A copy of the backlog of `deferring` with feature F-1, its own work unit, with `state`.
- * @param {Record<string, unknown>} state
+ * A copy of the backlog of `deferring` with feature F-1, its own work unit, of the state it is
+ * given, which the file builds once for each state (`storyCopies`).
  */
-async function feature(state) {
-  const ctx = deferring();
-  const [id] = await createItems(ctx, [{ type: 'feature', state }]);
-  return { ctx, id };
-}
+const feature = storyCopies(deferring, 'feature');
 
 /**
  * Run the entry `entry` of F-1 (or a resume, for `resume`) with no terminal, with replay on a

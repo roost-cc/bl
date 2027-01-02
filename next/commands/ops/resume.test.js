@@ -16,7 +16,7 @@ import { holderOf, release, tryLockOnce } from '../../lib/kernel-lock.js';
 import { ensureLockDir, itemLockPath } from '../../lib/lock.js';
 import { itemDir } from '../../store/items.js';
 import { StoreCheckError, now, storeWrite } from '../../store/write.js';
-import { copies, createItems, definedSteps, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { copies, createItems, definedSteps, engineBacklog, storyCopies } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { fakeAgentPath } from '../../test/helpers/fake-agent.js';
 import { TASK_SUPERSEDE, UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
@@ -281,23 +281,21 @@ const TASK_FLOW = [
 
 /**
  * A uTop backlog of `bl-next` with `TASK_FLOW`, the commands `run` and `resume`, and the profile
- * `replay-b` beside the fixture's, and one task with `state`.
+ * `replay-b` beside the fixture's, and one task of the state it is given, which the file builds
+ * once for each state: a copy of its own for each call (`storyCopies`).
  */
-async function sessionBacklog(/** @type {Record<string, unknown>} */ state) {
-  const ctx = taskFlowBacklog();
-  return { ctx, id: await story(ctx, state, 'task') };
-}
-
-/** The backlog of `sessionBacklog` before its task, which the file builds once: a copy of its own for each call. */
-const taskFlowBacklog = copies(() =>
-  utopBacklog({
-    flows: { 'task.yaml': TASK_FLOW },
-    commands:
-      'run: { entry: run, help: run a task }\nresume: { op: resume, help: continue an item }\n' +
-      'outcome: { op: outcome, help: record an outcome }\n',
-    catalogue: { ...UTOP_STEPS, wait: STEPS.wait },
-    files: { 'config/agents.yaml': `${utopText('config/agents.yaml')}replay-b: { adapter: replay }\n` },
-  }),
+const sessionBacklog = storyCopies(
+  copies(() =>
+    utopBacklog({
+      flows: { 'task.yaml': TASK_FLOW },
+      commands:
+        'run: { entry: run, help: run a task }\nresume: { op: resume, help: continue an item }\n' +
+        'outcome: { op: outcome, help: record an outcome }\n',
+      catalogue: { ...UTOP_STEPS, wait: STEPS.wait },
+      files: { 'config/agents.yaml': `${utopText('config/agents.yaml')}replay-b: { adapter: replay }\n` },
+    }),
+  ),
+  'task',
 );
 
 /** `bl-next <argv>` under a pseudo-terminal of its own, on the backlog of `ctx`, with `env` added. */
