@@ -87,6 +87,12 @@ const item = async (ctx, type, state, parent) => {
   return id;
 };
 
+/** A copy of the untitled backlog with one draft task, a child of its feature, which the file builds once. */
+const draftTask = contextCopies(async () => {
+  const { ctx, parent } = await untitled();
+  return { ctx, parent, id: await item(ctx, 'task', { status: 'draft', run: 'idle' }, parent) };
+});
+
 /**
  * Start `bl-child <argv>` on the backlog of `ctx` from its fixture home; `bin` is the program, and
  * `extra` adds to the environment.
@@ -110,8 +116,7 @@ const stored = (ctx, id) => {
 };
 
 test('bl-child <parent> <entry> <child> runs the entry: the flow_start names the entry and by: <parent>, it exits 0 and prints nothing on stdout', async () => {
-  const { ctx, parent } = await backlog();
-  const id = await item(ctx, 'task', { status: 'draft', run: 'idle' }, parent);
+  const { ctx, parent, id } = await draftTask();
   const { status, stdout, stderr } = await blChild(ctx, [parent, 'pass', id]).closed;
   assert.equal(stderr, '');
   assert.equal(status, 0);
@@ -140,8 +145,7 @@ test('bl-child sets no tab title, also when the line of its entry has one', asyn
 });
 
 test('bl-child suspends at a wait box and holds the item lock; after bl outcome for the box it goes on and exits 0 at the end of the flow', async (t) => {
-  const { ctx, parent } = await backlog();
-  const id = await item(ctx, 'task', { status: 'draft', run: 'idle' }, parent);
+  const { ctx, parent, id } = await draftTask();
   const run = blChild(ctx, [parent, 'run', id]);
   t.after(() => run.child.kill('SIGKILL'));
   const line = `${id}: suspended at waiting: hold`;
@@ -162,8 +166,7 @@ test('bl-child suspends at a wait box and holds the item lock; after bl outcome 
 });
 
 test('in bl-child, has_terminal() is false, and an interactive step does not start: the invocation ends idle with that box next', async () => {
-  const { ctx, parent } = await backlog();
-  const task = await item(ctx, 'task', { status: 'draft', run: 'idle' }, parent);
+  const { ctx, parent, id: task } = await draftTask();
   const probe = await blChild(ctx, [parent, 'probe', task]).closed;
   assert.equal(probe.status, 0, probe.stderr);
   assert.equal(probe.stdout, '');
