@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import fs, { appendFileSync, unlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { replaceBuiltin } from '../test/helpers/dir-reads.js';
-import { untilSeen } from '../test/helpers/follow.js';
+import { followLive } from '../test/helpers/follow.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { FOLLOW_LAST, followJsonl, followLines, jsonlTail, oneLine } from './follow.js';
 
@@ -53,45 +53,37 @@ test('a line that is not JSON is left out, and an event with no time gets the re
 
 test('a follow waits for its file, yields lines as they are written and reads once more when stopped', async () => {
   const path = join(mkTempDir('bl-follow-'), 'live.jsonl');
-  const controller = new AbortController();
-  const seen = [];
   const msg = (/** @type {string} */ text) => `${JSON.stringify({ text })}\n`;
-  const loop = (async () => {
-    for await (const ev of followJsonl(path, asEvent, { signal: controller.signal, intervalMs: 10 }))
-      seen.push(ev.text);
-  })();
-  const until = (/** @type {number} */ n) => untilSeen(seen, n);
+  const live = followLive((signal) => followJsonl(path, asEvent, { signal, intervalMs: 10 }));
   // The file appears after the follow started: all of it is new.
   writeFileSync(path, msg('one'));
-  await until(1);
+  await live.until(1);
   // Half a line waits for its end.
   const two = msg('two');
   appendFileSync(path, two.slice(0, 5));
   appendFileSync(path, two.slice(5));
-  await until(2);
+  await live.until(2);
   // A line written just before the stop is still read.
   appendFileSync(path, msg('three'));
-  controller.abort();
-  await loop;
-  assert.deepEqual(seen, ['one', 'two', 'three']);
+  await live.stop();
+  assert.deepEqual(
+    live.seen.map((ev) => ev.text),
+    ['one', 'two', 'three'],
+  );
 });
 
 test('a file rewritten from the start is read again', async () => {
   const path = join(mkTempDir('bl-follow-'), 'rewritten.jsonl');
-  const controller = new AbortController();
-  const seen = [];
   writeFileSync(path, `${JSON.stringify({ text: 'first run, long line' })}\n`);
-  const loop = (async () => {
-    for await (const ev of followJsonl(path, asEvent, { fromStart: true, signal: controller.signal, intervalMs: 10 }))
-      seen.push(ev.text);
-  })();
-  const until = (/** @type {number} */ n) => untilSeen(seen, n);
-  await until(1);
+  const live = followLive((signal) => followJsonl(path, asEvent, { fromStart: true, signal, intervalMs: 10 }));
+  await live.until(1);
   writeFileSync(path, `${JSON.stringify({ text: 'new' })}\n`);
-  await until(2);
-  controller.abort();
-  await loop;
-  assert.deepEqual(seen, ['first run, long line', 'new']);
+  await live.until(2);
+  await live.stop();
+  assert.deepEqual(
+    live.seen.map((ev) => ev.text),
+    ['first run, long line', 'new'],
+  );
 });
 
 test('oneLine puts text on one line: each run of whitespace is one space, and the ends are trimmed', () => {
@@ -159,19 +151,12 @@ test('followLines starts with the last lines of a file that exists, or all of th
 
 test('followLines waits for a late file, gives all of it, and gives an unended last line when it stops', async () => {
   const path = join(mkTempDir('bl-lines-'), 'late.err');
-  const controller = new AbortController();
-  /** @type {string[]} */
-  const seen = [];
-  const loop = (async () => {
-    for await (const line of followLines(path, { last: 1, signal: controller.signal, intervalMs: 10 })) seen.push(line);
-  })();
-  const until = (/** @type {number} */ n) => untilSeen(seen, n);
+  const live = followLive((signal) => followLines(path, { last: 1, signal, intervalMs: 10 }));
   await new Promise((r) => setTimeout(r, 30));
   // The file appears after the follow started: all of it is new, not only its last line.
   writeFileSync(path, 'one\ntwo\nthr');
-  await until(2);
+  await live.until(2);
   appendFileSync(path, 'ee\nfour, no newline');
-  controller.abort();
-  await loop;
-  assert.deepEqual(seen, ['one', 'two', 'three', 'four, no newline']);
+  await live.stop();
+  assert.deepEqual(live.seen, ['one', 'two', 'three', 'four, no newline']);
 });

@@ -27,8 +27,9 @@ export async function followOnce(follow) {
 /**
  * A follow that runs until `stop()`: `seen` holds each event as it comes,
  * `until(n)` waits (up to the time limit of `waitUntil`) for `n` of them, and `stop()` aborts the
- * signal and waits for the follow's end.
- * @param {(signal: AbortSignal) => AsyncIterable<object>} follow
+ * signal and waits for the follow's end. An `until` that times out stops the follow before it
+ * rejects, so the follow's polling timer does not keep the test file open.
+ * @param {(signal: AbortSignal) => AsyncIterable<any>} follow
  */
 export function followLive(follow) {
   const controller = new AbortController();
@@ -37,23 +38,23 @@ export function followLive(follow) {
   const loop = (async () => {
     for await (const ev of follow(controller.signal)) seen.push(ev);
   })();
+  const stop = async () => {
+    controller.abort();
+    await loop;
+  };
   return {
     seen,
-    until: (/** @type {number} */ n) => untilSeen(seen, n),
-    stop: async () => {
-      controller.abort();
-      await loop;
+    until: async (/** @type {number} */ n) => {
+      try {
+        await waitUntil(() => (seen.length >= n ? true : undefined), `${n} entries of a follow`);
+      } catch (error) {
+        await stop();
+        throw error;
+      }
     },
+    stop,
   };
 }
-
-/**
- * Wait (`waitUntil`) until a follow's list `seen` holds `n` entries.
- * @param {unknown[]} seen
- * @param {number} n
- */
-export const untilSeen = (seen, n) =>
-  waitUntil(() => (seen.length >= n ? true : undefined), `${n} entries of a follow`);
 
 /** `events` without their `at`. */
 export const withoutAt = (/** @type {any[]} */ events) => events.map(({ at: _at, ...rest }) => rest);
